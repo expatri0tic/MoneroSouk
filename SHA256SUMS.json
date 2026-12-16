@@ -18,7 +18,7 @@
     "lib/rpc_guard.mjs": "3f41830969a25a2bddb5abe77428e19a102510656f8966776eadf4e70a55e018",
     "lib/signer_abi.mjs": "45c7d8a2f54c1d4234c66a7ca306428cbc1fc4b219d61e2a329ffb4aa401ab03",
     "lib/storage_idb.mjs": "8757e2674472ae769c119535100b309d9a3e8dc9c8d9cd34508a0d800872d7ee",
-    "lib/trade_room.mjs": "61f6d0417d93240023027c79ed33e60a1c053182b7c3ce940d8b144ffb418d45",
+    "lib/trade_room.mjs": "db0c3deab5efae3b3f15db01b40b3db7f5981fe139bce6d907723ad9987e0ed3",
     "lib/watermark.mjs": "0659da4bc8daf62982f14739545314ba0b460db8c440fb74cf32d30d1e55156a",
     "manifest.webmanifest": "770afb98267f83310d4eadfd3d7ff6ee32a19d5be80597d3c3d18b7fbe160305",
     "monero_2of3.wasm": "9c4ff7f2300f46568e670de3aff8e6cc8fe2c302bf2863ec5d53a6fe2b698a01",
