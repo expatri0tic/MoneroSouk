@@ -1,6 +1,13 @@
-# XMR.COUNTER
+# MoneroSouk (repo: xmr-counter)
 
-A stripped-down, crash-resumable, zero-backend `2-of-3` peer-to-peer Monero client designed for mobile browsers, iOS Home Screen PWAs, signed Android APKs, and low-bandwidth 3G connections.
+MoneroSouk — a stripped-down, crash-resumable, zero-backend `2-of-3` peer-to-peer Monero exchange
+designed for mobile browsers, iOS Home Screen PWAs, signed Android APKs, and low-bandwidth 3G
+connections. Repo name stays `xmr-counter` for beta; domain monerosouk.com.
+
+Architecture note: the beta signing path is `monero-oxide` **FROST 2-of-3 threshold DKG + CLSAG**
+(not `wallet2` multisig). FROST is the key model, CLSAG today's signer, FCMP++ tomorrow's
+membership proof. Any 2-of-3 quorum holds full spend power by design; dispute-only is arbiter
+policy, not key-model magic. Public copy must match this.
 
 ## Core Design
 
