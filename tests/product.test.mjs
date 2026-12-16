@@ -223,5 +223,113 @@ test("07: wasm signer artifact loads and runs real 2-of-3 monero-oxide self-test
   assert.equal(e.xmr_protocol_fee_bps(), 0);
   assert.equal(e.probe_2of3_sign_path(12345n), 1);
   assert.equal(e.probe_decoy_batch(7n, 500n), 75);
+  assert.equal(e.xmr_abi_version(), 3);
+});
+
+test("08: wasm per-party DKG (3 parties) agrees on group key and fails closed on bad pins", async () => {
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  const bytes = fs.readFileSync(path.join(root, "client", "monero_2of3.wasm"));
+  const { instance } = await WebAssembly.instantiate(bytes, {});
+  const e = instance.exports;
+
+  function call(inBlobs, outCap, fn) {
+    const allocated = [];
+    const ptrs = [];
+    try {
+      for (const b of inBlobs) {
+        if (!b || b.length === 0) {
+          ptrs.push(0);
+          continue;
+        }
+        const p = e.xalloc(b.length);
+        assert.ok(p, "xalloc failed");
+        allocated.push([p, b.length]);
+        new Uint8Array(e.memory.buffer, p, b.length).set(b);
+        ptrs.push(p);
+      }
+      const outPtr = e.xalloc(outCap);
+      assert.ok(outPtr, "xalloc failed");
+      allocated.push([outPtr, outCap]);
+      const n = fn(ptrs, outPtr, outCap);
+      const out = n > 0 ? new Uint8Array(e.memory.buffer, outPtr, n).slice() : new Uint8Array(0);
+      return { n, out };
+    } finally {
+      for (const [p, len] of allocated) e.xfree(p, len);
+    }
+  }
+
+  const seedByte = (label, i) => (label * 53 + i * 17 + 7) & 0xff;
+  const mk = (label) => Uint8Array.from({ length: 32 }, (_, i) => seedByte(label, i));
+  const idPriv = [mk(1), mk(2), mk(3)];
+
+  const pinChunks = idPriv.map((id) => {
+    const r = call([id], 64, (p, o, cap) => e.xmr_dkg_id_pub(p[0], 32, o, cap));
+    assert.equal(r.n, 32, "identity pubkey must be 32 bytes");
+    return r.out;
+  });
+  const pins = new Uint8Array(96);
+  pinChunks.forEach((c, i) => pins.set(c, i * 32));
+
+  const handles = [];
+  const r1Parts = [];
+  for (let i = 0; i < 3; i++) {
+    const r = call([mk(10 + i), idPriv[i]], 1024, (p, o, cap) =>
+      e.xmr_dkg_r1(i + 1, 2, 3, p[0], 32, p[1], 32, o, cap)
+    );
+    assert.ok(r.n > 4, `dkg_r1 failed: ${r.n}`);
+    handles.push(new DataView(r.out.buffer, r.out.byteOffset, 4).getUint32(0, true));
+    r1Parts.push(r.out.subarray(4));
+  }
+  const r1 = new Uint8Array(r1Parts.reduce((a, c) => a + c.length, 0));
+  let off = 0;
+  for (const c of r1Parts) {
+    r1.set(c, off);
+    off += c.length;
+  }
+
+  const r2Parts = [];
+  for (let i = 0; i < 3; i++) {
+    const r = call([mk(20 + i), r1, pins], 4096, (p, o, cap) =>
+      e.xmr_dkg_r2(handles[i], p[0], 32, p[1], r1.length, p[2], pins.length, o, cap)
+    );
+    assert.ok(r.n > 0, `dkg_r2 failed: ${r.n}`);
+    r2Parts.push(r.out);
+  }
+  const r2All = new Uint8Array(r2Parts.reduce((a, c) => a + c.length, 0));
+  off = 0;
+  for (const c of r2Parts) {
+    r2All.set(c, off);
+    off += c.length;
+  }
+
+  // Any pin mismatch must abort R2 (E_CRYPTO = -3), never emit shares.
+  const badPins = pins.slice();
+  badPins[40] ^= 0x01;
+  const bad = call([mk(30), r1, badPins], 4096, (p, o, cap) =>
+    e.xmr_dkg_r2(handles[0], p[0], 32, p[1], r1.length, p[2], badPins.length, o, cap)
+  );
+  assert.equal(bad.n, -3);
+
+  const groupPubs = [];
+  const keyLens = [];
+  const views = [];
+  for (let i = 0; i < 3; i++) {
+    const r = call([r1, pins, r2All], 4096, (p, o, cap) =>
+      e.xmr_dkg_finalize(handles[i], p[0], r1.length, p[1], pins.length, p[2], r2All.length, o, cap)
+    );
+    assert.ok(r.n > 32, `dkg_finalize failed: ${r.n}`);
+    const groupPub = r.out.subarray(0, 32);
+    groupPubs.push(Buffer.from(groupPub).toString("hex"));
+    keyLens.push(r.n - 32);
+    const v = call([groupPub], 64, (p, o, cap) => e.xmr_view_scalar(p[0], 32, o, cap));
+    assert.equal(v.n, 32);
+    views.push(Buffer.from(v.out).toString("hex"));
+  }
+  assert.equal(groupPubs[0], groupPubs[1]);
+  assert.equal(groupPubs[1], groupPubs[2]);
+  assert.equal(keyLens[0], keyLens[1]);
+  assert.equal(keyLens[1], keyLens[2]);
+  assert.equal(views[0], views[1]);
+  assert.equal(views[1], views[2]);
 });
 

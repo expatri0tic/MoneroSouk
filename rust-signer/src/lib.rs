@@ -6,6 +6,7 @@
 //! Pure compute. No network. Caller injects the RNG. On wasm32, getrandom
 //! returns UNSUPPORTED; WebCrypto seeds are injected by vault-worker.js.
 
+pub mod abi;
 pub mod decoys;
 
 use std::collections::HashMap;
@@ -144,7 +145,7 @@ pub fn verify_pinned_ed25519(
 
 pub type Keys = HashMap<Participant, ThresholdKeys<Ed25519>>;
 
-fn eval_poly(coeffs: &[DScalar], x: DScalar) -> DScalar {
+pub(crate) fn eval_poly(coeffs: &[DScalar], x: DScalar) -> DScalar {
   let mut acc = DScalar::ZERO;
   for c in coeffs.iter().rev() {
     acc = acc * x + *c;
@@ -152,11 +153,11 @@ fn eval_poly(coeffs: &[DScalar], x: DScalar) -> DScalar {
   acc
 }
 
-fn commit_poly(coeffs: &[DScalar]) -> Vec<DPoint> {
+pub(crate) fn commit_poly(coeffs: &[DScalar]) -> Vec<DPoint> {
   coeffs.iter().map(|c| DPoint::generator() * *c).collect()
 }
 
-fn verify_share(commits: &[DPoint], x: DScalar, share: DScalar) -> bool {
+pub(crate) fn verify_share(commits: &[DPoint], x: DScalar, share: DScalar) -> bool {
   let mut acc = DPoint::identity();
   for c in commits.iter().rev() {
     acc = acc * x + *c;
@@ -164,7 +165,7 @@ fn verify_share(commits: &[DPoint], x: DScalar, share: DScalar) -> bool {
   acc == (DPoint::generator() * share)
 }
 
-fn hash_to_scalar(parts: &[&[u8]]) -> DScalar {
+pub(crate) fn hash_to_scalar(parts: &[&[u8]]) -> DScalar {
   let mut data: Vec<u8> = Vec::new();
   for p in parts {
     data.extend_from_slice(p);
@@ -172,7 +173,7 @@ fn hash_to_scalar(parts: &[&[u8]]) -> DScalar {
   Scalar::hash(data).into()
 }
 
-fn scalar_bytes(s: &DScalar) -> [u8; 32] {
+pub(crate) fn scalar_bytes(s: &DScalar) -> [u8; 32] {
   let m = monero_wallet::ed25519::Scalar::from(*s);
   let v: Vec<u8> = m.clone().into().to_bytes().to_vec();
   let mut out = [0u8; 32];
@@ -180,7 +181,7 @@ fn scalar_bytes(s: &DScalar) -> [u8; 32] {
   out
 }
 
-fn ctx_msg(label: &[u8], parts: &[&[u8]]) -> Vec<u8> {
+pub(crate) fn ctx_msg(label: &[u8], parts: &[&[u8]]) -> Vec<u8> {
   let mut out = label.to_vec();
   for p in parts {
     out.extend_from_slice(p);
@@ -239,12 +240,12 @@ pub fn verify_id_sig(pk: &DPoint, msg: &[u8], sig: &IdSig) -> bool {
 
 /// Schnorr proof of knowledge of a_i0 bound to participant index and C_i0.
 #[derive(Clone, Copy, Debug)]
-struct Pok {
-  r: DPoint,
-  z: DScalar,
+pub(crate) struct Pok {
+  pub(crate) r: DPoint,
+  pub(crate) z: DScalar,
 }
 
-fn make_pok<R: RngCore + CryptoRng>(rng: &mut R, from: u16, a0: DScalar) -> Pok {
+pub(crate) fn make_pok<R: RngCore + CryptoRng>(rng: &mut R, from: u16, a0: DScalar) -> Pok {
   let k = DScalar::random(rng);
   let r = DPoint::generator() * k;
   let c = hash_to_scalar(&[
@@ -256,7 +257,7 @@ fn make_pok<R: RngCore + CryptoRng>(rng: &mut R, from: u16, a0: DScalar) -> Pok 
   Pok { r, z: k + c * a0 }
 }
 
-fn verify_pok(from: u16, c0: &DPoint, pok: &Pok) -> bool {
+pub(crate) fn verify_pok(from: u16, c0: &DPoint, pok: &Pok) -> bool {
   let c = hash_to_scalar(&[
     b"xmr-counter-pok",
     &from.to_le_bytes(),
@@ -416,10 +417,13 @@ pub fn shared_view_scalar(group_spend: &DPoint) -> Scalar {
 // CLSAG signing
 // ---------------------------------------------------------------------------
 
+/// Synthetic ring parameters used by the in-repo tests and probes.
+pub const RING_LEN: u8 = 16;
+pub const RING_INDEX: u8 = 3;
+pub const RING_AMOUNT: u64 = 2_395_898_000_000;
+
 pub fn make_ring<R: RngCore + CryptoRng>(rng: &mut R, group_key: DPoint) -> (Vec<[Point; 2]>, Scalar, DScalar) {
-  const RING_LEN: u8 = 16;
-  const RING_INDEX: u8 = 3;
-  const AMOUNT: u64 = 2_395_898_000_000;
+  const AMOUNT: u64 = RING_AMOUNT;
 
   let mut ring: Vec<[Point; 2]> = Vec::with_capacity(RING_LEN as usize);
   let mut real_mask: Option<Scalar> = None;
