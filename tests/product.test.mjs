@@ -209,3 +209,19 @@ test("06: Low-data Nostr filter cap, atomic Maker ACCEPT lock, delayed nudges & 
   const rec = await journal.loadCheckpoint("TRD-1");
   assert.equal(rec.currentStep, "FIAT_MARKED_SENT");
 });
+
+test("07: wasm signer artifact loads and runs real 2-of-3 monero-oxide self-test", async () => {
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  const wasmPath = path.join(root, "client", "monero_2of3.wasm");
+  const bytes = fs.readFileSync(wasmPath);
+  assert.ok(bytes.byteLength > 100_000, "wasm artifact unexpectedly small");
+
+  const { instance } = await WebAssembly.instantiate(bytes, {});
+  const e = instance.exports;
+  assert.equal(e.xmr_threshold_t(), 2);
+  assert.equal(e.xmr_participants_n(), 3);
+  assert.equal(e.xmr_protocol_fee_bps(), 0);
+  assert.equal(e.probe_2of3_sign_path(12345n), 1);
+  assert.equal(e.probe_decoy_batch(7n, 500n), 75);
+});
+

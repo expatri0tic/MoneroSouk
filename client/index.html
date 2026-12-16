@@ -67,6 +67,8 @@
       </label>
 
       <button id="btn-start" class="btn-primary" type="button">Start 2-of-3 Escrow</button>
+      <button id="btn-refresh-offers" class="btn-ghost small" type="button">Refresh Offers (Nostr, EOSE-close)</button>
+      <pre id="offer-list" class="summary mono"></pre>
     </section>
 
     <!-- SCREEN 2: CRASH-RESUMABLE 2-OF-3 TRADE ROOM -->
@@ -162,6 +164,7 @@
       <div class="summary mono">
         <div><span>Standalone Support XMR</span><strong>88OpenSourceDevDonationSubaddr...</strong></div>
         <div><span>Payment Proof Verifier</span><strong>https://localmonero.co/blocks</strong></div>
+        <div><span>Signer (monero_2of3.wasm)</span><strong id="out-wasm">loading...</strong></div>
       </div>
 
       <button id="btn-reveal-words" class="btn-ghost" type="button">Show 12-Word Recovery Backup</button>

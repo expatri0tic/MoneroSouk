@@ -21,6 +21,73 @@ let repSeed32 = null;
 let repPubHex = null;
 let recoveryWords12 = null;
 
+// monero_2of3.wasm: raw C-ABI exports. Bytes arrive from the main thread because
+// fetch is deleted above on purpose. No network code ever runs in this worker.
+const wasmState = {
+  instance: null,
+  ready: false,
+  error: "NOT_LOADED",
+  rawBytes: 0,
+  threshold: 0,
+  participants: 0,
+  feeBps: null,
+  signSelfTest: 0,
+  decoyBatchLen: 0,
+  selfTestMs: null
+};
+
+function wasmStatus() {
+  return {
+    ready: wasmState.ready,
+    error: wasmState.error,
+    rawBytes: wasmState.rawBytes,
+    threshold: wasmState.threshold,
+    participants: wasmState.participants,
+    feeBps: wasmState.feeBps,
+    signSelfTest: wasmState.signSelfTest,
+    decoyBatchLen: wasmState.decoyBatchLen,
+    selfTestMs: wasmState.selfTestMs
+  };
+}
+
+function randomSeedU64() {
+  const b = new Uint32Array(2);
+  self.crypto.getRandomValues(b);
+  return (BigInt(b[0]) << 32n) | BigInt(b[1]);
+}
+
+async function initWasm(rawBytes) {
+  if (wasmState.instance) return wasmStatus();
+  try {
+    const bytes = rawBytes instanceof Uint8Array ? rawBytes : new Uint8Array(rawBytes);
+    const { instance } = await WebAssembly.instantiate(bytes, {});
+    const e = instance.exports;
+    wasmState.instance = instance;
+    wasmState.rawBytes = bytes.byteLength;
+    wasmState.threshold = e.xmr_threshold_t();
+    wasmState.participants = e.xmr_participants_n();
+    wasmState.feeBps = e.xmr_protocol_fee_bps();
+
+    const t0 = Date.now();
+    // Real monero-oxide path: 3-party authenticated DKG + 2-of-3 CLSAG sign (BUYER+SELLER).
+    wasmState.signSelfTest = e.probe_2of3_sign_path(randomSeedU64());
+    wasmState.selfTestMs = Date.now() - t0;
+    wasmState.decoyBatchLen = e.probe_decoy_batch(7n, 500n);
+
+    const paramsOk =
+      wasmState.threshold === 2 &&
+      wasmState.participants === 3 &&
+      wasmState.feeBps === 0;
+    wasmState.ready = paramsOk && wasmState.signSelfTest === 1 && wasmState.decoyBatchLen > 0;
+    wasmState.error = wasmState.ready ? null : "WASM_SELFTEST_FAILED";
+    return wasmStatus();
+  } catch (err) {
+    wasmState.error = `WASM_INIT_FAILED: ${String(err && err.message ? err.message : err)}`;
+    wasmState.ready = false;
+    return wasmStatus();
+  }
+}
+
 async function ensureIdentity(seedHexOpt) {
   if (repSeed32) return;
   if (seedHexOpt && /^[0-9a-f]{64}$/i.test(seedHexOpt)) {
@@ -37,6 +104,34 @@ async function ensureIdentity(seedHexOpt) {
 self.onmessage = async (e) => {
   const { id, op, payload } = e.data || {};
   try {
+    if (op === "INIT_WASM") {
+      const status = await initWasm(payload && payload.bytes);
+      self.postMessage({ id, ok: true, ...status });
+      return;
+    }
+
+    if (op === "WASM_STATUS") {
+      self.postMessage({ id, ok: true, ...wasmStatus() });
+      return;
+    }
+
+    if (op === "SIGN_RELEASE_CHECK") {
+      if (!wasmState.ready) {
+        self.postMessage({ id, ok: false, error: wasmState.error || "WASM_NOT_READY" });
+        return;
+      }
+      const t0 = Date.now();
+      const result = wasmState.instance.exports.probe_2of3_sign_path(randomSeedU64());
+      self.postMessage({
+        id,
+        ok: result === 1,
+        signSelfTest: result,
+        ms: Date.now() - t0,
+        ...wasmStatus()
+      });
+      return;
+    }
+
     await ensureIdentity(payload && payload.seedHex);
 
     if (op === "FINGERPRINT_ADDR") {

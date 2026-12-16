@@ -10,7 +10,7 @@ import {
   Pluggable2of3Session,
   evaluateDelayedPrivacyNudges
 } from "./lib/protocol.mjs";
-import { DEFAULT_RELAYS } from "./lib/nostr_client.mjs";
+import { DEFAULT_RELAYS, buildLowDataOfferFilter, fetchOffersOnceLowData, deriveTwoKeyIdentitySplit } from "./lib/nostr_client.mjs";
 import { assertDisjointNodeSets } from "./lib/rpc_guard.mjs";
 import { CrashSafeJournal } from "./lib/storage_idb.mjs";
 import { watermarkAndCompressReceiptImage } from "./lib/watermark.mjs";
@@ -48,6 +48,33 @@ function callWorker(op, payload = {}) {
     pendingWorker.set(id, resolve);
     worker.postMessage({ id, op, payload });
   });
+}
+
+let wasmInfo = null;
+
+function renderWasmStatus(st) {
+  wasmInfo = st;
+  const el = $("out-wasm");
+  if (!el) return;
+  if (st && st.ready) {
+    el.textContent = `ready ${st.threshold}-of-${st.participants} | fee ${st.feeBps} bps | self-test ${st.signSelfTest} (${st.selfTestMs} ms) | ${Math.round(st.rawBytes / 1024)} KB`;
+  } else {
+    el.textContent = `unavailable: ${st && st.error ? st.error : "unknown"}`;
+  }
+}
+
+// Main thread fetches the wasm bytes (the worker has fetch deleted on boot)
+// and hands them over; instantiate + self-test run inside the airgapped worker.
+async function initSignerWasm() {
+  try {
+    const res = await fetch("./monero_2of3.wasm");
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const bytes = await res.arrayBuffer();
+    const st = await callWorker("INIT_WASM", { bytes });
+    renderWasmStatus(st);
+  } catch (err) {
+    renderWasmStatus({ ready: false, error: String(err && err.message ? err.message : err) });
+  }
 }
 
 function showView(viewId) {
@@ -276,6 +303,8 @@ $("btn-start").onclick = async () => {
       tipBps,
       split,
       jitter,
+      // Fresh per-trade room key, separate from the persistent reputation key.
+      ephemeralRoomSeedHex: deriveTwoKeyIdentitySplit().ephemeralTradeRoomSeedHex,
       state: "AWAITING_ONCHAIN_DEPOSIT",
       banner: null
     };
@@ -313,6 +342,11 @@ $("btn-paid").onclick = async () => {
 };
 
 $("btn-release").onclick = async () => {
+  // Real monero_oxide check inside the airgapped worker before release state advances.
+  const check = await callWorker("SIGN_RELEASE_CHECK");
+  if (!check.ok) {
+    return alert(`2-of-3 wasm signer unavailable: ${check.error || "self-test failed"}`);
+  }
   if (!activeSession) activeSession = new Pluggable2of3Session(activeTrade.tradeId, activeTrade.arbiterId);
   const bShare = activeSession.signShare({ role: "BUYER", nonce: activeSession.newNonce("BUYER"), txHash: activeTrade.tradeId });
   const sShare = activeSession.signShare({ role: "SELLER", nonce: activeSession.newNonce("SELLER"), txHash: activeTrade.tradeId });
@@ -359,12 +393,33 @@ $("btn-reveal-words").onclick = async () => {
   }
 };
 
+$("btn-refresh-offers").onclick = async () => {
+  try {
+    const relays = $("adv-relays").value.split(/\s+/).map((s) => s.trim()).filter(Boolean).slice(0, 5);
+    const filter = buildLowDataOfferFilter({ currency: $("sel-currency").value, limit: 50 });
+    $("offer-list").textContent = `Querying ${relays.length} relay(s), limit ${filter.limit}, closes on EOSE...`;
+    const events = await fetchOffersOnceLowData({ relays, filter });
+    if (!events.length) {
+      $("offer-list").textContent = "No resting offers returned (or relays unreachable).";
+      return;
+    }
+    const lines = events.slice(0, 10).map((ev) => {
+      const when = new Date((ev.created_at || 0) * 1000).toISOString().slice(0, 16);
+      return `${ev.kind} ${String(ev.pubkey || "").slice(0, 12)}.. ${when} ${String(ev.id || "").slice(0, 10)}..`;
+    });
+    $("offer-list").textContent = `${events.length} offer event(s):\n` + lines.join("\n");
+  } catch (err) {
+    $("offer-list").textContent = `Offer fetch failed: ${String(err && err.message ? err.message : err)}`;
+  }
+};
+
 (async () => {
   $("adv-relays").value = DEFAULT_RELAYS.join("\n");
   const railsRes = await fetch("./data/rails.json");
   catalog = await railsRes.json();
   await loadLocale("en");
   populateCurrencies();
+  await initSignerWasm();
 
   const fp = await callWorker("FINGERPRINT_ADDR", { address: $("inp-dest").value.trim() });
   if (fp.ok) $("out-vault").textContent = `Airgapped Vault Fingerprint: ${fp.fingerprint}`;

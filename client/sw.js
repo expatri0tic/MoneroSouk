@@ -1,11 +1,12 @@
 // Offline-First 3G Service Worker
-const CACHE = "xmr-counter-v2.0.0";
+const CACHE = "xmr-counter-v2.0.1";
 const CORE_ASSETS = [
   "./",
   "./index.html",
   "./styles.css",
   "./app.js",
   "./vault-worker.js",
+  "./monero_2of3.wasm",
   "./manifest.webmanifest",
   "./data/rails.json",
   "./lib/ed25519.mjs",
