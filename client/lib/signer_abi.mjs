@@ -8,10 +8,16 @@ export const SIGNER_OPS = new Set([
   "DKG_R1",
   "DKG_R2",
   "DKG_FINALIZE",
+  "ENCODE_ADDRESS",
   "TEST_RING",
+  "TEST_INPUT",
+  "BUILD_TX",
   "SIGN_PREPROCESS",
   "SIGN_SHARE",
-  "SIGN_COMPLETE"
+  "SIGN_COMPLETE",
+  "TX_PREPROCESS",
+  "TX_SHARE",
+  "TX_COMPLETE"
 ]);
 
 function hexToBytes(hex) {
@@ -49,6 +55,13 @@ function frameAll(list) {
 function u32le(b, off) {
   return new DataView(b.buffer, b.byteOffset + off, 4).getUint32(0, true);
 }
+
+function u64le(b, off) {
+  return new DataView(b.buffer, b.byteOffset + off, 8).getBigUint64(0, true);
+}
+
+const dec = new TextDecoder();
+const enc = new TextEncoder();
 
 export function createSignerAbi(e) {
   function abiCall(inBlobs, outCap, invoke) {
@@ -139,6 +152,64 @@ export function createSignerAbi(e) {
         amount: "2395898000000"
       };
     }
+    if (op === "ENCODE_ADDRESS") {
+      const spend = hexToBytes(payload.spendPubHex);
+      const view = hexToBytes(payload.viewScalarHex);
+      const out = abiCall([spend, view], 256, (ex, p, o, cap) =>
+        ex.xmr_encode_address(payload.net, p[0], spend.length, p[1], view.length, o, cap)
+      );
+      return { address: dec.decode(out) };
+    }
+    if (op === "TEST_INPUT") {
+      const group = hexToBytes(payload.groupPubHex);
+      const out = abiCall([group], 4096, (ex, p, o, cap) =>
+        ex.xmr_test_input(p[0], 32, BigInt(payload.seed), o, cap)
+      );
+      return { inputsHex: toHex(out) };
+    }
+    if (op === "BUILD_TX") {
+      const ovk = hexToBytes(payload.ovkHex);
+      const inputs = hexToBytes(payload.inputsHex);
+      const recipient = enc.encode(payload.recipient);
+      const tip = payload.tip ? enc.encode(payload.tip) : new Uint8Array(0);
+      const change = payload.change ? enc.encode(payload.change) : new Uint8Array(0);
+      const out = abiCall([ovk, inputs, recipient, tip, change], 24576, (ex, p, o, cap) =>
+        ex.xmr_build_tx(
+          payload.hf, payload.net,
+          p[0], ovk.length,
+          p[1], inputs.length,
+          p[2], recipient.length,
+          p[3], tip.length,
+          payload.tipBps || 0,
+          p[4], change.length,
+          BigInt(payload.feePerWeight), BigInt(payload.feeMask),
+          o, cap
+        )
+      );
+      if (out[0] !== 1) throw new Error("BUILD_TX_BAD_VERSION");
+      const minerFee = u64le(out, 1);
+      const principal = u64le(out, 9);
+      const tipAmount = u64le(out, 17);
+      const txLen = u32le(out, 25);
+      let off = 29;
+      const txHex = toHex(out.subarray(off, off + txLen));
+      off += txLen;
+      const nkeys = u32le(out, off);
+      off += 4;
+      const txKeys = [];
+      for (let i = 0; i < nkeys; i++) {
+        txKeys.push(toHex(out.subarray(off, off + 32)));
+        off += 32;
+      }
+      if (off !== out.length) throw new Error("BUILD_TX_BAD_LENGTH");
+      return {
+        minerFee: minerFee.toString(),
+        principal: principal.toString(),
+        tip: tipAmount.toString(),
+        txHex,
+        txKeys
+      };
+    }
     if (op === "SIGN_PREPROCESS") {
       const keys = hexToBytes(payload.keysHex);
       const ring = hexToBytes(payload.ringHex);
@@ -170,6 +241,29 @@ export function createSignerAbi(e) {
         ex.xmr_sign_complete(payload.handle, p[0], shares.length, o, cap)
       );
       return { sigHex: toHex(out) };
+    }
+    if (op === "TX_PREPROCESS") {
+      const keys = hexToBytes(payload.keysHex);
+      const tx = hexToBytes(payload.txHex);
+      const seed = hexToBytes(payload.seedHex);
+      const out = abiCall([keys, tx, seed], 8192, (ex, p, o, cap) =>
+        ex.xmr_tx_preprocess(p[0], keys.length, p[1], tx.length, p[2], seed.length, o, cap)
+      );
+      return { handle: u32le(out, 0), preprocessHex: toHex(out.subarray(4)) };
+    }
+    if (op === "TX_SHARE") {
+      const others = frameAll(payload.others || []);
+      const out = abiCall([others], 8192, (ex, p, o, cap) =>
+        ex.xmr_tx_share(payload.handle, p[0], others.length, o, cap)
+      );
+      return { shareHex: toHex(out) };
+    }
+    if (op === "TX_COMPLETE") {
+      const shares = frameAll(payload.shares || []);
+      const out = abiCall([shares], 32768, (ex, p, o, cap) =>
+        ex.xmr_tx_complete(payload.handle, p[0], shares.length, o, cap)
+      );
+      return { txidHex: toHex(out.subarray(0, 32)), txHex: toHex(out.subarray(32)) };
     }
     throw new Error(`UNKNOWN_SIGNER_OP: ${op}`);
   }

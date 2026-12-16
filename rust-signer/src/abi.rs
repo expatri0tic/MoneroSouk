@@ -15,6 +15,12 @@
 //! - sign output: `u32 handle | preprocess bytes`
 //! - finalize:   `group_pub 32 | ThresholdKeys::serialize()`
 //! - complete:   `Clsag::write() | pseudo_out 32`
+//! - build input: `u32 n | n * (u32 ring_count | ring recs | u32 real_index
+//!                | key_offset 32 | mask 32 | u64 amount)`, ring recs are the
+//!                usual `u64 position | key 32 | commitment 32`
+//! - build output: `u8 1 | u64 miner_fee | u64 input_total | u64 tip | u32 tx_len
+//!                 | SignableTransaction::serialize() | u32 nkeys | nkeys*32`
+//! - tx complete: `txid 32 | Transaction::serialize()`
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -31,15 +37,23 @@ use rand_core::SeedableRng as _;
 use transcript::{RecommendedTranscript, Transcript as _};
 use zeroize::Zeroizing;
 
+use monero_wallet::address::{AddressType, MoneroAddress, Network};
 use monero_wallet::ed25519::{Commitment, CompressedPoint, Point, Scalar};
+use monero_wallet::interface::FeeRate;
 use monero_wallet::ringct::clsag::{ClsagContext, ClsagMultisig, Decoys};
+use monero_wallet::ringct::RctType;
+use monero_wallet::send::{
+  Change, SendError, SignableTransaction, TransactionMachine, TransactionSignMachine,
+  TransactionSignatureMachine,
+};
+use monero_wallet::OutputWithDecoys;
 
 use crate::{
   commit_poly, ctx_msg, eval_poly, make_pok, p, scalar_bytes, shared_view_scalar, verify_id_sig,
   verify_pok, verify_share, IdSig, IdentityKey, Pok,
 };
 
-pub const ABI_VERSION: u32 = 4;
+pub const ABI_VERSION: u32 = 5;
 
 pub const E_ARGS: i32 = -1;
 pub const E_FORMAT: i32 = -2;
@@ -412,6 +426,282 @@ pub fn view_scalar(group_pub: &[u8]) -> Result<Vec<u8>, i32> {
 }
 
 // ---------------------------------------------------------------------------
+// Address encoding + transaction building
+// ---------------------------------------------------------------------------
+
+fn network_of(net: u32) -> Result<Network, i32> {
+  match net {
+    0 => Ok(Network::Mainnet),
+    1 => Ok(Network::Stagenet),
+    2 => Ok(Network::Testnet),
+    _ => Err(E_ARGS),
+  }
+}
+
+fn parse_address(bytes: &[u8], network: Network) -> Result<MoneroAddress, i32> {
+  let s = std::str::from_utf8(bytes).map_err(|_| E_FORMAT)?;
+  MoneroAddress::from_str(network, s).map_err(|_| E_FORMAT)
+}
+
+/// Legacy address for `(network, spend public key, view secret scalar)`.
+///
+/// `net`: 0 = mainnet, 1 = stagenet, 2 = testnet. The view scalar is what the
+/// DKG yields (`xmr_view_scalar`); the view public key is derived inside.
+pub fn encode_address(net: u32, spend_pub: &[u8], view_scalar_b: &[u8]) -> Result<Vec<u8>, i32> {
+  if spend_pub.len() != 32 || view_scalar_b.len() != 32 {
+    return Err(E_ARGS);
+  }
+  let network = network_of(net)?;
+  let spend_b: [u8; 32] = spend_pub.try_into().map_err(|_| E_ARGS)?;
+  let spend = CompressedPoint::from(spend_b).decompress().ok_or(E_FORMAT)?;
+  let vs = dscalar(view_scalar_b)?;
+  let view_b = (DPoint::generator() * vs).compress().to_bytes();
+  let view = CompressedPoint::from(view_b).decompress().ok_or(E_CRYPTO)?;
+  let addr =
+    MoneroAddress::new(network, AddressType::Legacy, spend, view).map_err(|_| E_CRYPTO)?;
+  Ok(addr.to_string().into_bytes())
+}
+
+/// Parse `u32 n | n * (u32 ring_count | ring recs | u32 real_index
+/// | key_offset 32 | mask 32 | u64 amount)` into `OutputWithDecoys`.
+fn parse_build_inputs(buf: &[u8]) -> Result<Vec<OutputWithDecoys>, i32> {
+  let mut off = 0usize;
+  let n = u32::from_le_bytes(take(buf, &mut off, 4)?.try_into().unwrap()) as usize;
+  if n == 0 || n > 8 {
+    return Err(E_ARGS);
+  }
+  let mut out = Vec::with_capacity(n);
+  for _ in 0 .. n {
+    let count = u32::from_le_bytes(take(buf, &mut off, 4)?.try_into().unwrap()) as usize;
+    if count == 0 || count > 20 {
+      return Err(E_FORMAT);
+    }
+    let mut positions: Vec<u64> = Vec::with_capacity(count);
+    let mut ring: Vec<[Point; 2]> = Vec::with_capacity(count);
+    for i in 0 .. count {
+      let rec = take(buf, &mut off, 72)?;
+      let pos = u64::from_le_bytes(rec[0 .. 8].try_into().unwrap());
+      if i > 0 && pos <= *positions.last().unwrap() {
+        return Err(E_FORMAT);
+      }
+      positions.push(pos);
+      let key = CompressedPoint::from(<[u8; 32]>::try_from(&rec[8 .. 40]).unwrap())
+        .decompress()
+        .ok_or(E_FORMAT)?;
+      let com = CompressedPoint::from(<[u8; 32]>::try_from(&rec[40 .. 72]).unwrap())
+        .decompress()
+        .ok_or(E_FORMAT)?;
+      ring.push([key, com]);
+    }
+    let real_index = u32::from_le_bytes(take(buf, &mut off, 4)?.try_into().unwrap());
+    if real_index as usize >= count {
+      return Err(E_ARGS);
+    }
+    let ko = take(buf, &mut off, 32)?;
+    let ko_ds = dscalar(ko)?;
+    if ko_ds.to_bytes()[..] != ko[..] {
+      return Err(E_FORMAT);
+    }
+    let mask_b = take(buf, &mut off, 32)?;
+    let mask_ds = dscalar(mask_b)?;
+    let amount = u64::from_le_bytes(take(buf, &mut off, 8)?.try_into().unwrap());
+
+    let mut offsets: Vec<u64> = Vec::with_capacity(count);
+    offsets.push(positions[0]);
+    for i in 1 .. count {
+      offsets.push(positions[i] - positions[i - 1]);
+    }
+    let decoys = Decoys::new(offsets, real_index as u8, ring.clone()).ok_or(E_ARGS)?;
+
+    // Synthesize the `OutputWithDecoys::write` byte stream and read it back:
+    // OutputData::write | Decoys::write. OutputData fields are crate-private,
+    // so its published serialization is the only way to build one here.
+    let mut stream = Vec::with_capacity(160 + count * 65);
+    stream.extend_from_slice(&ring[real_index as usize][0].compress().to_bytes());
+    stream.extend_from_slice(ko);
+    Commitment::new(Scalar::from(mask_ds), amount)
+      .write(&mut stream)
+      .map_err(|_| E_FORMAT)?;
+    decoys.write(&mut stream).map_err(|_| E_FORMAT)?;
+    let mut cur = &stream[..];
+    let input = OutputWithDecoys::read(&mut cur).map_err(|_| E_FORMAT)?;
+    if !cur.is_empty() {
+      return Err(E_FORMAT);
+    }
+    out.push(input);
+  }
+  if off != buf.len() {
+    return Err(E_FORMAT);
+  }
+  Ok(out)
+}
+
+/// Build a sweep transaction paying `recipient` the escrow balance minus the
+/// miner fee (and optional voluntary tip, capped at 250 bps, fail-closed).
+///
+/// `change` is the escrow deposit address; the builder needs a second output
+/// and any remainder (normally zero) goes back there.
+///
+/// Returns `u8 1 | u64 miner_fee | u64 input_total | u64 tip | u32 tx_len
+/// | SignableTransaction::serialize() | u32 nkeys | nkeys*32` where the keys
+/// are the pre-sign `transaction_keys()` (primary first).
+#[allow(clippy::too_many_arguments)]
+pub fn build_tx(
+  hf: u32,
+  net: u32,
+  ovk: &[u8],
+  inputs_blob: &[u8],
+  recipient: &[u8],
+  tip: &[u8],
+  tip_bps: u32,
+  change: &[u8],
+  fee_per_weight: u64,
+  fee_mask: u64,
+) -> Result<Vec<u8>, i32> {
+  if tip_bps > 250 || ovk.len() != 32 {
+    return Err(E_ARGS);
+  }
+  let network = network_of(net)?;
+  let rct = match hf {
+    14 => RctType::ClsagBulletproof,
+    15 | 16 => RctType::ClsagBulletproofPlus,
+    _ => return Err(E_ARGS),
+  };
+  let fee_rate = FeeRate::new(fee_per_weight, fee_mask).ok_or(E_ARGS)?;
+  let inputs = parse_build_inputs(inputs_blob)?;
+  let recipient_addr = parse_address(recipient, network)?;
+  let tip_addr = if tip.is_empty() {
+    None
+  } else {
+    Some(parse_address(tip, network)?)
+  };
+  if (tip_addr.is_some()) != (tip_bps > 0) {
+    return Err(E_ARGS);
+  }
+  let change_addr = if change.is_empty() {
+    None
+  } else {
+    Some(parse_address(change, network)?)
+  };
+  let principal: u64 = inputs
+    .iter()
+    .map(|i| i.commitment().amount)
+    .try_fold(0u64, |a, b| a.checked_add(b))
+    .ok_or(E_ARGS)?;
+  let tip_amt: u64 = u64::try_from(
+    (u128::from(principal) * u128::from(tip_bps)) / 10_000,
+  )
+  .map_err(|_| E_ARGS)?;
+  let ovk_arr: [u8; 32] = ovk.try_into().map_err(|_| E_ARGS)?;
+
+  let build = |miner: u64| -> Result<SignableTransaction, SendError> {
+    let recipient_amt = principal
+      .checked_sub(tip_amt)
+      .and_then(|v| v.checked_sub(miner))
+      .ok_or(SendError::NotEnoughFunds {
+        inputs: principal,
+        outputs: principal,
+        necessary_fee: None,
+      })?;
+    let mut payments = vec![(recipient_addr, recipient_amt)];
+    if let Some(a) = tip_addr {
+      payments.push((a, tip_amt));
+    }
+    SignableTransaction::new(
+      rct,
+      Zeroizing::new(ovk_arr),
+      inputs.clone(),
+      payments,
+      Change::fingerprintable(change_addr),
+      Vec::new(),
+      fee_rate,
+    )
+  };
+
+  let mut miner: u64 = 0;
+  let mut built: Option<SignableTransaction> = None;
+  for _ in 0 .. 8 {
+    match build(miner) {
+      Ok(t) => {
+        let nf = t.necessary_fee();
+        if nf == miner {
+          built = Some(t);
+          break;
+        }
+        miner = nf;
+      }
+      Err(SendError::NotEnoughFunds { necessary_fee: Some(f), .. }) => {
+        if f == miner {
+          return Err(E_CRYPTO);
+        }
+        miner = f;
+      }
+      Err(_) => return Err(E_CRYPTO),
+    }
+  }
+  let tx = built.ok_or(E_CRYPTO)?;
+  let (tx_key, extra_keys) = tx.transaction_keys();
+  let blob = tx.serialize();
+
+  let mut out = Vec::with_capacity(37 + blob.len() + 4 + 32 * (1 + extra_keys.len()));
+  out.push(1u8);
+  out.extend_from_slice(&miner.to_le_bytes());
+  out.extend_from_slice(&principal.to_le_bytes());
+  out.extend_from_slice(&tip_amt.to_le_bytes());
+  out.extend_from_slice(&(blob.len() as u32).to_le_bytes());
+  out.extend_from_slice(&blob);
+  let primary: [u8; 32] = <[u8; 32]>::from((*tx_key).clone());
+  out.extend_from_slice(&(1 + extra_keys.len() as u32).to_le_bytes());
+  out.extend_from_slice(&primary);
+  for k in extra_keys {
+    let kb: [u8; 32] = <[u8; 32]>::from((*k).clone());
+    out.extend_from_slice(&kb);
+  }
+  Ok(out)
+}
+
+/// Deterministic single-input funding fixture for the builder tests and the
+/// local demo: a 16-ring around `group_pub` (with a non-zero key offset), the
+/// real index 3, and the matching mask/amount. Output is one `build_tx` input
+/// record stream (`u32 1 | ...`).
+///
+/// Test/demo only. Live spends take ring members and key offsets from chain
+/// `get_outs` plus a local scan.
+pub fn test_input(group_pub: &[u8], seed: u64) -> Result<Vec<u8>, i32> {
+  let g = dpoint(group_pub)?;
+  let mut rng = ChaCha20Rng::seed_from_u64(seed);
+  let offset_ds = DScalar::random(&mut rng);
+  let real_key = g + DPoint::generator() * offset_ds;
+  let mask = Scalar::random(&mut rng);
+  let mask_ds: DScalar = mask.clone().into();
+  let count = crate::RING_LEN as usize;
+
+  let mut out = Vec::with_capacity(16 + 4 + count * 72 + 4 + 32 + 32 + 8);
+  out.extend_from_slice(&1u32.to_le_bytes());
+  out.extend_from_slice(&(count as u32).to_le_bytes());
+  for i in 0 .. count {
+    let pos = 1_000u64 + (i as u64) * 37;
+    out.extend_from_slice(&pos.to_le_bytes());
+    if i == crate::RING_INDEX as usize {
+      out.extend_from_slice(&real_key.compress().to_bytes());
+    } else {
+      out.extend_from_slice(&(DPoint::generator() * DScalar::random(&mut rng)).compress().to_bytes());
+    }
+    let m = if i == crate::RING_INDEX as usize {
+      mask.clone()
+    } else {
+      Scalar::random(&mut rng)
+    };
+    out.extend_from_slice(&Commitment::new(m, crate::RING_AMOUNT).commit().compress().to_bytes());
+  }
+  out.extend_from_slice(&(crate::RING_INDEX as u32).to_le_bytes());
+  out.extend_from_slice(&offset_ds.to_bytes());
+  out.extend_from_slice(&mask_ds.to_bytes());
+  out.extend_from_slice(&crate::RING_AMOUNT.to_le_bytes());
+  Ok(out)
+}
+
+// ---------------------------------------------------------------------------
 // Signing state
 // ---------------------------------------------------------------------------
 
@@ -596,6 +886,107 @@ pub fn sign_complete(handle: u32, shares: &[u8]) -> Result<Vec<u8>, i32> {
   let mut out = Vec::new();
   clsag.write(&mut out).map_err(|_| E_FORMAT)?;
   out.extend_from_slice(&pseudo_out.compress().to_bytes());
+  Ok(out)
+}
+
+// ---------------------------------------------------------------------------
+// Transaction-level multisig state (SignableTransaction + TransactionMachine)
+// ---------------------------------------------------------------------------
+
+enum TxParty {
+  Preprocessed(Box<TransactionSignMachine>),
+  Signing(Box<TransactionSignatureMachine>),
+}
+
+static TX_STATE: Mutex<Vec<Option<TxParty>>> = Mutex::new(Vec::new());
+
+fn tx_store(state: TxParty) -> u32 {
+  let mut reg = TX_STATE.lock().unwrap();
+  reg.push(Some(state));
+  (reg.len() - 1) as u32
+}
+
+fn tx_take(handle: u32) -> Option<TxParty> {
+  let mut reg = TX_STATE.lock().unwrap();
+  reg.get_mut(handle as usize).and_then(|slot| slot.take())
+}
+
+fn tx_restore(handle: u32, state: TxParty) {
+  let mut reg = TX_STATE.lock().unwrap();
+  if let Some(slot) = reg.get_mut(handle as usize) {
+    *slot = Some(state);
+  }
+}
+
+/// Preprocess from a serialized `SignableTransaction` (the output of
+/// `xmr_build_tx`) and this party's `ThresholdKeys`.
+/// Returns `u32 handle | TransactionPreprocess bytes`.
+pub fn tx_preprocess(keys_blob: &[u8], txblob: &[u8], seed: &[u8]) -> Result<Vec<u8>, i32> {
+  let mut rng = seed_rng(seed)?;
+  let keys = ThresholdKeys::<Ed25519>::read(&mut &keys_blob[..]).map_err(|_| E_FORMAT)?;
+  let tx = SignableTransaction::read(&mut &txblob[..]).map_err(|_| E_FORMAT)?;
+  let machine: TransactionMachine = tx.multisig(keys).map_err(|_| E_CRYPTO)?;
+  let (sign_machine, preprocess) = machine.preprocess(&mut rng);
+  let bytes = preprocess.serialize();
+  let handle = tx_store(TxParty::Preprocessed(Box::new(sign_machine)));
+  let mut out = Vec::with_capacity(4 + bytes.len());
+  out.extend_from_slice(&handle.to_le_bytes());
+  out.extend_from_slice(&bytes);
+  Ok(out)
+}
+
+/// Sign round for a whole transaction. `others` holds the other signers'
+/// preprocess frames (`u16 id | u32 len | body`). Returns the share bytes.
+pub fn tx_share(handle: u32, others: &[u8]) -> Result<Vec<u8>, i32> {
+  let party = tx_take(handle).ok_or(E_SESSION)?;
+  let machine = match party {
+    TxParty::Preprocessed(m) => m,
+    other => {
+      tx_restore(handle, other);
+      return Err(E_SESSION);
+    }
+  };
+  let mut frames = parse_frames(others)?;
+  let mut map = HashMap::new();
+  for (id, body) in frames.drain(..) {
+    let pp = machine.read_preprocess(&mut &body[..]).map_err(|_| E_FORMAT)?;
+    if map.insert(p(id), pp).is_some() {
+      return Err(E_FORMAT);
+    }
+  }
+  // TransactionMachine generates its own message and asserts it is empty.
+  let (sig_machine, share) = machine.sign(map, &[]).map_err(|_| E_CRYPTO)?;
+  tx_restore(handle, TxParty::Signing(Box::new(sig_machine)));
+  Ok(share.serialize())
+}
+
+/// Complete a threshold transaction: returns `txid 32 | Transaction bytes`.
+pub fn tx_complete(handle: u32, shares: &[u8]) -> Result<Vec<u8>, i32> {
+  let party = tx_take(handle).ok_or(E_SESSION)?;
+  let machine = match party {
+    TxParty::Signing(m) => m,
+    other => {
+      tx_restore(handle, other);
+      return Err(E_SESSION);
+    }
+  };
+  let mut frames = parse_frames(shares)?;
+  let mut map = HashMap::new();
+  for (id, body) in frames.drain(..) {
+    let share = machine.read_share(&mut &body[..]).map_err(|_| E_FORMAT)?;
+    if map.insert(p(id), share).is_some() {
+      return Err(E_FORMAT);
+    }
+  }
+  let tx = machine.complete(map).map_err(|_| E_CRYPTO)?;
+  let blob = tx.serialize();
+  // Monero txid excludes the prunable part (BP + CLSAG), which is randomized
+  // per signing run; hash with a zero prunable hash like the network does.
+  let (pruned, _prunable) = tx.pruned_with_prunable();
+  let txid = pruned.hash_with_prunable_hash([0u8; 32]).ok_or(E_CRYPTO)?;
+  let mut out = Vec::with_capacity(32 + blob.len());
+  out.extend_from_slice(&txid);
+  out.extend_from_slice(&blob);
   Ok(out)
 }
 
@@ -808,5 +1199,116 @@ pub extern "C" fn xmr_sign_complete(
   out_len: u32,
 ) -> i32 {
   emit(sign_complete(handle, slice(shares_ptr, shares_len)), out_ptr, out_len)
+}
+
+#[no_mangle]
+pub extern "C" fn xmr_encode_address(
+  net: u32,
+  spend_ptr: u32,
+  spend_len: u32,
+  view_ptr: u32,
+  view_len: u32,
+  out_ptr: u32,
+  out_len: u32,
+) -> i32 {
+  emit(
+    encode_address(net, slice(spend_ptr, spend_len), slice(view_ptr, view_len)),
+    out_ptr,
+    out_len,
+  )
+}
+
+#[allow(clippy::too_many_arguments)]
+#[no_mangle]
+pub extern "C" fn xmr_build_tx(
+  hf: u32,
+  net: u32,
+  ovk_ptr: u32,
+  ovk_len: u32,
+  inputs_ptr: u32,
+  inputs_len: u32,
+  recipient_ptr: u32,
+  recipient_len: u32,
+  tip_ptr: u32,
+  tip_len: u32,
+  tip_bps: u32,
+  change_ptr: u32,
+  change_len: u32,
+  fee_per_weight: u64,
+  fee_mask: u64,
+  out_ptr: u32,
+  out_len: u32,
+) -> i32 {
+  emit(
+    build_tx(
+      hf,
+      net,
+      slice(ovk_ptr, ovk_len),
+      slice(inputs_ptr, inputs_len),
+      slice(recipient_ptr, recipient_len),
+      slice(tip_ptr, tip_len),
+      tip_bps,
+      slice(change_ptr, change_len),
+      fee_per_weight,
+      fee_mask,
+    ),
+    out_ptr,
+    out_len,
+  )
+}
+
+#[no_mangle]
+pub extern "C" fn xmr_test_input(
+  group_ptr: u32,
+  group_len: u32,
+  seed: u64,
+  out_ptr: u32,
+  out_len: u32,
+) -> i32 {
+  emit(test_input(slice(group_ptr, group_len), seed), out_ptr, out_len)
+}
+
+#[no_mangle]
+pub extern "C" fn xmr_tx_preprocess(
+  keys_ptr: u32,
+  keys_len: u32,
+  tx_ptr: u32,
+  tx_len: u32,
+  seed_ptr: u32,
+  seed_len: u32,
+  out_ptr: u32,
+  out_len: u32,
+) -> i32 {
+  emit(
+    tx_preprocess(
+      slice(keys_ptr, keys_len),
+      slice(tx_ptr, tx_len),
+      slice(seed_ptr, seed_len),
+    ),
+    out_ptr,
+    out_len,
+  )
+}
+
+#[no_mangle]
+pub extern "C" fn xmr_tx_share(
+  handle: u32,
+  others_ptr: u32,
+  others_len: u32,
+  out_ptr: u32,
+  out_len: u32,
+) -> i32 {
+  emit(tx_share(handle, slice(others_ptr, others_len)), out_ptr, out_len)
+}
+
+#[no_mangle]
+pub extern "C" fn xmr_tx_complete(
+  handle: u32,
+  shares_ptr: u32,
+  shares_len: u32,
+  out_ptr: u32,
+  out_len: u32,
+) -> i32 {
+  emit(tx_complete(handle, slice(shares_ptr, shares_len)), out_ptr, out_len)
 }
 

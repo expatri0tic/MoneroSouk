@@ -39,7 +39,10 @@ import {
 import { CrashSafeJournal } from "../client/lib/storage_idb.mjs";
 import { createSignerAbi } from "../client/lib/signer_abi.mjs";
 import { sealToPeer, openFromPeer, chacha20 } from "../client/lib/room_seal.mjs";
-import { runLocalThreePartyCeremony } from "../client/lib/trade_room.mjs";
+import {
+  runLocalThreePartyCeremony,
+  runLocalThreePartyTxCeremony
+} from "../client/lib/trade_room.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const CATALOG = JSON.parse(fs.readFileSync(path.join(ROOT, "client/data/rails.json"), "utf8"));
@@ -226,7 +229,7 @@ test("07: wasm signer artifact loads and runs real 2-of-3 monero-oxide self-test
   assert.equal(e.xmr_protocol_fee_bps(), 0);
   assert.equal(e.probe_2of3_sign_path(12345n), 1);
   assert.equal(e.probe_decoy_batch(7n, 500n), 75);
-  assert.equal(e.xmr_abi_version(), 4);
+  assert.equal(e.xmr_abi_version(), 5);
 });
 
 test("08: wasm per-party DKG (3 parties) agrees on group key and fails closed on bad pins", async () => {
@@ -398,4 +401,71 @@ test("10: 3-party trade-room ceremony runs real wasm DKG + 2-of-3 CLSAG signing 
   assert.equal(dispute.groupPubsAgree, true);
   assert.equal(dispute.sigsAgree, true);
   assert.equal(dispute.sigHexBytes, 16 * 32 + 32 + 32 + 32);
+});
+
+test("11: ABI v5 builds a real SignableTransaction and 2-of-3 signs it to a final tx over the sealed bus", async () => {
+  const wasm = fs.readFileSync(path.join(ROOT, "client", "monero_2of3.wasm"));
+  const { instance } = await WebAssembly.instantiate(wasm, {});
+  const abi = createSignerAbi(instance.exports);
+  const signer = async (op, payload) => abi.call(op, payload);
+  const RECIPIENT = "54kuPY9Ggm65EFpiFv9g8cSobegGcpn6n3FKtURkabksWszASD36pejRGFCw59pqXVSt5dj9dqRHk8d5g1CJAWCuTeTzuCb";
+  const journal = new CrashSafeJournal();
+
+  const happy = await runLocalThreePartyTxCeremony({
+    signer, tradeId: "TRD-TX-11", coalition: [1, 2], recipient: RECIPIENT,
+    inputSeed: 42, journal
+  });
+  assert.equal(happy.groupPubsAgree, true);
+  assert.equal(happy.viewScalarsAgree, true);
+  assert.equal(happy.depositAddressesAgree, true);
+  assert.match(happy.depositAddress, /^5[1-9A-HJ-NP-Za-km-z]{94}$/, "stagenet legacy address");
+  assert.equal(happy.txidAgree, true, "both signers must derive the same txid");
+  assert.match(happy.txidHex, /^[0-9a-f]{64}$/);
+  assert.equal(BigInt(happy.principal), 2395898000000n);
+  assert.ok(BigInt(happy.minerFee) > 0n, "miner fee must be non-zero");
+  assert.ok(BigInt(happy.minerFee) < BigInt(happy.principal) / 100n);
+  assert.ok(happy.txBytes > 1000, "assembled tx must be a real RingCT blob");
+  assert.equal(happy.txKeys.length, 1, "legacy recipient: one tx key");
+  assert.match(happy.txKeys[0], /^[0-9a-f]{64}$/);
+  const rec = await journal.loadCheckpoint("TRD-TX-11");
+  assert.equal(rec.snapshot.depositAddress, happy.depositAddress);
+  assert.equal(rec.snapshot.keysHex.length > 64, true);
+
+  // Dispute coalition over the same inputs/OVK lands on the same txid.
+  const ovk = "ab".repeat(32);
+  const dispute = await runLocalThreePartyTxCeremony({
+    signer, tradeId: "TRD-TX-11B", coalition: [2, 3], recipient: RECIPIENT,
+    inputSeed: 42, ovkHex: ovk
+  });
+  assert.equal(dispute.txidAgree, true);
+  assert.match(dispute.txidHex, /^[0-9a-f]{64}$/);
+
+  // VOLUNTARY tip 100 bps adds an output and changes the txid.
+  const tipped = await runLocalThreePartyTxCeremony({
+    signer, tradeId: "TRD-TX-11C", coalition: [1, 2], recipient: RECIPIENT,
+    tip: RECIPIENT, tipBps: 100, inputSeed: 42, ovkHex: ovk
+  });
+  assert.equal(tipped.tip, "23958980000" /* 1% of 2395898000000 */);
+  assert.ok(tipped.txBytes > dispute.txBytes, "tip output grows the tx");
+  assert.notEqual(tipped.txidHex, dispute.txidHex);
+
+  // Tip cap: >250 bps is rejected by the ABI itself, fail-closed.
+  const { inputsHex } = await signer("TEST_INPUT", { groupPubHex: happy.groupPubHex, seed: 42 });
+  await assert.rejects(
+    () => signer("BUILD_TX", {
+      hf: 16, net: 1, ovkHex: ovk, inputsHex, recipient: RECIPIENT,
+      tip: RECIPIENT, tipBps: 251, change: happy.depositAddress,
+      feePerWeight: 20000, feeMask: 10000
+    }),
+    /WASM_ABI_ERROR:-1/
+  );
+  // Wrong network address is rejected at parse, not silently encoded.
+  await assert.rejects(
+    () => signer("BUILD_TX", {
+      hf: 16, net: 0, ovkHex: ovk, inputsHex, recipient: RECIPIENT,
+      tip: "", tipBps: 0, change: happy.depositAddress,
+      feePerWeight: 20000, feeMask: 10000
+    }),
+    /WASM_ABI_ERROR:-2/
+  );
 });

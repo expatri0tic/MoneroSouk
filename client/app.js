@@ -13,7 +13,10 @@ import {
 import { DEFAULT_RELAYS, buildLowDataOfferFilter, fetchOffersOnceLowData, deriveTwoKeyIdentitySplit } from "./lib/nostr_client.mjs";
 import { assertDisjointNodeSets } from "./lib/rpc_guard.mjs";
 import { CrashSafeJournal } from "./lib/storage_idb.mjs";
-import { runLocalThreePartyCeremony, ROLE_INDEX } from "./lib/trade_room.mjs";
+import {
+  runLocalThreePartyTxCeremony,
+  ROLE_INDEX
+} from "./lib/trade_room.mjs";
 import { watermarkAndCompressReceiptImage } from "./lib/watermark.mjs";
 import { bytesToHex } from "./lib/ed25519.mjs";
 
@@ -213,7 +216,9 @@ function renderRoom(rec) {
       `Ceremony Role  : ${c.role || "-"} (index ${c.roleIndex || "-"})`,
       `Ceremony State : ${c.state || "OFFER_ACCEPTED"}`,
       `DKG Group Key  : ${c.groupPubHex ? c.groupPubHex.slice(0, 24) + "..." : "not derived"}`,
-      `CLSAG Sig Bytes: ${c.sigBytes || 0}`,
+      `Deposit Addr   : ${c.depositAddress || "not derived"}`,
+      `Signed Tx      : ${c.txidHex ? c.txidHex.slice(0, 24) + "..." : "not built"} (${c.txBytes || 0} B)`,
+      `Pre-sign tx_key: ${c.txKeyHex ? c.txKeyHex.slice(0, 16) + "..." : "-"}`,
       `Peers Online   : ${(c.peers || []).length}/2`
     ];
     if (c.sigHex) lines.push(`Last CLSAG     : ${c.sigHex.slice(0, 32)}...`);
@@ -382,28 +387,35 @@ $("btn-release").onclick = async () => {
     return alert(`2-of-3 wasm signer unavailable: ${check.error || "self-test failed"}`);
   }
   try {
-    activeTrade.banner = "Running 2-of-3 DKG + CLSAG (BUYER + SELLER; ARBITER offline) in the airgapped worker...";
+    activeTrade.banner = "Running 2-of-3 DKG, address encoding, tx build + CLSAG (BUYER + SELLER; ARBITER offline) in the airgapped worker...";
     renderRoom(activeTrade);
     const t0 = Date.now();
-    const res = await runLocalThreePartyCeremony({
+    const res = await runLocalThreePartyTxCeremony({
       signer: ceremonySigner,
       tradeId: activeTrade.tradeId,
-      coalition: [ROLE_INDEX.BUYER, ROLE_INDEX.SELLER]
+      coalition: [ROLE_INDEX.BUYER, ROLE_INDEX.SELLER],
+      recipient: "54kuPY9Ggm65EFpiFv9g8cSobegGcpn6n3FKtURkabksWszASD36pejRGFCw59pqXVSt5dj9dqRHk8d5g1CJAWCuTeTzuCb",
+      tipBps: activeTrade.tipBps || 0,
+      tip: (activeTrade.tipBps || 0) > 0 ? "54kuPY9Ggm65EFpiFv9g8cSobegGcpn6n3FKtURkabksWszASD36pejRGFCw59pqXVSt5dj9dqRHk8d5g1CJAWCuTeTzuCb" : "",
+      inputSeed: Date.now()
     });
-    if (!res.groupPubsAgree || !res.viewScalarsAgree || !res.sigsAgree) {
-      return alert("2-of-3 ceremony produced mismatched groups or signatures");
+    if (!res.groupPubsAgree || !res.txidAgree || !res.depositAddressesAgree) {
+      return alert("2-of-3 ceremony produced mismatched groups or txids");
     }
     activeTrade.ceremony = {
       ...(activeTrade.ceremony || {}),
-      state: "COMPLETED",
+      state: "TX_SIGNED",
       groupPubHex: res.groupPubHex,
-      sigHex: res.sigHex,
-      sigBytes: res.sigHexBytes,
+      depositAddress: res.depositAddress,
+      txidHex: res.txidHex,
+      txBytes: res.txBytes,
+      minerFee: res.minerFee,
+      txKeyHex: (res.txKeys && res.txKeys[0]) || null,
       ms: Date.now() - t0,
-      note: `Local 3-party demo over synthetic ring (${Date.now() - t0} ms). Not a broadcastable tx: needs chain get_outs + tx prefix hash.`
+      note: `Local 3-party demo over synthetic ring (${Date.now() - t0} ms). Not broadcastable: needs chain get_outs + a local scan for live inputs.`
     };
     activeTrade.state = "RELEASED_2_OF_3";
-    activeTrade.banner = `2-of-3 CLSAG signed locally: ${res.sigHexBytes} B, ${Date.now() - t0} ms, both signers match. Real broadcast still needs chain-supplied ring + tx prefix.`;
+    activeTrade.banner = `2-of-3 signed tx assembled: ${res.txBytes} B, txid ${res.txidHex.slice(0, 16)}..., ${Date.now() - t0} ms. Real broadcast still needs chain-supplied inputs.`;
     settledTradesCount += 1;
     localStorage.setItem("xmr_settled_count", String(settledTradesCount));
     await journal.saveCheckpoint(activeTrade.tradeId, "CLOSED", activeTrade);
