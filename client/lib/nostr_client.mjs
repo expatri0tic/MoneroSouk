@@ -1,0 +1,135 @@
+// Low-Data Invisible Nostr Relay Transport (3G / Budget Android Optimized)
+// - Bounded filters (limit <= 50, auto-close on EOSE for browse queries)
+// - Two-key split: persistent reputation key vs. fresh per-trade ephemeral room key
+// - Atomic Maker ACCEPT tie-breaker preventing multi-Taker collisions on public relays
+import { ed25519Sign, ed25519Verify, bytesToHex, hexToBytes } from "./ed25519.mjs";
+import { canonicalJsonBytes } from "./protocol.mjs";
+
+export const KIND_RESTING_OFFER = 38383;
+export const KIND_ARBITER_PROFILE = 38384;
+export const KIND_TRADE_INTENT = 21059;
+export const KIND_MAKER_ACCEPT = 21060;
+export const KIND_TRADE_RECEIPT = 38385;
+
+// Geographically diverse default relays (non-single-ASN)
+export const DEFAULT_RELAYS = [
+  "wss://relay.damus.io",
+  "wss://nos.lol",
+  "wss://nostr.mom",
+  "wss://relay.primal.net",
+  "wss://nostr.wine"
+];
+
+export function buildLowDataOfferFilter({ currency, side = null, limit = 50 }) {
+  const capped = Math.min(Math.max(1, Number(limit || 50)), 50);
+  const filter = {
+    kinds: [KIND_RESTING_OFFER],
+    "#c": [String(currency).toUpperCase()],
+    limit: capped
+  };
+  if (side) filter["#s"] = [side];
+  return filter;
+}
+
+export function buildTradeRoomFilter({ ephemeralRoomPubHex }) {
+  return {
+    kinds: [KIND_TRADE_INTENT, KIND_MAKER_ACCEPT, 1059],
+    "#p": [ephemeralRoomPubHex],
+    limit: 25
+  };
+}
+
+export function deriveTwoKeyIdentitySplit() {
+  const repSeed = new Uint8Array(32);
+  const roomSeed = new Uint8Array(32);
+  globalThis.crypto.getRandomValues(repSeed);
+  globalThis.crypto.getRandomValues(roomSeed);
+  return {
+    reputationSeedHex: bytesToHex(repSeed),
+    ephemeralTradeRoomSeedHex: bytesToHex(roomSeed)
+  };
+}
+
+export class MakerOfferLockCoordinator {
+  constructor() {
+    this.locks = new Map();
+  }
+
+  async acceptSingleTaker({ offerId, tradeId, takerRoomPubHex, makerSeed32 }) {
+    if (this.locks.has(offerId)) {
+      const cur = this.locks.get(offerId);
+      throw new Error(`OFFER_ALREADY_LOCKED: Bound to ${cur.tradeId}.`);
+    }
+    const body = {
+      kind: KIND_MAKER_ACCEPT,
+      offerId,
+      tradeId,
+      takerRoomPubHex,
+      acceptedAtUnix: Math.floor(Date.now() / 1000)
+    };
+    const sigHex = bytesToHex(await ed25519Sign(makerSeed32, canonicalJsonBytes(body)));
+    const packet = { ...body, sigHex };
+    this.locks.set(offerId, packet);
+    return packet;
+  }
+
+  async verifyMakerAccept({ packet, makerPubHex }) {
+    const { sigHex, ...body } = packet;
+    return ed25519Verify(hexToBytes(makerPubHex), canonicalJsonBytes(body), hexToBytes(sigHex));
+  }
+}
+
+export function createZeroMetadataWakeupPing(offerId) {
+  return {
+    title: "XMR.COUNTER",
+    body: `New trade request (${offerId})`
+  };
+}
+
+/**
+ * Low-data EOSE-closing multi-relay query helper for browser runtime.
+ */
+export async function fetchOffersOnceLowData({ relays = DEFAULT_RELAYS, filter, timeoutMs = 3500 }) {
+  if (typeof globalThis.WebSocket === "undefined") return [];
+  const subId = "xmr-" + Math.random().toString(36).slice(2, 8);
+  const eventsById = new Map();
+
+  const perRelay = relays.slice(0, 5).map(
+    (url) =>
+      new Promise((resolve) => {
+        let settled = false;
+        let ws;
+        const done = () => {
+          if (settled) return;
+          settled = true;
+          try { if (ws && ws.readyState <= 1) ws.close(); } catch {}
+          resolve();
+        };
+        const timer = setTimeout(done, timeoutMs);
+        try {
+          ws = new globalThis.WebSocket(url);
+          ws.onopen = () => ws.send(JSON.stringify(["REQ", subId, filter]));
+          ws.onmessage = (ev) => {
+            try {
+              const msg = JSON.parse(ev.data);
+              if (msg[0] === "EVENT" && msg[2] && msg[2].id) {
+                eventsById.set(msg[2].id, msg[2]);
+              } else if (msg[0] === "EOSE") {
+                clearTimeout(timer);
+                ws.send(JSON.stringify(["CLOSE", subId]));
+                done();
+              }
+            } catch {}
+          };
+          ws.onerror = () => { clearTimeout(timer); done(); };
+          ws.onclose = () => { clearTimeout(timer); done(); };
+        } catch {
+          clearTimeout(timer);
+          done();
+        }
+      })
+  );
+
+  await Promise.all(perRelay);
+  return [...eventsById.values()];
+}

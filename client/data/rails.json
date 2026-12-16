@@ -1,0 +1,569 @@
+{
+  "version": "2.0.0",
+  "tiers": {
+    "INSTANT_PUSH": {
+      "defaultWindowMinutes": 90
+    },
+    "MOBILE_MONEY": {
+      "defaultWindowMinutes": 90
+    },
+    "CRYPTO_BRIDGE": {
+      "defaultWindowMinutes": 60
+    },
+    "CASH_IN_PERSON": {
+      "defaultWindowMinutes": 1440
+    },
+    "CASH_BY_MAIL": {
+      "defaultWindowMinutes": 14400
+    }
+  },
+  "defaultArbiters": [
+    {
+      "id": "arb-sea-01",
+      "label": "SEA PromptPay / QRIS Arbiter",
+      "pubHex": "03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8",
+      "currencies": [
+        "THB",
+        "IDR",
+        "VND",
+        "PHP",
+        "USDT",
+        "BTC"
+      ],
+      "languages": [
+        "en",
+        "th",
+        "id"
+      ]
+    },
+    {
+      "id": "arb-eu-01",
+      "label": "Baltic & Madeira SEPA / MB WAY Arbiter",
+      "pubHex": "03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8",
+      "currencies": [
+        "EUR",
+        "CHF",
+        "PLN",
+        "GBP",
+        "USDT",
+        "BTC"
+      ],
+      "languages": [
+        "en",
+        "pt",
+        "es"
+      ]
+    },
+    {
+      "id": "arb-af-01",
+      "label": "East & Southern Africa M-Pesa / PayShap Arbiter",
+      "pubHex": "03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8",
+      "currencies": [
+        "KES",
+        "ZAR",
+        "NGN",
+        "USDT",
+        "BTC"
+      ],
+      "languages": [
+        "en",
+        "sw"
+      ]
+    },
+    {
+      "id": "arb-latam-01",
+      "label": "LATAM Yape / Pix / Pago Movil / SIPAP Arbiter",
+      "pubHex": "03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8",
+      "currencies": [
+        "PEN",
+        "VES",
+        "PYG",
+        "UYU",
+        "BRL",
+        "ARS",
+        "USD",
+        "USDT",
+        "BTC"
+      ],
+      "languages": [
+        "es",
+        "pt",
+        "en"
+      ]
+    },
+    {
+      "id": "arb-ea-us-01",
+      "label": "East Asia & Americas Cash / Bank Arbiter",
+      "pubHex": "03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8",
+      "currencies": [
+        "JPY",
+        "KRW",
+        "USD",
+        "USDT",
+        "BTC"
+      ],
+      "languages": [
+        "en",
+        "es"
+      ]
+    }
+  ],
+  "currencies": {
+    "THB": {
+      "region": "SEA",
+      "decimals": 2,
+      "jitterMode": "CENTS_01_89",
+      "sampleRate": 8347.6,
+      "starterLimit": 9000,
+      "minTrade": 500,
+      "maxTrade": 150000,
+      "rails": [
+        {
+          "id": "PROMPTPAY",
+          "name": "PromptPay QR",
+          "tier": "INSTANT_PUSH",
+          "supportsMemo": false
+        },
+        {
+          "id": "TH_BANK",
+          "name": "Thai Instant Bank Transfer",
+          "tier": "INSTANT_PUSH",
+          "supportsMemo": true
+        },
+        {
+          "id": "TH_CASH",
+          "name": "Cash in Person (TH)",
+          "tier": "CASH_IN_PERSON",
+          "supportsMemo": false
+        }
+      ]
+    },
+    "IDR": {
+      "region": "SEA",
+      "decimals": 0,
+      "jitterMode": "INT_1_89",
+      "sampleRate": 3950000,
+      "starterLimit": 4000000,
+      "minTrade": 200000,
+      "maxTrade": 75000000,
+      "rails": [
+        {
+          "id": "QRIS",
+          "name": "QRIS",
+          "tier": "INSTANT_PUSH",
+          "supportsMemo": false
+        },
+        {
+          "id": "BCA",
+          "name": "BCA / Mandiri Transfer",
+          "tier": "INSTANT_PUSH",
+          "supportsMemo": true
+        },
+        {
+          "id": "GOPAY_DANA",
+          "name": "GoPay / DANA",
+          "tier": "MOBILE_MONEY",
+          "supportsMemo": false
+        },
+        {
+          "id": "ID_CASH",
+          "name": "Cash in Person (Bali / Jakarta)",
+          "tier": "CASH_IN_PERSON",
+          "supportsMemo": false
+        }
+      ]
+    },
+    "VND": {
+      "region": "SEA",
+      "decimals": 0,
+      "jitterMode": "INT_100_8900",
+      "sampleRate": 6250000,
+      "starterLimit": 6000000,
+      "minTrade": 300000,
+      "maxTrade": 120000000,
+      "rails": [
+        {
+          "id": "VIETQR",
+          "name": "VietQR Napas 247",
+          "tier": "INSTANT_PUSH",
+          "supportsMemo": true
+        },
+        {
+          "id": "MOMO_VN",
+          "name": "MoMo Wallet",
+          "tier": "MOBILE_MONEY",
+          "supportsMemo": false
+        }
+      ]
+    },
+    "PHP": {
+      "region": "SEA",
+      "decimals": 2,
+      "jitterMode": "CENTS_01_89",
+      "sampleRate": 14300,
+      "starterLimit": 14000,
+      "minTrade": 750,
+      "maxTrade": 250000,
+      "rails": [
+        {
+          "id": "GCASH",
+          "name": "GCash / Maya",
+          "tier": "MOBILE_MONEY",
+          "supportsMemo": false
+        },
+        {
+          "id": "INSTAPAY_PH",
+          "name": "InstaPay Bank Transfer",
+          "tier": "INSTANT_PUSH",
+          "supportsMemo": true
+        }
+      ]
+    },
+    "JPY": {
+      "region": "EAST_ASIA",
+      "decimals": 0,
+      "jitterMode": "INT_1_89",
+      "sampleRate": 37400,
+      "starterLimit": 40000,
+      "minTrade": 3000,
+      "maxTrade": 750000,
+      "rails": [
+        {
+          "id": "FURIKOMI",
+          "name": "Furikomi Bank Transfer",
+          "tier": "INSTANT_PUSH",
+          "supportsMemo": true
+        },
+        {
+          "id": "PAYPAY",
+          "name": "PayPay",
+          "tier": "MOBILE_MONEY",
+          "supportsMemo": false
+        },
+        {
+          "id": "JP_CASH",
+          "name": "Cash in Person (Tokyo / Osaka)",
+          "tier": "CASH_IN_PERSON",
+          "supportsMemo": false
+        }
+      ]
+    },
+    "KRW": {
+      "region": "EAST_ASIA",
+      "decimals": 0,
+      "jitterMode": "INT_10_890",
+      "sampleRate": 348000,
+      "starterLimit": 350000,
+      "minTrade": 25000,
+      "maxTrade": 6000000,
+      "rails": [
+        {
+          "id": "KR_BANK",
+          "name": "Korean Domestic Bank Transfer",
+          "tier": "INSTANT_PUSH",
+          "supportsMemo": true
+        },
+        {
+          "id": "KAKAOPAY",
+          "name": "KakaoPay / Toss",
+          "tier": "MOBILE_MONEY",
+          "supportsMemo": false
+        }
+      ]
+    },
+    "KES": {
+      "region": "AFRICA",
+      "decimals": 2,
+      "jitterMode": "CENTS_01_89",
+      "sampleRate": 31600,
+      "starterLimit": 30000,
+      "minTrade": 1500,
+      "maxTrade": 500000,
+      "rails": [
+        {
+          "id": "MPESA",
+          "name": "M-Pesa",
+          "tier": "MOBILE_MONEY",
+          "supportsMemo": false
+        },
+        {
+          "id": "PESALINK",
+          "name": "PesaLink Instant",
+          "tier": "INSTANT_PUSH",
+          "supportsMemo": true
+        }
+      ]
+    },
+    "ZAR": {
+      "region": "AFRICA",
+      "decimals": 2,
+      "jitterMode": "CENTS_01_89",
+      "sampleRate": 4420,
+      "starterLimit": 4500,
+      "minTrade": 250,
+      "maxTrade": 85000,
+      "rails": [
+        {
+          "id": "PAYSHAP",
+          "name": "PayShap / Instant EFT",
+          "tier": "INSTANT_PUSH",
+          "supportsMemo": true
+        },
+        {
+          "id": "CAPITEC",
+          "name": "Capitec / FNB Pay",
+          "tier": "INSTANT_PUSH",
+          "supportsMemo": true
+        }
+      ]
+    },
+    "NGN": {
+      "region": "AFRICA",
+      "decimals": 2,
+      "jitterMode": "CENTS_01_89",
+      "sampleRate": 395000,
+      "starterLimit": 350000,
+      "minTrade": 15000,
+      "maxTrade": 6000000,
+      "rails": [
+        {
+          "id": "NIP_NG",
+          "name": "NIP Instant Bank / OPay / PalmPay",
+          "tier": "INSTANT_PUSH",
+          "supportsMemo": true
+        }
+      ]
+    },
+    "EUR": {
+      "region": "EU",
+      "decimals": 2,
+      "jitterMode": "CENTS_01_89",
+      "sampleRate": 229.5,
+      "starterLimit": 250,
+      "minTrade": 20,
+      "maxTrade": 5000,
+      "rails": [
+        {
+          "id": "SEPA_INSTANT",
+          "name": "SEPA Instant (Estonia / Madeira / EU)",
+          "tier": "INSTANT_PUSH",
+          "supportsMemo": true
+        },
+        {
+          "id": "MB_WAY",
+          "name": "MB WAY (Portugal / Madeira)",
+          "tier": "MOBILE_MONEY",
+          "supportsMemo": false
+        },
+        {
+          "id": "REVOLUT",
+          "name": "Revolut Instant",
+          "tier": "MOBILE_MONEY",
+          "supportsMemo": true
+        },
+        {
+          "id": "EU_CASH",
+          "name": "Cash in Person / By Mail (EU)",
+          "tier": "CASH_IN_PERSON",
+          "supportsMemo": false
+        }
+      ]
+    },
+    "VES": {
+      "region": "LATAM",
+      "decimals": 2,
+      "jitterMode": "CENTS_01_89",
+      "sampleRate": 14800,
+      "starterLimit": 15000,
+      "minTrade": 500,
+      "maxTrade": 300000,
+      "rails": [
+        {
+          "id": "PAGO_MOVIL",
+          "name": "Pago Movil",
+          "tier": "INSTANT_PUSH",
+          "supportsMemo": false
+        },
+        {
+          "id": "VE_BANK",
+          "name": "Transferencia Bancaria",
+          "tier": "INSTANT_PUSH",
+          "supportsMemo": true
+        }
+      ]
+    },
+    "PEN": {
+      "region": "LATAM",
+      "decimals": 2,
+      "jitterMode": "CENTS_01_89",
+      "sampleRate": 915,
+      "starterLimit": 950,
+      "minTrade": 50,
+      "maxTrade": 18000,
+      "rails": [
+        {
+          "id": "YAPE",
+          "name": "Yape",
+          "tier": "MOBILE_MONEY",
+          "supportsMemo": false
+        },
+        {
+          "id": "PLIN",
+          "name": "Plin",
+          "tier": "MOBILE_MONEY",
+          "supportsMemo": false
+        },
+        {
+          "id": "PE_BANK",
+          "name": "BCP / Interbank Transfer",
+          "tier": "INSTANT_PUSH",
+          "supportsMemo": true
+        }
+      ]
+    },
+    "PYG": {
+      "region": "LATAM",
+      "decimals": 0,
+      "jitterMode": "INT_100_8900",
+      "sampleRate": 1930000,
+      "starterLimit": 2000000,
+      "minTrade": 100000,
+      "maxTrade": 35000000,
+      "rails": [
+        {
+          "id": "SIPAP",
+          "name": "SIPAP Instant Transfer",
+          "tier": "INSTANT_PUSH",
+          "supportsMemo": true
+        }
+      ]
+    },
+    "UYU": {
+      "region": "LATAM",
+      "decimals": 2,
+      "jitterMode": "CENTS_01_89",
+      "sampleRate": 10450,
+      "starterLimit": 10000,
+      "minTrade": 500,
+      "maxTrade": 200000,
+      "rails": [
+        {
+          "id": "PREX",
+          "name": "Prex / MiDinero",
+          "tier": "MOBILE_MONEY",
+          "supportsMemo": false
+        },
+        {
+          "id": "UY_BANK",
+          "name": "BROU / Itau Instant",
+          "tier": "INSTANT_PUSH",
+          "supportsMemo": true
+        }
+      ]
+    },
+    "BRL": {
+      "region": "LATAM",
+      "decimals": 2,
+      "jitterMode": "CENTS_01_89",
+      "sampleRate": 1390,
+      "starterLimit": 1500,
+      "minTrade": 80,
+      "maxTrade": 25000,
+      "rails": [
+        {
+          "id": "PIX",
+          "name": "Pix Instant",
+          "tier": "INSTANT_PUSH",
+          "supportsMemo": true
+        }
+      ]
+    },
+    "USD": {
+      "region": "US_AND_SV",
+      "decimals": 2,
+      "jitterMode": "CENTS_01_89",
+      "sampleRate": 246,
+      "starterLimit": 250,
+      "minTrade": 20,
+      "maxTrade": 5000,
+      "rails": [
+        {
+          "id": "CASH_BY_MAIL",
+          "name": "Cash by Mail (Tracked)",
+          "tier": "CASH_BY_MAIL",
+          "supportsMemo": false
+        },
+        {
+          "id": "CASH_IN_PERSON",
+          "name": "Cash in Person",
+          "tier": "CASH_IN_PERSON",
+          "supportsMemo": false
+        },
+        {
+          "id": "ZELLE",
+          "name": "Zelle / Domestic Push",
+          "tier": "INSTANT_PUSH",
+          "supportsMemo": true
+        },
+        {
+          "id": "SV_TRANSFER",
+          "name": "El Salvador Bank / Chivo",
+          "tier": "MOBILE_MONEY",
+          "supportsMemo": false
+        }
+      ]
+    },
+    "USDT": {
+      "region": "UNIVERSAL",
+      "decimals": 2,
+      "jitterMode": "CENTS_01_89",
+      "sampleRate": 246,
+      "starterLimit": 500,
+      "minTrade": 10,
+      "maxTrade": 25000,
+      "rails": [
+        {
+          "id": "USDT_TRC20",
+          "name": "USDT (TRC20)",
+          "tier": "CRYPTO_BRIDGE",
+          "supportsMemo": false
+        },
+        {
+          "id": "USDT_TON",
+          "name": "USDT (TON)",
+          "tier": "CRYPTO_BRIDGE",
+          "supportsMemo": true
+        },
+        {
+          "id": "USDT_ARB",
+          "name": "USDT (Arbitrum / Polygon)",
+          "tier": "CRYPTO_BRIDGE",
+          "supportsMemo": false
+        }
+      ]
+    },
+    "BTC": {
+      "region": "UNIVERSAL",
+      "decimals": 8,
+      "jitterMode": "SATS_10_89",
+      "sampleRate": 0.00258,
+      "starterLimit": 0.005,
+      "minTrade": 0.0002,
+      "maxTrade": 0.25,
+      "rails": [
+        {
+          "id": "BTC_LN",
+          "name": "Bitcoin Lightning",
+          "tier": "CRYPTO_BRIDGE",
+          "supportsMemo": true
+        },
+        {
+          "id": "BTC_ONCHAIN",
+          "name": "Bitcoin On-Chain",
+          "tier": "CRYPTO_BRIDGE",
+          "supportsMemo": false
+        }
+      ]
+    }
+  }
+}

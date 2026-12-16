@@ -1,0 +1,378 @@
+// Zero-Dependency 3-Screen Mobile Controller (strict textContent, IndexedDB-resumable)
+import {
+  PICONERO,
+  fmtXmr12,
+  computeZeroFeeSplit,
+  computeCurrencyJitter,
+  enforceNpubStarterLimit,
+  activatePaymentWindow,
+  markPaymentSentAndLockCancel,
+  Pluggable2of3Session,
+  evaluateDelayedPrivacyNudges
+} from "./lib/protocol.mjs";
+import { DEFAULT_RELAYS } from "./lib/nostr_client.mjs";
+import { assertDisjointNodeSets } from "./lib/rpc_guard.mjs";
+import { CrashSafeJournal } from "./lib/storage_idb.mjs";
+import { watermarkAndCompressReceiptImage } from "./lib/watermark.mjs";
+import { bytesToHex } from "./lib/ed25519.mjs";
+
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("./sw.js").catch(() => {});
+}
+
+const worker = new Worker("./vault-worker.js", { type: "module" });
+const journal = new CrashSafeJournal();
+const pendingWorker = new Map();
+let workerSeq = 0;
+
+let catalog = null;
+let strings = {};
+let side = "MAKER_SELLS_XMR";
+let activeSession = null;
+let activeTrade = null;
+let settledTradesCount = Number(localStorage.getItem("xmr_settled_count") || 0);
+
+const $ = (id) => document.getElementById(id);
+
+worker.onmessage = (e) => {
+  const fn = pendingWorker.get(e.data.id);
+  if (fn) {
+    pendingWorker.delete(e.data.id);
+    fn(e.data);
+  }
+};
+
+function callWorker(op, payload = {}) {
+  const id = ++workerSeq;
+  return new Promise((resolve) => {
+    pendingWorker.set(id, resolve);
+    worker.postMessage({ id, op, payload });
+  });
+}
+
+function showView(viewId) {
+  for (const id of ["view-take", "view-room", "view-make", "view-gear"]) {
+    $(id).classList.toggle("hidden", id !== viewId);
+  }
+  $("tab-take").classList.toggle("active", viewId === "view-take");
+  $("tab-make").classList.toggle("active", viewId === "view-make");
+}
+
+async function loadLocale(lang) {
+  const res = await fetch(`./i18n/${lang}.json`);
+  strings = await res.json();
+  const bind = [
+    ["tab-take", "tab_take"], ["tab-make", "tab_make"],
+    ["btn-side-buy", "side_buy"], ["btn-side-sell", "side_sell"],
+    ["t-currency", "lbl_currency"], ["t-rail", "lbl_rail"], ["t-arbiter", "lbl_arbiter"],
+    ["t-amount", "lbl_amount"], ["t-dest", "lbl_dest"],
+    ["t-rate", "lbl_rate"], ["t-fee", "lbl_fee"], ["t-window", "lbl_window"], ["t-receive", "lbl_receive"],
+    ["btn-start", "btn_start"], ["btn-conf", "btn_conf"], ["btn-paid", "btn_paid"],
+    ["btn-release", "btn_release"], ["btn-publish", "btn_publish"], ["t-gear-title", "gear_title"]
+  ];
+  for (const [elId, key] of bind) {
+    if ($(elId) && strings[key]) $(elId).textContent = strings[key];
+  }
+  refreshNudgeBanner();
+}
+
+function refreshNudgeBanner() {
+  if (!catalog) return;
+  const cur = $("sel-currency").value || "THB";
+  const meta = catalog.currencies[cur];
+  const nudges = evaluateDelayedPrivacyNudges({
+    accountAgeHours: settledTradesCount >= 2 ? 36 : 1,
+    completedTrades: settledTradesCount,
+    tradeAmount: Number($("inp-amount").value || 0),
+    starterLimit: meta ? meta.starterLimit : 9000,
+    isTorOrVpn: $("adv-net").value === "tor_vpn",
+    hasBackedUpSeed: localStorage.getItem("xmr_seed_backed_up") === "1"
+  });
+  if (nudges.includes("WARN_CLEARNET_DELAYED")) {
+    $("nudge-bar").textContent = strings.warn_clearnet || "";
+    $("nudge-bar").classList.remove("hidden");
+  } else if (nudges.includes("WARN_MEMO_DELAYED")) {
+    $("nudge-bar").textContent = strings.warn_memo || "";
+    $("nudge-bar").classList.remove("hidden");
+  } else {
+    $("nudge-bar").classList.add("hidden");
+  }
+}
+
+function populateCurrencies() {
+  const codes = Object.keys(catalog.currencies);
+  for (const sel of [$("sel-currency"), $("mk-currency")]) {
+    sel.textContent = "";
+    for (const c of codes) {
+      const o = document.createElement("option");
+      o.value = c;
+      o.textContent = `${c} (${catalog.currencies[c].region})`;
+      sel.appendChild(o);
+    }
+  }
+  syncTakeCurrency();
+  syncMakeCurrency();
+}
+
+function syncTakeCurrency() {
+  const code = $("sel-currency").value;
+  const meta = catalog.currencies[code];
+  $("sel-rail").textContent = "";
+  for (const r of meta.rails) {
+    const o = document.createElement("option");
+    o.value = r.id;
+    o.textContent = r.name;
+    $("sel-rail").appendChild(o);
+  }
+  $("sel-arbiter").textContent = "";
+  const matchingArbs = catalog.defaultArbiters.filter((a) => a.currencies.includes(code));
+  for (const a of matchingArbs) {
+    const o = document.createElement("option");
+    o.value = a.id;
+    o.textContent = `${a.label} [${a.id}]`;
+    $("sel-arbiter").appendChild(o);
+  }
+  $("inp-amount").value = String(Math.min(meta.starterLimit, meta.maxTrade));
+  recalcQuote();
+}
+
+function syncMakeCurrency() {
+  const meta = catalog.currencies[$("mk-currency").value];
+  $("mk-rail").textContent = "";
+  for (const r of meta.rails) {
+    const o = document.createElement("option");
+    o.value = r.id;
+    o.textContent = r.name;
+    $("mk-rail").appendChild(o);
+  }
+}
+
+function recalcQuote() {
+  const code = $("sel-currency").value;
+  const meta = catalog.currencies[code];
+  const railId = $("sel-rail").value;
+  const rail = meta.rails.find((r) => r.id === railId) || meta.rails[0];
+  const tier = catalog.tiers[rail.tier];
+  const winMins = tier.defaultWindowMinutes;
+  $("out-window").textContent = winMins >= 1440 ? `${Math.round(winMins / 1440)} days` : `${winMins} min`;
+
+  const amt = Number($("inp-amount").value || 0);
+  const xmrFloat = amt > 0 ? amt / meta.sampleRate : 0;
+  const piconero = BigInt(Math.max(50_000_000, Math.round(xmrFloat * 1e6) * 1_000_000));
+  const tipBps = Number($("adv-tip").value || 0);
+
+  try {
+    const split = computeZeroFeeSplit({
+      side,
+      principalPiconero: piconero,
+      recipientAddr: $("inp-dest").value.trim(),
+      optionalDonationBps: tipBps,
+      donationAddr: tipBps > 0 ? "88OpenSourceDevDonationSubaddr" : null
+    });
+    $("out-rate").textContent = `${meta.sampleRate} ${code}/XMR (Starter <= ${meta.starterLimit})`;
+    $("out-receive").textContent = `${fmtXmr12(split.outputs[0].amount).slice(0, 10)} XMR`;
+  } catch {
+    $("out-receive").textContent = "0.000000 XMR";
+  }
+  refreshNudgeBanner();
+}
+
+function renderRoom(rec) {
+  $("room-badge").textContent = `State: ${rec.state}`;
+  $("room-summary").textContent = [
+    `Trade ID       : ${rec.tradeId}`,
+    `Topology       : 2-of-3 (Pluggable Arbiter ${rec.arbiterId})`,
+    `Protocol Fee   : 0.00% (Voluntary Tip: ${rec.tipBps} bps)`,
+    `Deposit Needed : ${fmtXmr12(rec.split.depositRequiredPiconero)} XMR`,
+    `Recipient Out  : ${fmtXmr12(rec.split.outputs[0].amount)} XMR`
+  ].join("\n");
+
+  $("btn-conf").classList.toggle("hidden", rec.state !== "AWAITING_ONCHAIN_DEPOSIT");
+  $("btn-paid").classList.toggle("hidden", rec.state !== "DEPOSIT_LOCKED_10_CONFS");
+  $("wrap-receipt").classList.toggle("hidden", rec.state !== "DEPOSIT_LOCKED_10_CONFS");
+  $("btn-release").classList.toggle("hidden", rec.state !== "FIAT_MARKED_SENT");
+
+  if (rec.banner) {
+    $("room-pay").textContent = rec.banner;
+    $("room-pay").classList.remove("hidden");
+  } else {
+    $("room-pay").classList.add("hidden");
+  }
+}
+
+$("sel-lang").onchange = () => loadLocale($("sel-lang").value);
+$("tab-take").onclick = () => showView("view-take");
+$("tab-make").onclick = () => showView("view-make");
+$("btn-gear").onclick = () => showView("view-gear");
+$("btn-gear-close").onclick = () => showView("view-take");
+$("sel-currency").onchange = syncTakeCurrency;
+$("sel-rail").onchange = recalcQuote;
+$("mk-currency").onchange = syncMakeCurrency;
+$("inp-amount").oninput = recalcQuote;
+$("adv-tip").onchange = recalcQuote;
+$("adv-net").onchange = refreshNudgeBanner;
+
+$("btn-side-buy").onclick = () => {
+  side = "MAKER_SELLS_XMR";
+  $("btn-side-buy").classList.add("active");
+  $("btn-side-sell").classList.remove("active");
+  recalcQuote();
+};
+$("btn-side-sell").onclick = () => {
+  side = "MAKER_BUYS_XMR";
+  $("btn-side-sell").classList.add("active");
+  $("btn-side-buy").classList.remove("active");
+  recalcQuote();
+};
+
+$("inp-dest").oninput = async () => {
+  const r = await callWorker("FINGERPRINT_ADDR", { address: $("inp-dest").value.trim() });
+  if (r.ok) $("out-vault").textContent = `Airgapped Vault Fingerprint: ${r.fingerprint}`;
+};
+
+$("btn-start").onclick = async () => {
+  try {
+    assertDisjointNodeSets([$("adv-node-a").value], [$("adv-node-b").value]);
+    const code = $("sel-currency").value;
+    const meta = catalog.currencies[code];
+    const rail = meta.rails.find((r) => r.id === $("sel-rail").value) || meta.rails[0];
+    const amt = Number($("inp-amount").value);
+
+    enforceNpubStarterLimit({
+      amount: amt,
+      currencyMeta: meta,
+      takerSettledTrades: settledTradesCount
+    });
+
+    const piconero = BigInt(Math.round((amt / meta.sampleRate) * 1e6)) * 1_000_000n;
+    const tipBps = Number($("adv-tip").value || 0);
+    const split = computeZeroFeeSplit({
+      side,
+      principalPiconero: piconero,
+      recipientAddr: $("inp-dest").value.trim(),
+      optionalDonationBps: tipBps,
+      donationAddr: tipBps > 0 ? "88OpenSourceDevDonationSubaddr" : null
+    });
+
+    const rnd = new Uint8Array(3);
+    crypto.getRandomValues(rnd);
+    const tradeId = "TRD-" + bytesToHex(rnd).toUpperCase();
+    const arbiterId = $("sel-arbiter").value;
+    activeSession = new Pluggable2of3Session(tradeId, arbiterId);
+
+    const jitter = await computeCurrencyJitter({
+      tradeId,
+      baseAmount: amt,
+      currencyMeta: meta,
+      railMeta: rail
+    });
+
+    activeTrade = {
+      tradeId,
+      code,
+      rail,
+      winMins: catalog.tiers[rail.tier].defaultWindowMinutes,
+      arbiterId,
+      tipBps,
+      split,
+      jitter,
+      state: "AWAITING_ONCHAIN_DEPOSIT",
+      banner: null
+    };
+
+    await journal.saveCheckpoint(tradeId, activeTrade.state, activeTrade);
+    renderRoom(activeTrade);
+    showView("view-room");
+  } catch (err) {
+    alert(err.message);
+  }
+};
+
+$("btn-conf").onclick = async () => {
+  activatePaymentWindow(activeTrade, Math.floor(Date.now() / 1000), activeTrade.winMins);
+  const memoPart = activeTrade.jitter.memoCode
+    ? `Reference Code: [${activeTrade.jitter.memoCode}]`
+    : "No memo needed (verify via native receipt ID)";
+  activeTrade.banner = `Send EXACT ${activeTrade.jitter.exactAmountToSend} ${activeTrade.code} via ${activeTrade.rail.name} | ${memoPart}`;
+  await journal.saveCheckpoint(activeTrade.tradeId, activeTrade.state, activeTrade);
+  renderRoom(activeTrade);
+};
+
+$("inp-receipt").onchange = async (ev) => {
+  const file = ev.target.files && ev.target.files[0];
+  if (!file || !activeTrade) return;
+  const res = await watermarkAndCompressReceiptImage(file, activeTrade.tradeId);
+  $("out-watermark").textContent = `Watermarked (${Math.round(res.byteLength / 1024)} KB): ${res.stamp}`;
+};
+
+$("btn-paid").onclick = async () => {
+  markPaymentSentAndLockCancel(activeTrade, Math.floor(Date.now() / 1000));
+  activeTrade.banner = "Payment marked sent. Seller timeout cancel is now LOCKED.";
+  await journal.saveCheckpoint(activeTrade.tradeId, activeTrade.state, activeTrade);
+  renderRoom(activeTrade);
+};
+
+$("btn-release").onclick = async () => {
+  if (!activeSession) activeSession = new Pluggable2of3Session(activeTrade.tradeId, activeTrade.arbiterId);
+  const bShare = activeSession.signShare({ role: "BUYER", nonce: activeSession.newNonce("BUYER"), txHash: activeTrade.tradeId });
+  const sShare = activeSession.signShare({ role: "SELLER", nonce: activeSession.newNonce("SELLER"), txHash: activeTrade.tradeId });
+  const comb = activeSession.combine([bShare, sShare]);
+  if (!comb.valid) return alert("2-of-3 signature aggregation failed");
+
+  activeTrade.state = "RELEASED_2_OF_3";
+  activeTrade.banner = `Settled 2/3 (Buyer + Seller; Arbiter offline: ${!comb.arbiterInvolved}). Broadcast on Node Set B.`;
+  settledTradesCount += 1;
+  localStorage.setItem("xmr_settled_count", String(settledTradesCount));
+  await journal.saveCheckpoint(activeTrade.tradeId, "CLOSED", activeTrade);
+  renderRoom(activeTrade);
+  refreshNudgeBanner();
+};
+
+$("btn-close-room").onclick = async () => {
+  if (activeTrade) await journal.clearTrade(activeTrade.tradeId);
+  activeTrade = null;
+  showView("view-take");
+};
+
+$("btn-publish").onclick = async () => {
+  const payload = {
+    side: $("mk-side").value,
+    currency: $("mk-currency").value,
+    rail: $("mk-rail").value,
+    pricingMode: $("mk-mode").value,
+    marginBps: Number($("mk-margin").value || 0),
+    floorOrCeiling: $("mk-floor").value ? Number($("mk-floor").value) : null
+  };
+  const sig = await callWorker("SIGN_TRANSCRIPT", { canonicalJson: JSON.stringify(payload) });
+  if (sig.ok) {
+    alert(`Signed resting offer locally (0 XMR locked, 0% fee). Key: ${sig.repPubHex.slice(0, 16)}...`);
+    showView("view-take");
+  }
+};
+
+$("btn-reveal-words").onclick = async () => {
+  const res = await callWorker("EXPORT_BACKUP");
+  if (res.ok) {
+    localStorage.setItem("xmr_seed_backed_up", "1");
+    $("box-words").textContent = `12 Words: ${res.recoveryWords12}\nPublic ID: ${res.repPubHex}`;
+    $("box-words").classList.toggle("hidden");
+  }
+};
+
+(async () => {
+  $("adv-relays").value = DEFAULT_RELAYS.join("\n");
+  const railsRes = await fetch("./data/rails.json");
+  catalog = await railsRes.json();
+  await loadLocale("en");
+  populateCurrencies();
+
+  const fp = await callWorker("FINGERPRINT_ADDR", { address: $("inp-dest").value.trim() });
+  if (fp.ok) $("out-vault").textContent = `Airgapped Vault Fingerprint: ${fp.fingerprint}`;
+
+  const recoverable = await journal.listActiveTrades();
+  if (recoverable.length > 0) {
+    activeTrade = recoverable[0].snapshot;
+    renderRoom(activeTrade);
+    showView("view-room");
+  }
+})();

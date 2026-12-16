@@ -1,0 +1,15 @@
+{
+  "name": "xmr-counter",
+  "version": "2.0.0",
+  "description": "Zero-backend, zero-NPM, pluggable-arbiter 2-of-3 Monero P2P client.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/product.test.mjs",
+    "lint": "node scripts/lint_repo.mjs",
+    "build:manifest": "node scripts/build_manifest.mjs",
+    "serve": "node scripts/dev_server.mjs"
+  },
+  "dependencies": {},
+  "devDependencies": {}
+}

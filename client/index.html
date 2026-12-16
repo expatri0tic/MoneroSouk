@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0d1117" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self' wss: https:; img-src 'self' data: blob:; object-src 'none'; base-uri 'none';" />
+  <title>XMR.COUNTER</title>
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <main class="app">
+    <header class="topbar">
+      <div class="brand"><span class="dot"></span><strong>XMR.COUNTER</strong></div>
+      <div class="nav-controls">
+        <select id="sel-lang" class="lang-pick" aria-label="Language">
+          <option value="en">EN</option>
+          <option value="es">ES</option>
+          <option value="pt">PT</option>
+          <option value="id">ID</option>
+          <option value="th">TH</option>
+          <option value="sw">SW</option>
+        </select>
+        <button id="tab-take" class="tab active" type="button">Buy / Sell</button>
+        <button id="tab-make" class="tab" type="button">Post Offer</button>
+        <button id="btn-gear" class="gear" type="button" aria-label="Advanced Settings">&#9881;</button>
+      </div>
+    </header>
+
+    <div id="nudge-bar" class="nudge hidden"></div>
+
+    <!-- SCREEN 1: BUY / SELL COUNTER -->
+    <section id="view-take" class="card">
+      <div class="pill-switch">
+        <button id="btn-side-buy" class="sw active" type="button">Buy Monero</button>
+        <button id="btn-side-sell" class="sw" type="button">Sell Monero</button>
+      </div>
+
+      <div class="row2">
+        <label class="fld"><span id="t-currency">Currency</span>
+          <select id="sel-currency"></select>
+        </label>
+        <label class="fld"><span id="t-rail">Payment Method</span>
+          <select id="sel-rail"></select>
+        </label>
+      </div>
+
+      <label class="fld"><span id="t-arbiter">Escrow Arbiter (User-Chosen)</span>
+        <select id="sel-arbiter"></select>
+      </label>
+
+      <label class="fld"><span id="t-amount">Amount</span>
+        <input id="inp-amount" type="number" value="5000" min="0.0002" step="any" />
+      </label>
+
+      <div class="summary">
+        <div><span id="t-rate">Protected Rate</span><strong id="out-rate">--</strong></div>
+        <div><span id="t-fee">Protocol Fee</span><strong class="green">0.00%</strong></div>
+        <div><span id="t-window">Payment Window</span><strong id="out-window">90 min</strong></div>
+        <div class="total"><span id="t-receive">Estimated Output</span><strong id="out-receive">-- XMR</strong></div>
+      </div>
+
+      <label class="fld"><span id="t-dest">Your Monero Address (4... or 8...)</span>
+        <input id="inp-dest" type="text" value="84UserExternalMoneroSubaddress99999999999999999999999999999999999999999" spellcheck="false" />
+        <small id="out-vault" class="sub mono">Isolated Vault Initializing...</small>
+      </label>
+
+      <button id="btn-start" class="btn-primary" type="button">Start 2-of-3 Escrow</button>
+    </section>
+
+    <!-- SCREEN 2: CRASH-RESUMABLE 2-OF-3 TRADE ROOM -->
+    <section id="view-room" class="card hidden">
+      <div id="room-badge" class="badge">Step 1/4</div>
+      <pre id="room-summary" class="summary mono"></pre>
+      <div id="room-pay" class="paybox hidden"></div>
+
+      <label id="wrap-receipt" class="fld hidden">Watermark Receipt Photo (&lt;80 KB, Anti-Replay)
+        <input id="inp-receipt" type="file" accept="image/*" />
+        <small id="out-watermark" class="sub mono"></small>
+      </label>
+
+      <button id="btn-conf" class="btn-primary" type="button">1. Verify 10/10 Deposit Confs</button>
+      <button id="btn-paid" class="btn-primary hidden" type="button">2. I Have Paid (Lock Cancel)</button>
+      <button id="btn-release" class="btn-primary hidden" type="button">3. Co-Sign 2-of-3 Release</button>
+      <button id="btn-close-room" class="btn-ghost" type="button">Close / New Trade</button>
+    </section>
+
+    <!-- SCREEN 3: POST RESTING OFFER (0 XMR LOCKED, 0% FEE) -->
+    <section id="view-make" class="card hidden">
+      <p class="sub">Resting offers lock <strong>0 XMR</strong> and pay <strong>0.00% protocol fee</strong>. Escrows exist only per matched trade.</p>
+      <div class="row2">
+        <label class="fld">Direction
+          <select id="mk-side">
+            <option value="MAKER_SELLS_XMR">Sell XMR</option>
+            <option value="MAKER_BUYS_XMR">Buy XMR</option>
+          </select>
+        </label>
+        <label class="fld">Currency
+          <select id="mk-currency"></select>
+        </label>
+      </div>
+      <div class="row2">
+        <label class="fld">Payment Method
+          <select id="mk-rail"></select>
+        </label>
+        <label class="fld">Pricing Mode
+          <select id="mk-mode">
+            <option value="FLOATING_SPOT">Spot + Margin</option>
+            <option value="USDT_STREET">USDT Street FX</option>
+            <option value="FIXED_RATE">Fixed Price</option>
+          </select>
+        </label>
+      </div>
+      <div class="row2">
+        <label class="fld">Margin (bps, 150 = +1.5%)
+          <input id="mk-margin" type="number" value="150" />
+        </label>
+        <label class="fld">Crash-Guard Floor / Ceiling
+          <input id="mk-floor" type="number" placeholder="Optional" />
+        </label>
+      </div>
+      <button id="btn-publish" class="btn-primary" type="button">Publish Offer (0 XMR Locked)</button>
+    </section>
+
+    <!-- GEAR ICON: ADVANCED SETTINGS & VOLUNTARY SUPPORT -->
+    <section id="view-gear" class="card hidden">
+      <div class="gear-head">
+        <strong id="t-gear-title">Advanced Settings &amp; Support</strong>
+        <button id="btn-gear-close" class="btn-ghost small" type="button">Close</button>
+      </div>
+
+      <label class="fld">Network Privacy Mode
+        <select id="adv-net">
+          <option value="clearnet">Clearnet (Default)</option>
+          <option value="tor_vpn">VPN / Tor SOCKS5 Active</option>
+        </select>
+      </label>
+
+      <label class="fld">Relay Pool (Swappable Transport Endpoints)
+        <textarea id="adv-relays" rows="3" spellcheck="false"></textarea>
+      </label>
+
+      <div class="row2">
+        <label class="fld">Monero Node Set A (Sample)
+          <input id="adv-node-a" type="text" value="https://node.sethforprivacy.com" spellcheck="false" />
+        </label>
+        <label class="fld">Monero Node Set B (Broadcast)
+          <input id="adv-node-b" type="text" value="https://nodes.hashvault.pro" spellcheck="false" />
+        </label>
+      </div>
+
+      <label class="fld">Voluntary Dev Donation (Strictly 0 bps Default - Opt-In Only)
+        <select id="adv-tip">
+          <option value="0" selected>0 bps (0.00% - Default)</option>
+          <option value="15">15 bps (0.15%)</option>
+          <option value="25">25 bps (0.25%)</option>
+          <option value="50">50 bps (0.50%)</option>
+        </select>
+      </label>
+
+      <div class="summary mono">
+        <div><span>Standalone Support XMR</span><strong>88OpenSourceDevDonationSubaddr...</strong></div>
+        <div><span>Payment Proof Verifier</span><strong>https://localmonero.co/blocks</strong></div>
+      </div>
+
+      <button id="btn-reveal-words" class="btn-ghost" type="button">Show 12-Word Recovery Backup</button>
+      <pre id="box-words" class="summary mono hidden"></pre>
+    </section>
+  </main>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

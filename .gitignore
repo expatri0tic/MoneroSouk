@@ -1,0 +1,22 @@
+# Build & toolchain outputs
+node_modules/
+rust-signer/target/
+rust-signer/refs/
+dist/
+*.apk
+*.aab
+*.sig
+*.asc
+
+# Local secrets & OS artifacts
+.env
+.env.*
+*.local
+*.pem
+*.key
+.DS_Store
+Thumbs.db
+*.swp
+
+refs/
+refs/
