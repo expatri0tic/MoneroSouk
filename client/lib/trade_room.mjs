@@ -456,6 +456,7 @@ export class TradeRoomCeremony {
     const pre = await this.signer("TX_PREPROCESS", {
       keysHex: this.keysHex,
       txHex: proposal.txHex,
+      txLockDigestHex: proposal.txLockDigestHex || "",
       seedHex: randomHex32()
     });
     this.signHandle = pre.handle;
@@ -487,6 +488,7 @@ export class TradeRoomCeremony {
       principal: proposal.principal,
       tip: proposal.tip,
       txKeys: proposal.txKeys,
+      txLockDigestHex: proposal.txLockDigestHex,
       depositAddress: this.depositAddress
     };
   }
@@ -585,6 +587,7 @@ export async function runLocalThreePartyTxCeremony({
     principal: first.principal,
     tip: first.tip,
     txKeys: first.txKeys,
+    txLockDigestHex: first.txLockDigestHex,
     parties
   };
 }
