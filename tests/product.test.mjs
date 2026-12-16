@@ -37,6 +37,9 @@ import {
   verifyMultiNodeRingAgreement
 } from "../client/lib/rpc_guard.mjs";
 import { CrashSafeJournal } from "../client/lib/storage_idb.mjs";
+import { createSignerAbi } from "../client/lib/signer_abi.mjs";
+import { sealToPeer, openFromPeer, chacha20 } from "../client/lib/room_seal.mjs";
+import { runLocalThreePartyCeremony } from "../client/lib/trade_room.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const CATALOG = JSON.parse(fs.readFileSync(path.join(ROOT, "client/data/rails.json"), "utf8"));
@@ -223,7 +226,7 @@ test("07: wasm signer artifact loads and runs real 2-of-3 monero-oxide self-test
   assert.equal(e.xmr_protocol_fee_bps(), 0);
   assert.equal(e.probe_2of3_sign_path(12345n), 1);
   assert.equal(e.probe_decoy_batch(7n, 500n), 75);
-  assert.equal(e.xmr_abi_version(), 3);
+  assert.equal(e.xmr_abi_version(), 4);
 });
 
 test("08: wasm per-party DKG (3 parties) agrees on group key and fails closed on bad pins", async () => {
@@ -333,3 +336,66 @@ test("08: wasm per-party DKG (3 parties) agrees on group key and fails closed on
   assert.equal(views[1], views[2]);
 });
 
+
+
+test("09: trade-room envelope seal (ed25519 ECDH + HKDF + ChaCha20 + HMAC) and RFC 8439 ChaCha20 vector", async () => {
+  const key = Uint8Array.from({ length: 32 }, (_, i) => i);
+  const nonce = Uint8Array.from("000000000000004a00000000".match(/../g), (x) => parseInt(x, 16));
+  const pt = utf8Bytes("Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.");
+  const ctHex = bytesToHex(chacha20(key, nonce, pt, 1));
+  assert.ok(ctHex.startsWith("6e2e359a2568f98041ba0728dd0d6981e97e7aec1d4360c20a27afccfd9fae0b"));
+
+  const seedA = Uint8Array.from({ length: 32 }, (_, i) => i + 1);
+  const seedB = Uint8Array.from({ length: 32 }, (_, i) => i + 11);
+  const pubA = await ed25519GetPublicKey(seedA);
+  const pubB = await ed25519GetPublicKey(seedB);
+  const info = utf8Bytes("xmr-counter-room:TRD-SEAL");
+  const msg = utf8Bytes(JSON.stringify({ round: "DKG_R1", packetHex: "ab".repeat(230) }));
+
+  const sealed = await sealToPeer({ plaintext: msg, mySeed32: seedA, peerPub32: pubB, info });
+  const opened = await openFromPeer({ sealedB64: sealed, mySeed32: seedB, peerPub32: pubA, info });
+  assert.deepEqual(Buffer.from(opened), Buffer.from(msg));
+
+  // Any tamper fails closed.
+  const raw = Uint8Array.from(atob(sealed), (c) => c.charCodeAt(0));
+  raw[20] ^= 0x01;
+  const tampered = btoa(String.fromCharCode(...raw));
+  await assert.rejects(
+    () => openFromPeer({ sealedB64: tampered, mySeed32: seedB, peerPub32: pubA, info }),
+    /SEAL_MAC_FAILED/
+  );
+
+  // Wrong recipient cannot open.
+  const seedC = Uint8Array.from({ length: 32 }, (_, i) => i + 77);
+  const pubC = await ed25519GetPublicKey(seedC);
+  await assert.rejects(
+    () => openFromPeer({ sealedB64: sealed, mySeed32: seedC, peerPub32: pubA, info }),
+    /SEAL_MAC_FAILED/
+  );
+});
+
+test("10: 3-party trade-room ceremony runs real wasm DKG + 2-of-3 CLSAG signing over sealed relay bus", async () => {
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  const bytes = fs.readFileSync(path.join(root, "client", "monero_2of3.wasm"));
+  const { instance } = await WebAssembly.instantiate(bytes, {});
+  const abi = createSignerAbi(instance.exports);
+  const signer = async (op, payload) => abi.call(op, payload);
+  const journal = new CrashSafeJournal();
+
+  const happy = await runLocalThreePartyCeremony({ signer, tradeId: "TRD-HAPPY-10", coalition: [1, 2], journal });
+  assert.equal(happy.groupPubsAgree, true, "all 3 DKG parties must derive the same group key");
+  assert.equal(happy.viewScalarsAgree, true, "all 3 parties must derive the same view scalar");
+  assert.equal(happy.sigsAgree, true, "both coalition signers must derive the same CLSAG");
+  assert.equal(happy.sigHexBytes, 16 * 32 + 32 + 32 + 32);
+  assert.equal(happy.keysLen > 32, true);
+  const rec = await journal.loadCheckpoint("TRD-HAPPY-10");
+  assert.equal(rec.currentStep, "COMPLETED");
+  assert.equal(rec.snapshot.state, "COMPLETED");
+  assert.equal(rec.snapshot.keysHex.length, happy.keysLen * 2);
+
+  // Dispute path: ARBITER + SELLER sign with no BUYER online.
+  const dispute = await runLocalThreePartyCeremony({ signer, tradeId: "TRD-DISPUTE-10", coalition: [2, 3] });
+  assert.equal(dispute.groupPubsAgree, true);
+  assert.equal(dispute.sigsAgree, true);
+  assert.equal(dispute.sigHexBytes, 16 * 32 + 32 + 32 + 32);
+});

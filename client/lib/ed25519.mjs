@@ -186,3 +186,24 @@ export async function ed25519Verify(pub32, msgBytes, sig64) {
   for (let i = 0; i < 32; i++) diff |= lhs[i] ^ rhs[i];
   return diff === 0;
 }
+
+/**
+ * Ed25519 Diffie-Hellman: clamp(sha512(seed)[0..32]) * peerPub.
+ * Symmetric: both sides derive the same point. Used by room_seal.mjs.
+ */
+export async function ed25519SharedSecret(seed32, peerPub32) {
+  if (!(seed32 instanceof Uint8Array) || seed32.length !== 32) {
+    throw new Error("ED25519_SEED_MUST_BE_32_BYTES");
+  }
+  const peer = ptDecode(peerPub32);
+  if (!peer) throw new Error("ED25519_BAD_PEER_POINT");
+  const h = await sha512(seed32);
+  h[0] &= 248;
+  h[31] &= 127;
+  h[31] |= 64;
+  const a = bytesToBigIntLE(h.subarray(0, 32));
+  const shared = ptMul(peer, a);
+  // Identity point (X=0) means a low-order peer key: fail closed.
+  if (shared[0] === 0n) throw new Error("ED25519_LOW_ORDER_SHARED_POINT");
+  return ptEncode(shared);
+}

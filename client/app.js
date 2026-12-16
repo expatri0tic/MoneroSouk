@@ -13,6 +13,7 @@ import {
 import { DEFAULT_RELAYS, buildLowDataOfferFilter, fetchOffersOnceLowData, deriveTwoKeyIdentitySplit } from "./lib/nostr_client.mjs";
 import { assertDisjointNodeSets } from "./lib/rpc_guard.mjs";
 import { CrashSafeJournal } from "./lib/storage_idb.mjs";
+import { runLocalThreePartyCeremony, ROLE_INDEX } from "./lib/trade_room.mjs";
 import { watermarkAndCompressReceiptImage } from "./lib/watermark.mjs";
 import { bytesToHex } from "./lib/ed25519.mjs";
 
@@ -206,6 +207,19 @@ function recalcQuote() {
 
 function renderRoom(rec) {
   $("room-badge").textContent = `State: ${rec.state}`;
+  if ($("room-ceremony")) {
+    const c = rec.ceremony || {};
+    const lines = [
+      `Ceremony Role  : ${c.role || "-"} (index ${c.roleIndex || "-"})`,
+      `Ceremony State : ${c.state || "OFFER_ACCEPTED"}`,
+      `DKG Group Key  : ${c.groupPubHex ? c.groupPubHex.slice(0, 24) + "..." : "not derived"}`,
+      `CLSAG Sig Bytes: ${c.sigBytes || 0}`,
+      `Peers Online   : ${(c.peers || []).length}/2`
+    ];
+    if (c.sigHex) lines.push(`Last CLSAG     : ${c.sigHex.slice(0, 32)}...`);
+    if (c.note) lines.push(c.note);
+    $("room-ceremony").textContent = lines.join("\n");
+  }
   $("room-summary").textContent = [
     `Trade ID       : ${rec.tradeId}`,
     `Topology       : 2-of-3 (Pluggable Arbiter ${rec.arbiterId})`,
@@ -309,6 +323,16 @@ $("btn-start").onclick = async () => {
       banner: null
     };
 
+    // First pass: the browser tab is one role; peer room keys arrive over the
+    // relay once OFFER_ACCEPTED exchanges them. Until then the room shows
+    // OFFER_ACCEPTED and the local ceremony demo is available.
+    activeTrade.ceremony = {
+      role: side === "MAKER_SELLS_XMR" ? "BUYER" : "SELLER",
+      roleIndex: side === "MAKER_SELLS_XMR" ? ROLE_INDEX.BUYER : ROLE_INDEX.SELLER,
+      state: "OFFER_ACCEPTED",
+      peers: []
+    };
+
     await journal.saveCheckpoint(tradeId, activeTrade.state, activeTrade);
     renderRoom(activeTrade);
     showView("view-room");
@@ -341,25 +365,54 @@ $("btn-paid").onclick = async () => {
   renderRoom(activeTrade);
 };
 
+async function ceremonySigner(op, payload) {
+  const r = await callWorker(op, payload);
+  if (!r || !r.ok) throw new Error((r && r.error) || `worker ${op} failed`);
+  const out = {};
+  for (const [k, v] of Object.entries(r)) {
+    if (k === "id" || k === "ok") continue;
+    out[k] = v;
+  }
+  return out;
+}
+
 $("btn-release").onclick = async () => {
-  // Real monero_oxide check inside the airgapped worker before release state advances.
   const check = await callWorker("SIGN_RELEASE_CHECK");
   if (!check.ok) {
     return alert(`2-of-3 wasm signer unavailable: ${check.error || "self-test failed"}`);
   }
-  if (!activeSession) activeSession = new Pluggable2of3Session(activeTrade.tradeId, activeTrade.arbiterId);
-  const bShare = activeSession.signShare({ role: "BUYER", nonce: activeSession.newNonce("BUYER"), txHash: activeTrade.tradeId });
-  const sShare = activeSession.signShare({ role: "SELLER", nonce: activeSession.newNonce("SELLER"), txHash: activeTrade.tradeId });
-  const comb = activeSession.combine([bShare, sShare]);
-  if (!comb.valid) return alert("2-of-3 signature aggregation failed");
-
-  activeTrade.state = "RELEASED_2_OF_3";
-  activeTrade.banner = `Settled 2/3 (Buyer + Seller; Arbiter offline: ${!comb.arbiterInvolved}). Broadcast on Node Set B.`;
-  settledTradesCount += 1;
-  localStorage.setItem("xmr_settled_count", String(settledTradesCount));
-  await journal.saveCheckpoint(activeTrade.tradeId, "CLOSED", activeTrade);
-  renderRoom(activeTrade);
-  refreshNudgeBanner();
+  try {
+    activeTrade.banner = "Running 2-of-3 DKG + CLSAG (BUYER + SELLER; ARBITER offline) in the airgapped worker...";
+    renderRoom(activeTrade);
+    const t0 = Date.now();
+    const res = await runLocalThreePartyCeremony({
+      signer: ceremonySigner,
+      tradeId: activeTrade.tradeId,
+      coalition: [ROLE_INDEX.BUYER, ROLE_INDEX.SELLER]
+    });
+    if (!res.groupPubsAgree || !res.viewScalarsAgree || !res.sigsAgree) {
+      return alert("2-of-3 ceremony produced mismatched groups or signatures");
+    }
+    activeTrade.ceremony = {
+      ...(activeTrade.ceremony || {}),
+      state: "COMPLETED",
+      groupPubHex: res.groupPubHex,
+      sigHex: res.sigHex,
+      sigBytes: res.sigHexBytes,
+      ms: Date.now() - t0,
+      note: `Local 3-party demo over synthetic ring (${Date.now() - t0} ms). Not a broadcastable tx: needs chain get_outs + tx prefix hash.`
+    };
+    activeTrade.state = "RELEASED_2_OF_3";
+    activeTrade.banner = `2-of-3 CLSAG signed locally: ${res.sigHexBytes} B, ${Date.now() - t0} ms, both signers match. Real broadcast still needs chain-supplied ring + tx prefix.`;
+    settledTradesCount += 1;
+    localStorage.setItem("xmr_settled_count", String(settledTradesCount));
+    await journal.saveCheckpoint(activeTrade.tradeId, "CLOSED", activeTrade);
+    renderRoom(activeTrade);
+    refreshNudgeBanner();
+  } catch (err) {
+    alert(`Ceremony failed: ${String(err && err.message ? err.message : err)}`);
+    renderRoom(activeTrade);
+  }
 };
 
 $("btn-close-room").onclick = async () => {

@@ -39,7 +39,7 @@ use crate::{
   verify_pok, verify_share, IdSig, IdentityKey, Pok,
 };
 
-pub const ABI_VERSION: u32 = 3;
+pub const ABI_VERSION: u32 = 4;
 
 pub const E_ARGS: i32 = -1;
 pub const E_FORMAT: i32 = -2;
@@ -376,6 +376,31 @@ pub fn dkg_finalize(handle: u32, r1: &[u8], pins: &[u8], r2: &[u8]) -> Result<Ve
   let mut out = Vec::with_capacity(32 + 256);
   out.extend_from_slice(&keys.group_key().compress().to_bytes());
   out.extend_from_slice(&keys.serialize());
+  Ok(out)
+}
+
+/// Synthetic signing inputs (see `xmr_test_ring`). Deterministic from `seed`.
+pub fn test_ring(group_pub: &[u8], seed: u64) -> Result<Vec<u8>, i32> {
+  use rand_core::RngCore as _;
+
+  let g = dpoint(group_pub)?;
+  let mut rng = ChaCha20Rng::seed_from_u64(seed);
+  let (ring, real_mask, pseudo_mask) = crate::make_ring(&mut rng, g);
+  let mut msg = [0u8; 32];
+  rng.fill_bytes(&mut msg);
+
+  let mut out = Vec::with_capacity(4 + ring.len() * 72 + 96);
+  out.extend_from_slice(&(ring.len() as u32).to_le_bytes());
+  for (i, pair) in ring.iter().enumerate() {
+    let pos = 1_000u64 + (i as u64) * 37;
+    out.extend_from_slice(&pos.to_le_bytes());
+    out.extend_from_slice(&pair[0].compress().to_bytes());
+    out.extend_from_slice(&pair[1].compress().to_bytes());
+  }
+  let mask_bytes: [u8; 32] = { let d: DScalar = real_mask.into(); d.to_bytes() };
+  out.extend_from_slice(&mask_bytes);
+  out.extend_from_slice(&pseudo_mask.to_bytes());
+  out.extend_from_slice(&msg);
   Ok(out)
 }
 
@@ -753,6 +778,25 @@ pub extern "C" fn xmr_sign_share(
     out_ptr,
     out_len,
   )
+}
+
+/// Synthetic signing inputs for the local trade-room integration test and the
+/// in-browser demo: a valid 16-member ring around `group_pub` at `RING_INDEX`,
+/// plus the matching input mask, pseudo-out point and message hash.
+///
+/// Output: `u32 count | count*(u64 pos | key 32 | commitment 32) | mask 32
+///          | pseudo 32 | msg 32`.
+///
+/// Test/demo only. A real spend must take ring members from chain `get_outs`.
+#[no_mangle]
+pub extern "C" fn xmr_test_ring(
+  group_ptr: u32,
+  group_len: u32,
+  seed: u64,
+  out_ptr: u32,
+  out_len: u32,
+) -> i32 {
+  emit(test_ring(slice(group_ptr, group_len), seed), out_ptr, out_len)
 }
 
 #[no_mangle]
