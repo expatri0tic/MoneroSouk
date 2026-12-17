@@ -14,27 +14,45 @@ use xmr_counter_wasm_signer::decoys::{
   CANDIDATES_PER_INPUT,
 };
 
-fn repo_path(name: &str) -> PathBuf {
-  PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-    .join("../refs/monero-decoy-vectors")
-    .join(name)
+// Fixtures vendored from monerostar/monero-decoy-vectors @ 6d53d67:
+//   decoy_vectors_mainnet.json = upstream vectors.json (verbatim)
+//   decoy_dist_mainnet.varint  = mainnet amount-0 offsets (start_height 1220516,
+//     2608148 entries), unsigned-LEB128 delta-coded to keep the pin ~3 MB.
+// Regenerate from the pinned snapshot with:
+//   python3 -c "import json; ..." (see README.md, sha256 of comma-joined ints
+//   must equal 031a58f23d7ccfe5c77f462d75de2d394f85e4dea36c05272306c84a1cd35af2)
+fn fixture_dir() -> PathBuf {
+  PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")
+}
+
+fn load_vectors() -> Value {
+  let body = fs::read_to_string(fixture_dir().join("decoy_vectors_mainnet.json")).unwrap();
+  serde_json::from_str(&body).unwrap()
+}
+
+fn load_dist() -> Vec<u64> {
+  let bytes = fs::read(fixture_dir().join("decoy_dist_mainnet.varint")).unwrap();
+  let mut out = Vec::with_capacity(2_608_148);
+  let (mut prev, mut acc, mut shift) = (0u64, 0u64, 0u32);
+  for b in bytes {
+    acc |= u64::from(b & 0x7f) << shift;
+    if b & 0x80 == 0 {
+      prev = prev.wrapping_add(acc);
+      out.push(prev);
+      acc = 0;
+      shift = 0;
+    } else {
+      shift += 7;
+    }
+  }
+  out
 }
 
 #[test]
 fn decoy_vectors_mapping_and_rings_index_for_index() {
-  let vectors: Value =
-    serde_json::from_str(&fs::read_to_string(repo_path("vectors.json")).unwrap()).unwrap();
-  let dist: Value =
-    serde_json::from_str(&fs::read_to_string(repo_path("dist_pinned.json")).unwrap()).unwrap();
-
-  let d = &dist["result"]["distributions"][0];
-  let start_height = d["start_height"].as_u64().unwrap();
-  let offs: Vec<u64> = d["distribution"]
-    .as_array()
-    .unwrap()
-    .iter()
-    .map(|v| v.as_u64().unwrap())
-    .collect();
+  let vectors = load_vectors();
+  let start_height = vectors["meta"]["start_height"].as_u64().unwrap();
+  let offs = load_dist();
   let picker = GammaPicker::new(offs, start_height);
 
   let meta = &vectors["meta"];
@@ -128,8 +146,7 @@ fn decoy_vectors_mapping_and_rings_index_for_index() {
 
 #[test]
 fn get_outs_single_shot_fail_closed() {
-  let vectors: Value =
-    serde_json::from_str(&fs::read_to_string(repo_path("vectors.json")).unwrap()).unwrap();
+  let vectors = load_vectors();
   let ring = &vectors["rings"][0];
   let real = ring["real_output"].as_u64().unwrap();
   let candidates: Vec<u64> = ring["candidates"]
