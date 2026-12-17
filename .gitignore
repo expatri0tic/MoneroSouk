@@ -20,3 +20,6 @@ Thumbs.db
 
 refs/
 refs/
+
+# Public verification material (never a private key)
+!docs/RELEASE_SIGNING_KEY.asc
