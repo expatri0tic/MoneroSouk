@@ -9,6 +9,8 @@ import {
   ed25519Sign,
   ed25519Verify,
   bytesToHex,
+  hexToBytes,
+  sha256,
   utf8Bytes
 } from "../client/lib/ed25519.mjs";
 import {
@@ -39,6 +41,15 @@ import {
 import { CrashSafeJournal } from "../client/lib/storage_idb.mjs";
 import { createSignerAbi } from "../client/lib/signer_abi.mjs";
 import { sealToPeer, openFromPeer, chacha20 } from "../client/lib/room_seal.mjs";
+import {
+  calcPaddedLen,
+  conversationKeyFromShared,
+  conversationKeyFromSigner,
+  getConversationKey,
+  getMessageKeys,
+  encrypt as nip44Encrypt,
+  decrypt as nip44Decrypt
+} from "../client/lib/nip44.mjs";
 import {
   runLocalThreePartyCeremony,
   runLocalThreePartyTxCeremony
@@ -229,7 +240,7 @@ test("07: wasm signer artifact loads and runs real 2-of-3 monero-oxide self-test
   assert.equal(e.xmr_protocol_fee_bps(), 0);
   assert.equal(e.probe_2of3_sign_path(12345n), 1);
   assert.equal(e.probe_decoy_batch(7n, 500n), 75);
-  assert.equal(e.xmr_abi_version(), 5);
+  assert.equal(e.xmr_abi_version(), 6);
 });
 
 test("08: wasm per-party DKG (3 parties) agrees on group key and fails closed on bad pins", async () => {
@@ -403,7 +414,7 @@ test("10: 3-party trade-room ceremony runs real wasm DKG + 2-of-3 CLSAG signing 
   assert.equal(dispute.sigHexBytes, 16 * 32 + 32 + 32 + 32);
 });
 
-test("11: ABI v5 builds a real SignableTransaction and 2-of-3 signs it to a final tx over the sealed bus", async () => {
+test("11: ABI v6 builds a real SignableTransaction and 2-of-3 signs it to a final tx over the sealed bus", async () => {
   const wasm = fs.readFileSync(path.join(ROOT, "client", "monero_2of3.wasm"));
   const { instance } = await WebAssembly.instantiate(wasm, {});
   const abi = createSignerAbi(instance.exports);
@@ -424,6 +435,8 @@ test("11: ABI v5 builds a real SignableTransaction and 2-of-3 signs it to a fina
   assert.equal(BigInt(happy.principal), 2395898000000n);
   assert.ok(BigInt(happy.minerFee) > 0n, "miner fee must be non-zero");
   assert.ok(BigInt(happy.minerFee) < BigInt(happy.principal) / 100n);
+  assert.match(happy.txLockDigestHex, /^[0-9a-f]{64}$/);
+  assert.ok(happy.parties.every((c) => c.tipBps === 0));
   assert.ok(happy.txBytes > 1000, "assembled tx must be a real RingCT blob");
   assert.equal(happy.txKeys.length, 1, "legacy recipient: one tx key");
   assert.match(happy.txKeys[0], /^[0-9a-f]{64}$/);
@@ -468,4 +481,111 @@ test("11: ABI v5 builds a real SignableTransaction and 2-of-3 signs it to a fina
     }),
     /WASM_ABI_ERROR:-2/
   );
+});
+
+test("12: ABI v6 secp256k1 + NIP-44 v2 official vectors", async () => {
+  const wasm = fs.readFileSync(new URL("../client/monero_2of3.wasm", import.meta.url));
+  const { instance } = await WebAssembly.instantiate(wasm, {});
+  const abi = createSignerAbi(instance.exports);
+  const signer = (op, payload) => abi.call(op, payload);
+  const ecdh = async (sk, peer) => hexToBytes((await signer("SECP_ECDH", {
+    skHex: bytesToHex(sk), peerPubHex: bytesToHex(peer)
+  })).sharedHex);
+
+  // BIP-340 C-ABI smoke: x-only pub, deterministic sign, verify, tamper reject.
+  const sk = "01".padEnd(64, "0");
+  const msg = "02".repeat(32);
+  const aux = "03".repeat(32);
+  const pub = await signer("SECP_XONLY_PUB", { skHex: sk });
+  assert.match(pub.pubHex, /^[0-9a-f]{64}$/);
+  const sig = await signer("BIP340_SIGN", { skHex: sk, msgHex: msg, auxHex: aux });
+  assert.match(sig.sigHex, /^[0-9a-f]{128}$/);
+  assert.equal((await signer("BIP340_VERIFY", { pubHex: pub.pubHex, msgHex: msg, sigHex: sig.sigHex })).valid, true);
+  const badSig = sig.sigHex.slice(0, 2) === "00" ? "01" + sig.sigHex.slice(2) : "00" + sig.sigHex.slice(2);
+  assert.equal((await signer("BIP340_VERIFY", { pubHex: pub.pubHex, msgHex: msg, sigHex: badSig })).valid, false);
+  await assert.rejects(
+    async () => signer("BIP340_VERIFY", { pubHex: pub.pubHex, msgHex: msg, sigHex: "00".repeat(63) }),
+    /WASM_ABI_ERROR:-1/
+  );
+
+  const vectors = JSON.parse(fs.readFileSync(new URL("./fixtures/nip44.vectors.json", import.meta.url), "utf8")).v2;
+  const v = vectors.valid;
+
+  // calc_padded_len boundaries.
+  for (const [len, padded] of v.calc_padded_len) assert.equal(calcPaddedLen(len), padded, `padlen ${len}`);
+
+  // get_conversation_key known vectors.
+  for (const x of v.get_conversation_key) {
+    const shared = await ecdh(hexToBytes(x.sec1), hexToBytes(x.pub2));
+    const ck = await conversationKeyFromShared(shared);
+    assert.equal(bytesToHex(ck), x.conversation_key);
+    const ck2 = await getConversationKey(hexToBytes(x.sec1), hexToBytes(x.pub2), ecdh);
+    assert.equal(bytesToHex(ck2), x.conversation_key);
+  }
+  for (const x of vectors.invalid.get_conversation_key) {
+    await assert.rejects(() => conversationKeyFromSigner({
+      skHex: x.sec1, peerPubHex: x.pub2, signer
+    }));
+  }
+
+  // get_message_keys known vectors.
+  for (const x of [v.get_message_keys]) {
+    const ck = hexToBytes(x.conversation_key);
+    for (const k of x.keys) {
+      const out = await getMessageKeys(ck, hexToBytes(k.nonce));
+      assert.equal(bytesToHex(out.chachaKey), k.chacha_key);
+      assert.equal(bytesToHex(out.chachaNonce), k.chacha_nonce);
+      assert.equal(bytesToHex(out.hmacKey), k.hmac_key);
+    }
+  }
+
+  // encrypt/decrypt both directions, payload exact, conversation keys symmetric.
+  for (const x of v.encrypt_decrypt) {
+    const pub1 = (await signer("SECP_XONLY_PUB", { skHex: x.sec1 })).pubHex;
+    const pub2 = (await signer("SECP_XONLY_PUB", { skHex: x.sec2 })).pubHex;
+    const convA = await conversationKeyFromSigner({ skHex: x.sec1, peerPubHex: pub2, signer });
+    const convB = await conversationKeyFromSigner({ skHex: x.sec2, peerPubHex: pub1, signer });
+    assert.equal(bytesToHex(convA), x.conversation_key);
+    assert.equal(bytesToHex(convB), x.conversation_key);
+    const payload = await nip44Encrypt(x.plaintext, convA, hexToBytes(x.nonce));
+    assert.equal(payload, x.payload);
+    assert.equal(await nip44Decrypt(payload, convB), x.plaintext);
+  }
+
+  // Long-message vectors (checksummed plaintext/payload).
+  for (const x of v.encrypt_decrypt_long_msg) {
+    const plaintext = x.pattern.repeat(x.repeat);
+    const ck = hexToBytes(x.conversation_key);
+    assert.equal(bytesToHex(await sha256(utf8Bytes(plaintext))), x.plaintext_sha256);
+    const payload = await nip44Encrypt(plaintext, ck, hexToBytes(x.nonce));
+    assert.equal(bytesToHex(await sha256(utf8Bytes(payload))), x.payload_sha256);
+    assert.equal(await nip44Decrypt(payload, ck), plaintext);
+  }
+
+  // Extended length prefix boundary (u16 vs 6-byte prefix), current spec table.
+  const extCk = hexToBytes("c41c775356fd92eadc63ff5a0dc1da211b268cbea22316767095b2871ea1412d");
+  const extNonce = hexToBytes("00".repeat(31) + "01");
+  const extRows = [
+    [65535, "6e1bebca6a8229364a162a72ef064826c4cd7457bf54f190ef782bd9deff3e42", "6d8c2810d1e870fbaa1f0a0937126cca837a15f9260e27060c331d70a3c0bc84"],
+    [65536, "bf718b6f653bebc184e1479f1935b8da974d701b893afcf49e701f3e2f9f9c5a", "b7b4edb36ba92e267d322d56d9aebc22e7fa96ff52e3c12adc07f07a43cbc616"],
+    [65537, "008ffc88d3c96a9f307524eb361e47c5222a887fc45fa0c1fb8d429c5c23b430", "eeb7c7c5373894ea2c1547cfd3ccb15d5a0b2d619da852e5c79df792dcc9e435"]
+  ];
+  for (const [len, psha, ysha] of extRows) {
+    const plaintext = "a".repeat(len);
+    assert.equal(bytesToHex(await sha256(utf8Bytes(plaintext))), psha);
+    const payload = await nip44Encrypt(plaintext, extCk, extNonce);
+    assert.equal(bytesToHex(await sha256(utf8Bytes(payload))), ysha);
+    assert.equal(await nip44Decrypt(payload, extCk), plaintext);
+  }
+
+  // Invalid decrypt payloads all fail closed (version, length, base64, MAC, padding, UTF-8).
+  for (const x of vectors.invalid.decrypt) {
+    await assert.rejects(() => nip44Decrypt(x.payload, hexToBytes(x.conversation_key)), `bad payload should throw: ${x.payload.slice(0, 12)}`);
+  }
+
+  // Empty plaintext is invalid; >65535 is valid per the spec's extended prefix vectors.
+  await assert.rejects(() => nip44Encrypt("", extCk, extNonce), /NIP44_BAD_PLAINTEXT_LENGTH/);
+  await assert.rejects(() => nip44Encrypt(new Uint8Array(0), extCk, extNonce), /NIP44_BAD_PLAINTEXT_LENGTH/);
+  const extOk = await nip44Encrypt("a".repeat(65536), extCk, extNonce);
+  assert.equal(await nip44Decrypt(extOk, extCk), "a".repeat(65536));
 });
