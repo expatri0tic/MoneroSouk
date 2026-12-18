@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Verify MoneroSouk releases — GPG verification guide</title>
+<meta name="description" content="How to verify MoneroSouk release manifests, WASM signer, Android APKs, and signed git tags with GPG.">
+<meta name="color-scheme" content="dark">
+<meta property="og:title" content="Verify MoneroSouk releases">
+<meta property="og:image" content="https://monerosouk.com/assets/og-card.jpg">
+<link rel="canonical" href="https://monerosouk.com/verify.html">
+<link rel="icon" type="image/png" sizes="32x32" href="assets/favicon.png">
+<link rel="icon" type="image/png" sizes="192x192" href="assets/emblem.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<div class="banner">
+  <div class="wrap">
+    <strong>BETA / STAGENET PREVIEW:</strong> MoneroSouk is early open-source software and has not been independently audited. Do not send mainnet XMR.
+  </div>
+</div>
+
+<header class="wrap site-header">
+  <a class="brand" href="./">
+    <img src="assets/emblem.png" alt="" width="28" height="28">
+    <span>Monero<span class="souk">Souk</span></span>
+  </a>
+  <nav class="site-nav" aria-label="Primary">
+    <a href="./">Home</a>
+    <a href="index.html#download">Download</a>
+    <a href="https://github.com/expatri0tic/MoneroSouk">GitHub</a>
+  </nav>
+</header>
+
+<main class="wrap prose">
+  <h1>Verifying MoneroSouk releases</h1>
+  <p>Never run a downloaded wallet or escrow client on trust alone. A compromised web host, CDN, or mirror can swap JavaScript, WebAssembly (<code>monero_2of3.wasm</code>), or APK binaries silently.</p>
+  <p>Every official MoneroSouk release tag, client manifest (<code>SHA256SUMS.json</code>), and Android APK is signed with the maintainer's PGP key.</p>
+
+  <h2>1. Confirm the release signing key out of band</h2>
+  <p>Before importing the key, check that the fingerprint matches across at least two independent places (<code>monerosouk.com</code>, <code>github.com/expatri0tic/MoneroSouk</code>, <code>expatriotic.me</code>, <code>keys.openpgp.org</code>):</p>
+  <pre><code>Key type:    rsa4096
+UID:         expatriotic &lt;gpg@expatriotic.me&gt;
+Fingerprint: 4A72 3993 EA02 5855 E799 A0C1 CF39 A7C1 D2E1 C8EC</code></pre>
+
+  <h2>2. Import the public key</h2>
+  <p>Fetch the key from <code>docs/RELEASE_SIGNING_KEY.asc</code> in the repository, or from <code>keys.openpgp.org</code>:</p>
+  <pre><code>curl -fsSL "https://keys.openpgp.org/vks/v1/by-fingerprint/4A723993EA025855E799A0C1CF39A7C1D2E1C8EC" -o RELEASE_SIGNING_KEY.asc
+gpg --import RELEASE_SIGNING_KEY.asc</code></pre>
+  <p>Confirm the imported fingerprint matches character for character:</p>
+  <pre><code>gpg --fingerprint 4A723993EA025855E799A0C1CF39A7C1D2E1C8EC</code></pre>
+
+  <h2>3. Verify a signed release manifest (web bundle and WASM signer)</h2>
+  <p>A clearnet website cannot securely verify itself with same-host Subresource Integrity (SRI) alone, because an attacker who compromises the host can alter both the HTML and the hashes. Verify the static PWA bundle and WASM binary locally instead:</p>
+  <ol>
+    <li>Download the release archive (or clone the repo at a signed tag) along with <code>SHA256SUMS.json</code> and <code>SHA256SUMS.json.asc</code>.</li>
+    <li>Verify the PGP signature on the manifest:
+      <pre><code>gpg --verify SHA256SUMS.json.asc SHA256SUMS.json</code></pre>
+    </li>
+    <li>Confirm <code>Good signature</code> and the exact fingerprint <code>4A72 3993 EA02 5855 E799 A0C1 CF39 A7C1 D2E1 C8EC</code>.</li>
+    <li>Check the SHA-256 hash of <code>client/monero_2of3.wasm</code> (and every client file) against <code>SHA256SUMS.json</code>:
+      <pre><code>sha256sum client/monero_2of3.wasm</code></pre>
+      Compare the output against the <code>"monero_2of3.wasm"</code> entry inside <code>SHA256SUMS.json</code>. If even one character differs, do not run the bundle.
+    </li>
+  </ol>
+
+  <h2>4. Verify the Android APK (GitHub Releases, Obtainium, Zapstore, or Tor mirror)</h2>
+  <p class="note">Status: no APK has been published yet. When signed APKs ship, download the APK and the detached signature (<code>.asc</code>) from GitHub Releases or the <code>.onion</code> mirror:</p>
+  <pre><code>gpg --verify MoneroSouk-vX.Y.Z.apk.asc MoneroSouk-vX.Y.Z.apk</code></pre>
+  <p>A valid check must output:</p>
+  <ol>
+    <li><code>Good signature from "expatriotic &lt;gpg@expatriotic.me&gt;"</code></li>
+    <li><code>Primary key fingerprint: 4A72 3993 EA02 5855 E799 A0C1 CF39 A7C1 D2E1 C8EC</code></li>
+  </ol>
+  <p class="note"><code>gpg</code> may print a warning that "This key is not certified with a trusted signature" unless you have locally signed or set trust on the key. That warning is normal. What matters is <code>Good signature</code> AND an exact match on all 40 characters of the fingerprint.</p>
+  <p>If you install via Obtainium or Zapstore, verify the signing certificate SHA-256 on first install against the value published in the release notes.</p>
+
+  <h2>5. Verify signed Git release tags (from source)</h2>
+  <p>If you clone the repository to audit or rebuild the WASM signer from source:</p>
+  <pre><code>git clone https://github.com/expatri0tic/MoneroSouk.git
+cd MoneroSouk
+git tag -v v2.0.0-beta.1</code></pre>
+  <p>Confirm <code>Good signature</code> from <code>4A72 3993 EA02 5855 E799 A0C1 CF39 A7C1 D2E1 C8EC</code> before building.</p>
+
+  <h2>6. Rebuild the WASM signer locally (optional)</h2>
+  <p>Check that the shipped <code>client/monero_2of3.wasm</code> matches the Rust source in <code>rust-signer/</code>:</p>
+  <pre><code>cd rust-signer
+./build_wasm.sh
+sha256sum ../client/monero_2of3.wasm</code></pre>
+  <p>Also run the automated client checks:</p>
+  <pre><code>npm test &amp;&amp; npm run lint</code></pre>
+  <p class="note">Lint verifies zero npm dependencies, zero XSS sinks, the airgapped worker boot guard, and the client gzip size budget.</p>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div class="row">
+      <span>MoneroSouk · MIT License · Zero Trackers · Zero Cookies</span>
+      <span><a href="./">Back to monerosouk.com</a></span>
+    </div>
+  </div>
+</footer>
+
+</body>
+</html>
