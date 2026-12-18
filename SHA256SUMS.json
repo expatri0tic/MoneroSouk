@@ -24,7 +24,7 @@
     "manifest.webmanifest": "4e3bccc269a79fd2fe1693f28a3bdce35ebceda3ae1eea5f28bfe2a5e9053a48",
     "monero_2of3.wasm": "72d20ed38a068d0b04ff571649a0d0c37c206e077694a3415af79bc7719ec88a",
     "styles.css": "ea9c3346ee27243022eeccf5c8e5b675c89c05194f3d7ea0d016fe54e35a06d0",
-    "sw.js": "a6dd6395f80bc27bce18afb1a3df1c40b9793be922e68ef894984b96e7c21a42",
+    "sw.js": "f7beb661f936927a401cf265315de4aa1ebd36117e03bc594a6e30a7ef1b3010",
     "vault-worker.js": "598b9d1c0fa5fbd11878797cf3d66954fad3b29b8aeca2e2bb4b3329502bbe71"
   }
 }
