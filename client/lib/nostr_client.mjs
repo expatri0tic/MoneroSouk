@@ -81,7 +81,7 @@ export class MakerOfferLockCoordinator {
 
 export function createZeroMetadataWakeupPing(offerId) {
   return {
-    title: "XMR.COUNTER",
+    title: "MoneroSouk",
     body: `New trade request (${offerId})`
   };
 }

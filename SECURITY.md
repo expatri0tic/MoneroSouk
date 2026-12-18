@@ -2,7 +2,7 @@
 
 ## Scope & Architecture
 
-`xmr-counter` is client-side, non-custodial open-source software. Maintainers operate zero matching servers, hold zero user funds, and control zero arbiter keys.
+MoneroSouk is client-side, non-custodial open-source software. Maintainers operate zero matching servers, hold zero user funds, and control zero arbiter keys.
 
 Critical security boundaries audited on every release:
 - **Airgapped Worker (`client/vault-worker.js`):** Strips `fetch`, `WebSocket`, and `XMLHttpRequest` on line 1 before initializing keys or WASM memory.

@@ -1,5 +1,5 @@
 // Offline-First 3G Service Worker
-const CACHE = "xmr-counter-v2.0.1";
+const CACHE = "monerosouk-v2.0.1";
 const CORE_ASSETS = [
   "./",
   "./index.html",

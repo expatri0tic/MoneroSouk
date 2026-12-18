@@ -1,4 +1,4 @@
-//! xmr-counter v2.0.0 wasm32-unknown-unknown signer: 2-of-3 FROSTLASS
+//! MoneroSouk v2.0.0 wasm32-unknown-unknown signer: 2-of-3 FROSTLASS
 //! (monero-oxide `ClsagMultisig`), authenticated DKG setup, 0 bps protocol fee
 //! with optional <=250 bps voluntary tip, fail-closed decoy selector.
 //!

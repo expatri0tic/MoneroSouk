@@ -1,4 +1,4 @@
-# Contributing to XMR.COUNTER
+# Contributing to MoneroSouk
 
 Pull Requests are welcome. Every contribution must preserve fast 3G load times, low memory usage on budget Android phones, and a tiny audit surface:
 

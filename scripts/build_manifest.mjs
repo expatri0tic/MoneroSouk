@@ -22,7 +22,7 @@ function walk(dir, base = "") {
 }
 
 const manifest = {
-  name: "xmr-counter",
+  name: "monerosouk",
   version: "2.0.0",
   files: walk(CLIENT_DIR)
 };

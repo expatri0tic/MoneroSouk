@@ -1,6 +1,6 @@
 {
-  "name": "XMR.COUNTER",
-  "short_name": "XMR.COUNTER",
+  "name": "MoneroSouk",
+  "short_name": "MoneroSouk",
   "description": "Non-custodial 2-of-3 Monero P2P client",
   "start_url": "./index.html",
   "display": "standalone",

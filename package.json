@@ -1,5 +1,5 @@
 {
-  "name": "xmr-counter",
+  "name": "monerosouk",
   "version": "2.0.0",
   "description": "Zero-backend, zero-NPM, pluggable-arbiter 2-of-3 Monero P2P client.",
   "license": "MIT",

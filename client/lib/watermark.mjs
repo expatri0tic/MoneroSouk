@@ -1,8 +1,8 @@
 // Zero-NPM Client-Side Receipt Watermarker & 3G Low-Data Compressor
-// Stamps "XMR.COUNTER | <TRADE_ID> | <UTC_DATE>" diagonally so screenshots cannot be replayed in triangulation scams.
+// Stamps "MoneroSouk | <TRADE_ID> | <UTC_DATE>" diagonally so screenshots cannot be replayed in triangulation scams.
 
 export function formatWatermarkText(tradeId, isoDate = new Date().toISOString().slice(0, 19) + "Z") {
-  return `XMR.COUNTER | ${tradeId} | ${isoDate}`;
+  return `MoneroSouk | ${tradeId} | ${isoDate}`;
 }
 
 export async function watermarkAndCompressReceiptImage(fileBlob, tradeId, maxEdgePx = 960) {

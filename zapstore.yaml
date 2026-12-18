@@ -1,6 +1,6 @@
-name: XMR.COUNTER
+name: MoneroSouk
 summary: Non-custodial 2-of-3 Monero P2P client with pluggable arbiters
-repository: https://github.com/REPLACE_ORG_OR_USER/xmr-counter
+repository: https://github.com/expatri0tic/MoneroSouk
 license: MIT
 tags:
   - monero
@@ -8,4 +8,4 @@ tags:
   - privacy
   - nostr
 artifacts:
-  - dist/xmr-counter-v2.0.0-arm64.apk
+  - dist/monerosouk-v2.0.0-arm64.apk
