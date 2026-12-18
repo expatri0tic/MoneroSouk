@@ -27,6 +27,9 @@ jobs:
           mkdir -p _site/app
           cp -R site/. _site/
           cp -R client/. _site/app/
+          if [ "${{ github.repository }}" != "expatri0tic/MoneroSouk" ]; then
+            rm -f _site/CNAME
+          fi
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
