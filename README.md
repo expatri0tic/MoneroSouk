@@ -57,6 +57,16 @@ To rebuild `client/monero_2of3.wasm` from Rust source (`rustc` + `wasm32-unknown
     cargo test --release --features no-precomputed
     ./build_wasm.sh
 
+## Authorship
+
+MoneroSouk was not hand-written by a human. Code, tests and copy were produced by AI under the owner's direction:
+
+- **Gemini (carbon, high reasoning):** primary author — architecture, protocol design, Rust and client code.
+- **Hermes Agent:** implementation, tests, repo plumbing, build and verification runs.
+- **expatri0tic:** project owner — decisions, vetting, GPG signing, release authority.
+
+Commits are authored by `hermes-build <hermes-build@local>`. Releases and tags are signed with the owner's GPG key. Owner does not claim this as his own code; the history is the record.
+
 ## License
 
 MIT — see [`LICENSE`](LICENSE).
