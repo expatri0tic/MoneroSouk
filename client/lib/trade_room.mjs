@@ -222,6 +222,7 @@ export class TradeRoomCeremony {
         });
         const rumor = JSON.parse(new TextDecoder().decode(pt));
         if (rumor.trade_id !== this.tradeId) return;
+        if (rumor.role !== peer.role) return; // MS-02: bind inner role to authenticated sender key
         if (rumor.role === this.roleIndex) return;
         this._put(rumor.round, rumor.role, rumor.payload, rumor.attempt || "");
         return;

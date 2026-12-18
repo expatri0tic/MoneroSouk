@@ -52,7 +52,11 @@ import {
 } from "../client/lib/nip44.mjs";
 import {
   runLocalThreePartyCeremony,
-  runLocalThreePartyTxCeremony
+  runLocalThreePartyTxCeremony,
+  TradeRoomCeremony,
+  LocalRelayBus,
+  KIND_GIFT_WRAP,
+  KIND_ROOM_RUMOR
 } from "../client/lib/trade_room.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -386,6 +390,54 @@ test("09: trade-room envelope seal (ed25519 ECDH + HKDF + ChaCha20 + HMAC) and R
     () => openFromPeer({ sealedB64: sealed, mySeed32: seedC, peerPub32: pubA, info }),
     /SEAL_MAC_FAILED/
   );
+
+  // MS-02: seller cannot inject an inner rumor claiming arbiter role.
+  const bus = new LocalRelayBus();
+  const buyer = new TradeRoomCeremony({
+    tradeId: "TRD-SPOOF",
+    role: 1,
+    signer: async () => ({}),
+    transport: bus
+  });
+  const seller = new TradeRoomCeremony({
+    tradeId: "TRD-SPOOF",
+    role: 2,
+    signer: async () => ({}),
+    transport: bus
+  });
+  await buyer.initRoomKey();
+  await seller.initRoomKey();
+  buyer.setPeers([
+    { role: 1, roomPubHex: buyer.roomPubHex },
+    { role: 2, roomPubHex: seller.roomPubHex }
+  ]);
+  buyer.attach();
+
+  const spoofRumor = {
+    kind: KIND_ROOM_RUMOR,
+    trade_id: "TRD-SPOOF",
+    role: 3,
+    round: "ID_PUB",
+    seq: 1,
+    attempt: "",
+    tags: [["d", "TRD-SPOOF"], ["round", "ID_PUB"], ["from", "2"]],
+    payload: { idPubHex: "00".repeat(32) }
+  };
+  const spoofContent = await sealToPeer({
+    plaintext: utf8Bytes(JSON.stringify(spoofRumor)),
+    mySeed32: hexToBytes(seller.roomSeedHex),
+    peerPub32: hexToBytes(buyer.roomPubHex),
+    info: buyer._info()
+  });
+  const outerSeed = Uint8Array.from({ length: 32 }, (_, i) => i + 201);
+  await bus.publish({
+    kind: KIND_GIFT_WRAP,
+    pubkey: bytesToHex(await ed25519GetPublicKey(outerSeed)),
+    created_at: Math.floor(Date.now() / 1000),
+    tags: [["p", buyer.roomPubHex]],
+    content: spoofContent
+  });
+  assert.equal(buyer.received.size, 0, "role-spoofed rumor must be dropped");
 });
 
 test("10: 3-party trade-room ceremony runs real wasm DKG + 2-of-3 CLSAG signing over sealed relay bus", async () => {

@@ -746,9 +746,28 @@ fn tx_lock_digest_from_txblob(txblob: &[u8], ev: &SignableTransaction) -> Result
   }
   // Non-change payments: recipient is the larger, tip (if any) is the smaller.
   pays.sort_by(|a, b| b.1.cmp(&a.1));
-  let (recipient, _) = &pays[0];
+  let (recipient, recipient_amt) = &pays[0];
   let tip_amt = if pays.len() == 2 { pays[1].1 } else { 0 };
   let tip_bps = effective_tip_bps(principal, tip_amt);
+  // MS-01: enforce exact amount conservation and same network across all outputs.
+  if tip_bps > 250 {
+    return Err(E_CRYPTO);
+  }
+  let expected_recipient_amt = principal
+    .checked_sub(tip_amt)
+    .and_then(|v| v.checked_sub(ev.necessary_fee()))
+    .ok_or(E_CRYPTO)?;
+  if *recipient_amt != expected_recipient_amt {
+    return Err(E_CRYPTO);
+  }
+  if pays.len() == 2 && pays[1].0.network() != recipient.network() {
+    return Err(E_CRYPTO);
+  }
+  if let Some(ch) = change_addr.as_ref() {
+    if ch.network() != recipient.network() {
+      return Err(E_CRYPTO);
+    }
+  }
   let input_hash = input_set_hash(&inputs);
   let change_str = change_addr.map(|a| a.to_string()).unwrap_or_default();
   Ok(tx_lock_digest_from_parts(

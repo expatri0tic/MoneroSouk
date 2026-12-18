@@ -15,6 +15,14 @@ for (const g of ["self.fetch = undefined;", "self.WebSocket = undefined;", "self
   if (!workerCode.includes(g)) throw new Error(`LINT_FAIL: vault-worker.js missing ${g}`);
 }
 
+const swCode = fs.readFileSync(path.join(ROOT, "client/sw.js"), "utf8");
+for (const name of fs.readdirSync(path.join(ROOT, "client/lib"))) {
+  if (!name.endsWith(".mjs")) continue;
+  if (!swCode.includes(`"./lib/${name}"`)) {
+    throw new Error(`LINT_FAIL: client/sw.js CORE_ASSETS missing ./lib/${name}`);
+  }
+}
+
 let totalGzBytes = 0;
 function scanClient(dir) {
   for (const name of fs.readdirSync(dir)) {

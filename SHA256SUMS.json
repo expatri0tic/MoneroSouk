@@ -19,12 +19,12 @@
     "lib/rpc_guard.mjs": "3f41830969a25a2bddb5abe77428e19a102510656f8966776eadf4e70a55e018",
     "lib/signer_abi.mjs": "aab99a96a2861b945892697ba9f46f196a2e3bd618c3f34fadd327b5588a191f",
     "lib/storage_idb.mjs": "8757e2674472ae769c119535100b309d9a3e8dc9c8d9cd34508a0d800872d7ee",
-    "lib/trade_room.mjs": "1af8991a8784e3395d6936ca83375ea7a9331c8d221749066ebf055591e0f2a4",
+    "lib/trade_room.mjs": "f4d70c06e79e4a2f2749116bb7cfa3155e3276ad03df1acb4007772cbdc47c81",
     "lib/watermark.mjs": "49ece6f9326fa8f920a599c06ce70cddd7dadd5bf020beabab9c2a330e59ca0f",
     "manifest.webmanifest": "4e3bccc269a79fd2fe1693f28a3bdce35ebceda3ae1eea5f28bfe2a5e9053a48",
-    "monero_2of3.wasm": "84193d3e8bb97a678fa51f7adae94f6da76b7b81721c79d4fe4a6c0604e49213",
+    "monero_2of3.wasm": "5b4824eda646692321a183ee951c690e81ed56acf864e7659aff8055c47f2cd0",
     "styles.css": "ea9c3346ee27243022eeccf5c8e5b675c89c05194f3d7ea0d016fe54e35a06d0",
-    "sw.js": "a7595f295ff7d73773efc0d2919ef6a8048f6d7aa7b0b069fe1fa5862a9a4d2b",
-    "vault-worker.js": "03f2b6e58fa7a6cdfbab013a92095aab615d62db24f2beaf654b1a5f45c52d12"
+    "sw.js": "5cfd6080a3c65284e5804d46f38b9b65f3560843a6cd1f5686189612006bb836",
+    "vault-worker.js": "60d2c23fb073f70c7e3a6b4ddcf0d88c5a8d1f00a63be4c5ecf454c1ecb4ad20"
   }
 }
