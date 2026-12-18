@@ -36,7 +36,8 @@ function scanClient(dir) {
 }
 
 scanClient(path.join(ROOT, "client"));
-if (totalGzBytes >= 300 * 1024) {
-  throw new Error(`LINT_FAIL: client/ gzipped size ${totalGzBytes} exceeds 300 KB 3G budget.`);
+const SIZE_GATE_BYTES = 260000;
+if (totalGzBytes >= SIZE_GATE_BYTES) {
+  throw new Error(`LINT_FAIL: client/ gzipped size ${totalGzBytes} exceeds ${SIZE_GATE_BYTES} B PR-1 size gate.`);
 }
-console.log(`LINT PASS: 0 NPM deps, 0 XSS sinks, airgapped worker verified, client bundle ${totalGzBytes} B gzipped (< 307200 B).`);
+console.log(`LINT PASS: 0 NPM deps, 0 XSS sinks, airgapped worker verified, client bundle ${totalGzBytes} B gzipped (< ${SIZE_GATE_BYTES} B).`);
