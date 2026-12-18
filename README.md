@@ -65,7 +65,7 @@ MoneroSouk was not hand-written by a human. Code, tests and copy were produced b
 - **Hermes Agent:** implementation, tests, repo plumbing, build and verification runs.
 - **expatri0tic:** project owner — decisions, vetting, GPG signing, release authority.
 
-Commits are authored by `hermes-build <hermes-build@local>`. Releases and tags are signed with the owner's GPG key. Owner does not claim this as his own code; the history is the record.
+Commits are authored by `hermes-build <hermes-build@local>`. Releases and tags are signed with the owner's GPG key. Owner does not claim this as his own code.
 
 ## License
 
