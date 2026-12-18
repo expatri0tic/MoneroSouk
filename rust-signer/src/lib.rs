@@ -1,6 +1,6 @@
 //! MoneroSouk v2.0.0 wasm32-unknown-unknown signer: 2-of-3 FROSTLASS
-//! (monero-oxide `ClsagMultisig`), authenticated DKG setup, 0 bps protocol fee
-//! with optional <=250 bps voluntary tip, fail-closed decoy selector.
+//! (monero-oxide `ClsagMultisig`), authenticated DKG setup, mandatory 20 bps
+//! protocol fee, fail-closed decoy selector.
 //!
 //! Roles: BUYER=1, SELLER=2, CHOSEN_ARBITER=3 (T=2, N=3).
 //! Pure compute. No network. Caller injects the RNG. On wasm32, getrandom
@@ -32,15 +32,14 @@ pub const PARTICIPANTS_N: u16 = 3;
 pub const BUYER: u16 = 1;
 pub const SELLER: u16 = 2;
 pub const ARBITER: u16 = 3;
-pub const PROTOCOL_FEE_BPS: u64 = 0;
-pub const MAX_VOLUNTARY_TIP_BPS: u64 = 250;
+pub const PROTOCOL_FEE_BPS: u64 = 20;
 
 pub fn p(i: u16) -> Participant {
   Participant::new(i).unwrap()
 }
 
 // ---------------------------------------------------------------------------
-// Zero-fee split + optional voluntary tip (protocol fee always 0 bps)
+// Mandatory 20 bps protocol fee split
 // ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,41 +51,38 @@ pub enum TradeSide {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ZeroFeeSplit {
+pub struct ProtocolFeeSplit {
   pub protocol_fee_piconero: u64,
-  pub voluntary_tip_piconero: u64,
   pub miner_fee_piconero: u64,
   pub recipient_net_piconero: u64,
   pub deposit_required_piconero: u64,
 }
 
-/// Exact piconero outputs with 0.00% protocol fee and optional <=250 bps tip.
-/// The tip output exists only when `voluntary_tip_bps > 0`.
-pub fn compute_zero_fee_split(
+/// Exact piconero outputs with mandatory 20 bps protocol fee.
+/// The protocol fee is always charged; there is no opt-out.
+pub fn compute_protocol_split(
   side: TradeSide,
   principal_piconero: u64,
   miner_fee_piconero: u64,
-  voluntary_tip_bps: u64,
-) -> Result<ZeroFeeSplit, &'static str> {
-  if voluntary_tip_bps > MAX_VOLUNTARY_TIP_BPS {
-    return Err("VOLUNTARY_TIP_EXCEEDS_250_BPS");
-  }
+) -> Result<ProtocolFeeSplit, &'static str> {
   if principal_piconero <= miner_fee_piconero {
     return Err("PRINCIPAL_BELOW_MINER_FEE");
   }
-  let tip = ((principal_piconero as u128) * (voluntary_tip_bps as u128) / 10_000u128) as u64;
+  let fee = ((principal_piconero as u128) * (PROTOCOL_FEE_BPS as u128) / 10_000u128) as u64;
+  if fee == 0 {
+    return Err("ZERO_PROTOCOL_FEE");
+  }
   match side {
     TradeSide::MakerSellsXmr => {
       let net = principal_piconero
-        .checked_sub(tip)
+        .checked_sub(fee)
         .and_then(|v| v.checked_sub(miner_fee_piconero))
         .ok_or("NET_UNDERFLOW")?;
       if net == 0 {
         return Err("ZERO_RECIPIENT_OUTPUT");
       }
-      Ok(ZeroFeeSplit {
-        protocol_fee_piconero: 0,
-        voluntary_tip_piconero: tip,
+      Ok(ProtocolFeeSplit {
+        protocol_fee_piconero: fee,
         miner_fee_piconero,
         recipient_net_piconero: net,
         deposit_required_piconero: principal_piconero,
@@ -94,12 +90,11 @@ pub fn compute_zero_fee_split(
     }
     TradeSide::MakerBuysXmr => {
       let dep = principal_piconero
-        .checked_add(tip)
+        .checked_add(fee)
         .and_then(|v| v.checked_add(miner_fee_piconero))
         .ok_or("DEPOSIT_OVERFLOW")?;
-      Ok(ZeroFeeSplit {
-        protocol_fee_piconero: 0,
-        voluntary_tip_piconero: tip,
+      Ok(ProtocolFeeSplit {
+        protocol_fee_piconero: fee,
         miner_fee_piconero,
         recipient_net_piconero: principal_piconero,
         deposit_required_piconero: dep,

@@ -7,6 +7,7 @@
 // [["d", tradeId], ["round", round], ["from", roleIndex]] and a payload object.
 import { bytesToHex, hexToBytes, ed25519GetPublicKey } from "./ed25519.mjs";
 import { sealToPeer, openFromPeer } from "./room_seal.mjs";
+import { PROTOCOL_FEE_BPS_NUM, STAGENET_FEE_ADDRESS } from "./protocol.mjs";
 
 export const KIND_ROOM_RUMOR = 24200;
 export const KIND_GIFT_WRAP = 1059;
@@ -61,7 +62,7 @@ export class LocalRelayBus {
 }
 
 export class TradeRoomCeremony {
-  constructor({ tradeId, role, signer, transport, journal = null, tipBps = 0 }) {
+  constructor({ tradeId, role, signer, transport, journal = null, tipBps = PROTOCOL_FEE_BPS_NUM }) {
     this.tradeId = tradeId;
     this.roleIndex = typeof role === "number" ? role : ROLE_INDEX[role];
     if (!this.roleIndex) throw new Error("BAD_ROLE");
@@ -413,7 +414,7 @@ export class TradeRoomCeremony {
   async runTxCeremony({
     coalition: coalitionInput,
     recipient,
-    tip = "",
+    tip = STAGENET_FEE_ADDRESS,
     tipBps = this.tipBps,
     hf = 16,
     net = 1,
@@ -544,8 +545,8 @@ export async function runLocalThreePartyTxCeremony({
   tradeId,
   coalition = [1, 2],
   recipient,
-  tip = "",
-  tipBps = 0,
+  tip = STAGENET_FEE_ADDRESS,
+  tipBps = PROTOCOL_FEE_BPS_NUM,
   inputSeed = 42,
   ovkHex = randomHex32(),
   journal = null

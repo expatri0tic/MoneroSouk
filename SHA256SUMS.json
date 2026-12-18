@@ -2,7 +2,7 @@
   "name": "monerosouk",
   "version": "2.0.0",
   "files": {
-    "app.js": "c3326b81c2040361988e210a0d5434641b2553f87e855ab03270dc1a28f8ac49",
+    "app.js": "168bfbb7ee5c802cb7733a6578ced4090e878559dc28ac2efe30f1cf1561c05f",
     "data/rails.json": "d43dce5974e51631f010bdf606667f18bddbe5b71a7548afff5f22b4feb1fa0d",
     "i18n/en.json": "0d550a6592e870eedcc716f64498c0921b8bebfe65d77d5739efd736d82d4227",
     "i18n/es.json": "9f562dac374ac83472665888a61f004f0e56de78f0f5327144c82a0f169b2c5b",
@@ -10,21 +10,21 @@
     "i18n/pt.json": "5d78ca35e97683d9190fa1c41e7aca00815443226483b740e72e935ba40937f2",
     "i18n/sw.json": "1f584caceedf45e5602660e4018d1507ca47cc3fdfca4e290a2b782d8ee45147",
     "i18n/th.json": "5e458356bef40a01d545f6b4730908477b0165c3f75b42e73e6d61db54e08d73",
-    "index.html": "889f808e772d1ae9416781e5a152d207e2e85d9a7f4de881a366883d1cc50572",
+    "index.html": "766f5997ed98360ea8f3911744a5ae4ea64fd4030fda30a2e0247766200bad0d",
     "lib/ed25519.mjs": "410af96fcd56f5c3b96367c79068f53ed12637dcb3585f1fbb21fb3ce1394ff0",
     "lib/nip44.mjs": "948858860879c8d43aad9f183f9e5a6f897877e965a75b2d5d82d691acf38ec2",
     "lib/nostr_client.mjs": "f862c19c28b30b637680912a864e88d2dc6c0e236b29f455eb67a19419c12853",
-    "lib/protocol.mjs": "43af601326d8372923b64e2b1be46eacf13fb6699f67cd6bba35b33ee73c9346",
+    "lib/protocol.mjs": "459cfd12fde182f83d394d73ea9838e5c1f430e872375da48491cd53aa7df2b1",
     "lib/room_seal.mjs": "f1764f6cda9d6b4dc94036442208dad39be001bec8f5ccda7dd6c41139099164",
     "lib/rpc_guard.mjs": "3f41830969a25a2bddb5abe77428e19a102510656f8966776eadf4e70a55e018",
     "lib/signer_abi.mjs": "aab99a96a2861b945892697ba9f46f196a2e3bd618c3f34fadd327b5588a191f",
     "lib/storage_idb.mjs": "8757e2674472ae769c119535100b309d9a3e8dc9c8d9cd34508a0d800872d7ee",
-    "lib/trade_room.mjs": "f4d70c06e79e4a2f2749116bb7cfa3155e3276ad03df1acb4007772cbdc47c81",
+    "lib/trade_room.mjs": "7f63e8eaddbc757550eb399a5e105095b12000d72446dcd6471a85bc6caabc70",
     "lib/watermark.mjs": "49ece6f9326fa8f920a599c06ce70cddd7dadd5bf020beabab9c2a330e59ca0f",
     "manifest.webmanifest": "4e3bccc269a79fd2fe1693f28a3bdce35ebceda3ae1eea5f28bfe2a5e9053a48",
-    "monero_2of3.wasm": "5b4824eda646692321a183ee951c690e81ed56acf864e7659aff8055c47f2cd0",
+    "monero_2of3.wasm": "72d20ed38a068d0b04ff571649a0d0c37c206e077694a3415af79bc7719ec88a",
     "styles.css": "ea9c3346ee27243022eeccf5c8e5b675c89c05194f3d7ea0d016fe54e35a06d0",
-    "sw.js": "5cfd6080a3c65284e5804d46f38b9b65f3560843a6cd1f5686189612006bb836",
-    "vault-worker.js": "60d2c23fb073f70c7e3a6b4ddcf0d88c5a8d1f00a63be4c5ecf454c1ecb4ad20"
+    "sw.js": "a6dd6395f80bc27bce18afb1a3df1c40b9793be922e68ef894984b96e7c21a42",
+    "vault-worker.js": "598b9d1c0fa5fbd11878797cf3d66954fad3b29b8aeca2e2bb4b3329502bbe71"
   }
 }

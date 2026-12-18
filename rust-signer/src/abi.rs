@@ -785,7 +785,8 @@ fn tx_lock_digest_from_txblob(txblob: &[u8], ev: &SignableTransaction) -> Result
 }
 
 /// Build a sweep transaction paying `recipient` the escrow balance minus the
-/// miner fee (and optional voluntary tip, capped at 250 bps, fail-closed).
+/// Builds a transaction with a protocol fee output (20 bps in MoneroSouk; the
+/// ABI enforces a 250 bps hard cap fail-closed).
 ///
 /// `change` is the escrow deposit address; the builder needs a second output
 /// and any remainder (normally zero) goes back there.

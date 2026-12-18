@@ -1,12 +1,12 @@
-//! 2-of-3 FROSTLASS + 0 bps fee / optional <=250 bps tip tests.
+//! 2-of-3 FROSTLASS + mandatory 20 bps protocol fee tests.
 use std::collections::HashMap;
 use rand_core::OsRng;
 use dalek_ff_group::EdwardsPoint as DPoint;
 use frost::{curve::Ed25519, dkg::{DkgError, Participant, ThresholdKeys}};
 use xmr_counter_wasm_signer::{
-  compute_zero_fee_split, converge_sweep_fee, make_ring, p, run_authenticated_dkg,
+  compute_protocol_split, converge_sweep_fee, make_ring, p, run_authenticated_dkg,
   run_interactive_dkg, shared_view_scalar, sign_2of3, sign_coalition, verify_pinned_ed25519,
-  IdentityKey, TradeSide, ARBITER, BUYER, MAX_VOLUNTARY_TIP_BPS, PARTICIPANTS_N, SELLER,
+  IdentityKey, TradeSide, ARBITER, BUYER, PARTICIPANTS_N, PROTOCOL_FEE_BPS, SELLER,
   THRESHOLD_T,
 };
 type Keys = HashMap<Participant, ThresholdKeys<Ed25519>>;
@@ -32,27 +32,20 @@ fn sign_with(keys: &Keys, included: &[u16]) -> Result<(), String> {
 }
 
 #[test]
-fn zero_fee_default_and_optional_tip() {
-  let s = compute_zero_fee_split(TradeSide::MakerSellsXmr, 100_000_000_000, 30_000_000, 0).unwrap();
-  assert_eq!(s.protocol_fee_piconero, 0);
-  assert_eq!(s.voluntary_tip_piconero, 0);
-  assert_eq!(s.recipient_net_piconero, 99_970_000_000);
+fn mandatory_protocol_fee_and_sweep() {
+  assert_eq!(PROTOCOL_FEE_BPS, 20);
+  let s = compute_protocol_split(TradeSide::MakerSellsXmr, 100_000_000_000, 30_000_000).unwrap();
+  assert_eq!(s.protocol_fee_piconero, 200_000_000);
+  assert_eq!(s.recipient_net_piconero, 99_770_000_000);
   assert_eq!(s.deposit_required_piconero, 100_000_000_000);
 
-  let t = compute_zero_fee_split(TradeSide::MakerSellsXmr, 2_000_000_000_000, 30_000_000, 25).unwrap();
-  assert_eq!(t.protocol_fee_piconero, 0);
-  assert_eq!(t.voluntary_tip_piconero, 5_000_000_000);
-  assert_eq!(t.recipient_net_piconero, 1_994_970_000_000);
-
-  let b = compute_zero_fee_split(TradeSide::MakerBuysXmr, 2_000_000_000_000, 30_000_000, 25).unwrap();
+  let b = compute_protocol_split(TradeSide::MakerBuysXmr, 2_000_000_000_000, 30_000_000).unwrap();
+  assert_eq!(b.protocol_fee_piconero, 4_000_000_000);
   assert_eq!(b.recipient_net_piconero, 2_000_000_000_000);
-  assert_eq!(b.deposit_required_piconero, 2_005_030_000_000);
+  assert_eq!(b.deposit_required_piconero, 2_004_030_000_000);
 
-  assert_eq!(
-    compute_zero_fee_split(TradeSide::MakerSellsXmr, 100_000_000_000, 1_000, MAX_VOLUNTARY_TIP_BPS + 1),
-    Err("VOLUNTARY_TIP_EXCEEDS_250_BPS")
-  );
-  assert!(compute_zero_fee_split(TradeSide::MakerSellsXmr, 100, 100, 0).is_err());
+  assert!(compute_protocol_split(TradeSide::MakerSellsXmr, 100, 100).is_err());
+  assert!(compute_protocol_split(TradeSide::MakerSellsXmr, 1_000, 999).is_err());
 
   // sweep convergence: 100000000000 balance, fee quoted on payout
   let (payout, fee) = converge_sweep_fee(100_000_000_000, |payout| if payout > 99_000_000_000 { 30_360_000 } else { 0 }).unwrap();

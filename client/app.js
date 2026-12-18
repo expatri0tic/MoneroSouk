@@ -2,7 +2,9 @@
 import {
   PICONERO,
   fmtXmr12,
-  computeZeroFeeSplit,
+  computeProtocolSplit,
+  PROTOCOL_FEE_BPS_NUM,
+  PROTOCOL_FEE_ADDRESS,
   computeCurrencyJitter,
   enforceNpubStarterLimit,
   activatePaymentWindow,
@@ -190,15 +192,13 @@ function recalcQuote() {
   const amt = Number($("inp-amount").value || 0);
   const xmrFloat = amt > 0 ? amt / meta.sampleRate : 0;
   const piconero = BigInt(Math.max(50_000_000, Math.round(xmrFloat * 1e6) * 1_000_000));
-  const tipBps = Number($("adv-tip").value || 0);
 
   try {
-    const split = computeZeroFeeSplit({
+    const split = computeProtocolSplit({
       side,
       principalPiconero: piconero,
       recipientAddr: $("inp-dest").value.trim(),
-      optionalDonationBps: tipBps,
-      donationAddr: tipBps > 0 ? "88OpenSourceDevDonationSubaddr" : null
+      feeAddress: PROTOCOL_FEE_ADDRESS
     });
     $("out-rate").textContent = `${meta.sampleRate} ${code}/XMR (Starter <= ${meta.starterLimit})`;
     $("out-receive").textContent = `${fmtXmr12(split.outputs[0].amount).slice(0, 10)} XMR`;
@@ -228,9 +228,10 @@ function renderRoom(rec) {
   $("room-summary").textContent = [
     `Trade ID       : ${rec.tradeId}`,
     `Topology       : 2-of-3 (Pluggable Arbiter ${rec.arbiterId})`,
-    `Protocol Fee   : 0.00% (Voluntary Tip: ${rec.tipBps} bps)`,
+    `Protocol Fee   : 0.20% (${PROTOCOL_FEE_BPS_NUM} bps mandatory -> ${PROTOCOL_FEE_ADDRESS.slice(0, 10)}...)`,
     `Deposit Needed : ${fmtXmr12(rec.split.depositRequiredPiconero)} XMR`,
-    `Recipient Out  : ${fmtXmr12(rec.split.outputs[0].amount)} XMR`
+    `Recipient Out  : ${fmtXmr12(rec.split.outputs[0].amount)} XMR`,
+    `Protocol Fee   : ${fmtXmr12(rec.split.protocolFeePiconero)} XMR`
   ].join("\n");
 
   $("btn-conf").classList.toggle("hidden", rec.state !== "AWAITING_ONCHAIN_DEPOSIT");
@@ -255,7 +256,6 @@ $("sel-currency").onchange = syncTakeCurrency;
 $("sel-rail").onchange = recalcQuote;
 $("mk-currency").onchange = syncMakeCurrency;
 $("inp-amount").oninput = recalcQuote;
-$("adv-tip").onchange = recalcQuote;
 $("adv-net").onchange = refreshNudgeBanner;
 
 $("btn-side-buy").onclick = () => {
@@ -291,13 +291,12 @@ $("btn-start").onclick = async () => {
     });
 
     const piconero = BigInt(Math.round((amt / meta.sampleRate) * 1e6)) * 1_000_000n;
-    const tipBps = Number($("adv-tip").value || 0);
-    const split = computeZeroFeeSplit({
+    const tipBps = PROTOCOL_FEE_BPS_NUM;
+    const split = computeProtocolSplit({
       side,
       principalPiconero: piconero,
       recipientAddr: $("inp-dest").value.trim(),
-      optionalDonationBps: tipBps,
-      donationAddr: tipBps > 0 ? "88OpenSourceDevDonationSubaddr" : null
+      feeAddress: PROTOCOL_FEE_ADDRESS
     });
 
     const rnd = new Uint8Array(3);
@@ -390,13 +389,15 @@ $("btn-release").onclick = async () => {
     activeTrade.banner = "Running 2-of-3 DKG, address encoding, tx build + CLSAG (BUYER + SELLER; ARBITER offline) in the airgapped worker...";
     renderRoom(activeTrade);
     const t0 = Date.now();
+    const recipient = activeTrade.split.outputs.find((o) => o.role !== "PROTOCOL_FEE")?.address;
+    if (!recipient) throw new Error("MISSING_RECIPIENT_ADDRESS");
     const res = await runLocalThreePartyTxCeremony({
       signer: ceremonySigner,
       tradeId: activeTrade.tradeId,
       coalition: [ROLE_INDEX.BUYER, ROLE_INDEX.SELLER],
-      recipient: "54kuPY9Ggm65EFpiFv9g8cSobegGcpn6n3FKtURkabksWszASD36pejRGFCw59pqXVSt5dj9dqRHk8d5g1CJAWCuTeTzuCb",
-      tipBps: activeTrade.tipBps || 0,
-      tip: (activeTrade.tipBps || 0) > 0 ? "54kuPY9Ggm65EFpiFv9g8cSobegGcpn6n3FKtURkabksWszASD36pejRGFCw59pqXVSt5dj9dqRHk8d5g1CJAWCuTeTzuCb" : "",
+      recipient,
+      tipBps: PROTOCOL_FEE_BPS_NUM,
+      tip: PROTOCOL_FEE_ADDRESS,
       inputSeed: Date.now()
     });
     if (!res.groupPubsAgree || !res.txidAgree || !res.depositAddressesAgree) {
@@ -444,7 +445,7 @@ $("btn-publish").onclick = async () => {
   };
   const sig = await callWorker("SIGN_TRANSCRIPT", { canonicalJson: JSON.stringify(payload) });
   if (sig.ok) {
-    alert(`Signed resting offer locally (0 XMR locked, 0% fee). Key: ${sig.repPubHex.slice(0, 16)}...`);
+    alert(`Signed resting offer locally (0 XMR locked, 0.20% protocol fee at match). Key: ${sig.repPubHex.slice(0, 16)}...`);
     showView("view-take");
   }
 };

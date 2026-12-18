@@ -5,7 +5,7 @@
 <h3 align="center">Direct, non-custodial fiat &harr; XMR swaps in your browser.</h3>
 
 <p align="center">
-  <strong>Zero accounts &middot; Zero backend servers &middot; 2-of-3 FROST + CLSAG in WASM &middot; 0% protocol fee</strong>
+  <strong>Zero accounts &middot; Zero backend servers &middot; 2-of-3 FROST + CLSAG in WASM &middot; mandatory 0.20% protocol fee</strong>
 </p>
 
 ---

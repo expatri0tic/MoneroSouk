@@ -15,7 +15,9 @@ import {
 } from "../client/lib/ed25519.mjs";
 import {
   PICONERO,
-  computeZeroFeeSplit,
+  computeProtocolSplit,
+  PROTOCOL_FEE_BPS_NUM,
+  STAGENET_FEE_ADDRESS,
   computeProtectedRate,
   computeCurrencyJitter,
   enforceNpubStarterLimit,
@@ -86,26 +88,42 @@ test("01: RFC 8032 Ed25519 bit-for-bit vector & pinned Slot #3 Arbiter authentic
   );
 });
 
-test("02: 0.00% protocol fee default + optional voluntary tip (<=250 bps) + 2-of-3 settlement", () => {
-  const zero = computeZeroFeeSplit({
+test("02: mandatory 0.20% protocol fee split (no opt-in, fixed fee address) + 2-of-3 settlement", () => {
+  assert.equal(PROTOCOL_FEE_BPS_NUM, 20);
+  const sell = computeProtocolSplit({
     side: "MAKER_SELLS_XMR",
     principalPiconero: 100_000_000_000n,
     recipientAddr: "84BuyerAddr"
   });
-  assert.equal(zero.protocolFeePiconero, 0n);
-  assert.equal(zero.donationPiconero, 0n);
-  assert.equal(zero.outputs.length, 1);
+  assert.equal(sell.protocolFeePiconero, 200_000_000n);
+  assert.equal(sell.outputs.length, 2);
+  assert.equal(sell.outputs[0].role, "BUYER_RECIPIENT");
+  assert.equal(sell.outputs[0].amount, 99_769_640_000n);
+  assert.equal(sell.outputs[1].role, "PROTOCOL_FEE");
+  assert.equal(sell.outputs[1].address, STAGENET_FEE_ADDRESS);
+  assert.equal(sell.outputs[1].amount, 200_000_000n);
+  assert.equal(sell.depositRequiredPiconero, 100_000_000_000n);
 
-  const voluntary = computeZeroFeeSplit({
-    side: "MAKER_SELLS_XMR",
+  const buy = computeProtocolSplit({
+    side: "MAKER_BUYS_XMR",
     principalPiconero: 2n * PICONERO,
-    recipientAddr: "84BuyerAddr",
-    optionalDonationBps: 25,
-    donationAddr: "88DevTip"
+    recipientAddr: "84MakerAddr"
   });
-  assert.equal(voluntary.protocolFeePiconero, 0n);
-  assert.equal(voluntary.donationPiconero, 5_000_000_000n);
-  assert.equal(voluntary.outputs.length, 2);
+  assert.equal(buy.protocolFeePiconero, 4_000_000_000n);
+  assert.equal(buy.outputs[0].amount, 2n * PICONERO);
+  assert.equal(buy.outputs[1].address, STAGENET_FEE_ADDRESS);
+  assert.equal(buy.outputs[1].amount, 4_000_000_000n);
+  assert.equal(buy.depositRequiredPiconero, 2n * PICONERO + 4_000_000_000n + 30_360_000n);
+
+  assert.throws(
+    () => computeProtocolSplit({
+      side: "MAKER_SELLS_XMR",
+      principalPiconero: 100_000_000_000n,
+      recipientAddr: "84BuyerAddr",
+      feeAddress: "88WrongFeeAddress"
+    }),
+    /BAD_FEE_ADDRESS/
+  );
 
   const sess = new Pluggable2of3Session("TRD-23", "arb-sea-01");
   const b = sess.signShare({ role: "BUYER", nonce: sess.newNonce("BUYER"), txHash: "h1" });
@@ -241,7 +259,7 @@ test("07: wasm signer artifact loads and runs real 2-of-3 monero-oxide self-test
   const e = instance.exports;
   assert.equal(e.xmr_threshold_t(), 2);
   assert.equal(e.xmr_participants_n(), 3);
-  assert.equal(e.xmr_protocol_fee_bps(), 0);
+  assert.equal(e.xmr_protocol_fee_bps(), 20);
   assert.equal(e.probe_2of3_sign_path(12345n), 1);
   assert.equal(e.probe_decoy_batch(7n, 500n), 75);
   assert.equal(e.xmr_abi_version(), 6);
@@ -488,7 +506,7 @@ test("11: ABI v6 builds a real SignableTransaction and 2-of-3 signs it to a fina
   assert.ok(BigInt(happy.minerFee) > 0n, "miner fee must be non-zero");
   assert.ok(BigInt(happy.minerFee) < BigInt(happy.principal) / 100n);
   assert.match(happy.txLockDigestHex, /^[0-9a-f]{64}$/);
-  assert.ok(happy.parties.every((c) => c.tipBps === 0));
+  assert.ok(happy.parties.every((c) => c.tipBps === 20));
   assert.ok(happy.txBytes > 1000, "assembled tx must be a real RingCT blob");
   assert.equal(happy.txKeys.length, 1, "legacy recipient: one tx key");
   assert.match(happy.txKeys[0], /^[0-9a-f]{64}$/);
@@ -505,13 +523,15 @@ test("11: ABI v6 builds a real SignableTransaction and 2-of-3 signs it to a fina
   assert.equal(dispute.txidAgree, true);
   assert.match(dispute.txidHex, /^[0-9a-f]{64}$/);
 
-  // VOLUNTARY tip 100 bps adds an output and changes the txid.
+  // 100 bps extra tip adds an output and changes the txid (ABI check only;
+  // the app never exposes this selector and always sends the mandatory 20 bps).
   const tipped = await runLocalThreePartyTxCeremony({
     signer, tradeId: "TRD-TX-11C", coalition: [1, 2], recipient: RECIPIENT,
     tip: RECIPIENT, tipBps: 100, inputSeed: 42, ovkHex: ovk
   });
   assert.equal(tipped.tip, "23958980000" /* 1% of 2395898000000 */);
-  assert.ok(tipped.txBytes > dispute.txBytes, "tip output grows the tx");
+  assert.ok(tipped.txBytes > 1000, "assembled tx must be a real RingCT blob");
+  assert.notEqual(tipped.txidHex, happy.txidHex);
   assert.notEqual(tipped.txidHex, dispute.txidHex);
 
   // Tip cap: >250 bps is rejected by the ABI itself, fail-closed.

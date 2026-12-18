@@ -1,4 +1,4 @@
-// Universal 2-of-3 Protocol Logic (0.00% Protocol Fee, Pluggable Arbiters, Global Rails, Cancel-Lock)
+// Universal 2-of-3 Protocol Logic (0.20% Mandatory Protocol Fee, Pluggable Arbiters, Global Rails, Cancel-Lock)
 import {
   sha256,
   bytesToHex,
@@ -10,7 +10,11 @@ import {
 
 export const PICONERO = 1_000_000_000_000n;
 export const DEFAULT_MINER_FEE_PICONERO = 30_360_000n; // Matched to live Stagenet 2-of-3 tx 2273101
-export const MAX_VOLUNTARY_TIP_BPS = 250n;
+export const PROTOCOL_FEE_BPS = 20n;
+export const PROTOCOL_FEE_BPS_NUM = 20;
+export const STAGENET_FEE_ADDRESS = "54SYHiF6rYd6ZxrxBFzobgXRVWeMvwCXvdPREvGNb6X5N5LrYdBM2mSJhzPo9SR2VzXPJPRv1wBsu8AbZFAfc8wQNqC78Et";
+export const MAINNET_FEE_ADDRESS = "85EV6M5kTmkBpaSctZuGVcZ429VcJvgvAYsMaVchp4PLZTSxPF8VXir1QjcuwPWp8Y74vVtQH9h4bLQUWef2dQJsCXxLM4f";
+export const PROTOCOL_FEE_ADDRESS = STAGENET_FEE_ADDRESS;
 
 const P_FIELD = (1n << 255n) - 19n;
 const modField = (n) => ((n % P_FIELD) + P_FIELD) % P_FIELD;
@@ -33,55 +37,50 @@ export function fmtXmr12(piconero) {
 }
 
 /**
- * Pure 0.00%-protocol-fee split.
- * Optional voluntary tip defaults strictly to 0 bps and is never mandatory.
+ * Mandatory 0.20% protocol-fee split (20 bps, floor-rounded to piconero).
+ * The fee output is fixed to PROTOCOL_FEE_ADDRESS; callers cannot supply
+ * an arbitrary destination or opt out.
  */
-export function computeZeroFeeSplit({
+export function computeProtocolSplit({
   side,
   principalPiconero,
   recipientAddr,
   minerFeePiconero = DEFAULT_MINER_FEE_PICONERO,
-  optionalDonationBps = 0,
-  donationAddr = null
+  feeAddress = PROTOCOL_FEE_ADDRESS
 }) {
+  if (feeAddress !== PROTOCOL_FEE_ADDRESS) throw new Error("BAD_FEE_ADDRESS");
   const P = BigInt(principalPiconero);
   const minerFee = BigInt(minerFeePiconero);
   if (P <= minerFee) throw new Error("PRINCIPAL_BELOW_MINER_FEE");
 
-  const tipBps = BigInt(optionalDonationBps || 0);
-  if (tipBps < 0n || tipBps > MAX_VOLUNTARY_TIP_BPS) {
-    throw new Error(`INVALID_DONATION_BPS: Must be 0..${MAX_VOLUNTARY_TIP_BPS}.`);
-  }
-
-  const donationPiconero = tipBps > 0n && donationAddr ? (P * tipBps) / 10_000n : 0n;
+  const fee = (P * PROTOCOL_FEE_BPS) / 10_000n;
+  if (fee <= 0n) throw new Error("PROTOCOL_FEE_ZERO");
 
   if (side === "MAKER_SELLS_XMR") {
-    const netBuyer = P - donationPiconero - minerFee;
+    const netBuyer = P - fee - minerFee;
     if (netBuyer <= 0n) throw new Error("NET_OUTPUT_NON_POSITIVE");
-    const outputs = [{ role: "BUYER_RECIPIENT", address: recipientAddr, amount: netBuyer }];
-    if (donationPiconero > 0n) {
-      outputs.push({ role: "VOLUNTARY_DEV_TIP", address: donationAddr, amount: donationPiconero });
-    }
     return {
-      protocolFeePiconero: 0n,
-      donationPiconero,
+      protocolFeePiconero: fee,
+      feeBps: PROTOCOL_FEE_BPS_NUM,
       minerFeePiconero: minerFee,
       depositRequiredPiconero: P,
-      outputs
+      outputs: [
+        { role: "BUYER_RECIPIENT", address: recipientAddr, amount: netBuyer },
+        { role: "PROTOCOL_FEE", address: feeAddress, amount: fee }
+      ]
     };
   }
 
   if (side === "MAKER_BUYS_XMR") {
-    const outputs = [{ role: "MAKER_RECIPIENT", address: recipientAddr, amount: P }];
-    if (donationPiconero > 0n) {
-      outputs.push({ role: "VOLUNTARY_DEV_TIP", address: donationAddr, amount: donationPiconero });
-    }
     return {
-      protocolFeePiconero: 0n,
-      donationPiconero,
+      protocolFeePiconero: fee,
+      feeBps: PROTOCOL_FEE_BPS_NUM,
       minerFeePiconero: minerFee,
-      depositRequiredPiconero: P + donationPiconero + minerFee,
-      outputs
+      depositRequiredPiconero: P + fee + minerFee,
+      outputs: [
+        { role: "MAKER_RECIPIENT", address: recipientAddr, amount: P },
+        { role: "PROTOCOL_FEE", address: feeAddress, amount: fee }
+      ]
     };
   }
 

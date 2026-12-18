@@ -56,12 +56,12 @@
 
       <div class="summary">
         <div><span id="t-rate">Protected Rate</span><strong id="out-rate">--</strong></div>
-        <div><span id="t-fee">Protocol Fee</span><strong class="green">0.00%</strong></div>
+        <div><span id="t-fee">Protocol Fee (mandatory)</span><strong class="green">0.20%</strong></div>
         <div><span id="t-window">Payment Window</span><strong id="out-window">90 min</strong></div>
         <div class="total"><span id="t-receive">Estimated Output</span><strong id="out-receive">-- XMR</strong></div>
       </div>
 
-      <label class="fld"><span id="t-dest">Your Monero Address (4... or 8...)</span>
+      <label class="fld"><span id="t-dest">Your Monero Address (Stagenet 5... or 7...)</span>
         <input id="inp-dest" type="text" value="84UserExternalMoneroSubaddress99999999999999999999999999999999999999999" spellcheck="false" />
         <small id="out-vault" class="sub mono">Isolated Vault Initializing...</small>
       </label>
@@ -89,9 +89,9 @@
       <button id="btn-close-room" class="btn-ghost" type="button">Close / New Trade</button>
     </section>
 
-    <!-- SCREEN 3: POST RESTING OFFER (0 XMR LOCKED, 0% FEE) -->
+    <!-- SCREEN 3: POST RESTING OFFER (0 XMR LOCKED, 0.20% PROTOCOL FEE AT MATCH) -->
     <section id="view-make" class="card hidden">
-      <p class="sub">Resting offers lock <strong>0 XMR</strong> and pay <strong>0.00% protocol fee</strong>. Escrows exist only per matched trade.</p>
+      <p class="sub">Resting offers lock <strong>0 XMR</strong>. Settlement includes the mandatory <strong>0.20% protocol fee</strong> (20 bps). Escrows exist only per matched trade.</p>
       <div class="row2">
         <label class="fld">Direction
           <select id="mk-side">
@@ -126,10 +126,10 @@
       <button id="btn-publish" class="btn-primary" type="button">Publish Offer (0 XMR Locked)</button>
     </section>
 
-    <!-- GEAR ICON: ADVANCED SETTINGS & VOLUNTARY SUPPORT -->
+    <!-- GEAR ICON: ADVANCED SETTINGS -->
     <section id="view-gear" class="card hidden">
       <div class="gear-head">
-        <strong id="t-gear-title">Advanced Settings &amp; Support</strong>
+        <strong id="t-gear-title">Advanced Settings</strong>
         <button id="btn-gear-close" class="btn-ghost small" type="button">Close</button>
       </div>
 
@@ -153,17 +153,9 @@
         </label>
       </div>
 
-      <label class="fld">Voluntary Dev Donation (Strictly 0 bps Default - Opt-In Only)
-        <select id="adv-tip">
-          <option value="0" selected>0 bps (0.00% - Default)</option>
-          <option value="15">15 bps (0.15%)</option>
-          <option value="25">25 bps (0.25%)</option>
-          <option value="50">50 bps (0.50%)</option>
-        </select>
-      </label>
-
       <div class="summary mono">
-        <div><span>Standalone Support XMR</span><strong>88OpenSourceDevDonationSubaddr...</strong></div>
+        <div><span>Protocol Fee (mandatory)</span><strong>0.20% (20 bps)</strong></div>
+        <div><span>Stagenet Fee Address</span><strong style="word-break:break-all">54SYHiF6rYd6ZxrxBFzobgXRVWeMvwCXvdPREvGNb6X5N5LrYdBM2mSJhzPo9SR2VzXPJPRv1wBsu8AbZFAfc8wQNqC78Et</strong></div>
         <div><span>Payment Proof Verifier</span><strong>https://localmonero.co/blocks</strong></div>
         <div><span>Signer (monero_2of3.wasm)</span><strong id="out-wasm">loading...</strong></div>
       </div>
