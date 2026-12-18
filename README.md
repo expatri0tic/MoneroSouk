@@ -1,19 +1,13 @@
 # MoneroSouk (repo: xmr-counter)
 
-MoneroSouk — a stripped-down, crash-resumable, zero-backend `2-of-3` peer-to-peer Monero exchange
-designed for mobile browsers, iOS Home Screen PWAs, signed Android APKs, and low-bandwidth 3G
-connections. Repo name stays `xmr-counter` for beta; domain monerosouk.com.
-
-Architecture note: the beta signing path is `monero-oxide` **FROST 2-of-3 threshold DKG + CLSAG**
-(not `wallet2` multisig). FROST is the key model, CLSAG today's signer, FCMP++ tomorrow's
-membership proof. Any 2-of-3 quorum holds full spend power by design; dispute-only is arbiter
-policy, not key-model magic. Public copy must match this.
+MoneroSouk is a stripped-down, crash-resumable, zero-backend `2-of-3` peer-to-peer Monero exchange designed for mobile browsers, iOS Home Screen PWAs, signed Android APKs, and low-bandwidth 3G connections. Repo name is `xmr-counter` and it is early alpha; domain monerosouk.com.
+Architecture is `monero-oxide` FROST 2-of-3 threshold DKG + CLSAG. FROST is the key model, CLSAG today's signer, FCMP++ tomorrow's. Disputes resolved by chosen arbiters
 
 ## Core Design
 
 - **Zero central backend:** Public resting offers, arbiter announcements, and encrypted trade rooms travel over interchangeable Nostr relays (`wss://`). Active trade state is checkpointed locally in browser `IndexedDB`.
-- **Pluggable Slot #3 Arbiters (no federation):** Every trade uses an isolated `2-of-3` threshold wallet (`BUYER = 1`, `SELLER = 2`, `CHOSEN_ARBITER = 3`). Honest buyers and sellers settle directly trader-to-trader (`2-of-3`) while the chosen arbiter remains offline. Arbiters publish signed Ed25519 profiles and wake only on disputes.
-- **0.00% protocol fee:** No mandatory protocol or developer fee output exists. An opt-in developer tip setting inside `Advanced Settings` defaults strictly to `0 bps` (`0.00%`).
+- **Pluggable Slot #3 Arbiters:** Every trade uses an isolated `2-of-3` threshold wallet (`BUYER = 1`, `SELLER = 2`, `CHOSEN_ARBITER = 3`). Honest buyers and sellers settle directly trader-to-trader (`2-of-3`) while the chosen arbiter remains offline. Arbiters publish signed Ed25519 profiles and wake only on disputes.
+- **0.00% protocol fee:** No mandatory protocol or developer fee output exists.
 - **Hostile-node Monero RPC hygiene:** Decoy selection follows the deterministic `splitmix64` / Marsaglia-Tsang `gamma(19.28, 1/1.61)` reference distribution with sorted 75-candidate batches, single-shot fail-closed `get_outs` validation (zero retries on faulty nodes), and strict separation between **Node Set A** (decoy sampling and multi-node ring agreement) and **Node Set B** (transaction broadcast).
 - **Zero-NPM static frontend (`< 300 KB` gzipped budget):** Pure HTML, CSS, vanilla ES modules, an airgapped WebWorker (`fetch`, `WebSocket`, and `XMLHttpRequest` deleted on boot), and a `wasm32-unknown-unknown` Rust `monero-oxide` threshold CLSAG signer.
 - **Global payment rails:** Data-driven currency and rail registry (`client/data/rails.json`) covering SEA, East Asia, Africa, LATAM, EU, US (`Cash by Mail`, `Cash in Person`), and `USDT`/`BTC` bridges, with currency-aware anti-triangulation jitter and flat-JSON localization (`client/i18n/`).
