@@ -12,11 +12,13 @@ import {
   Pluggable2of3Session,
   evaluateDelayedPrivacyNudges
 } from "./lib/protocol.mjs";
-import { DEFAULT_RELAYS, buildLowDataOfferFilter, fetchOffersOnceLowData, deriveTwoKeyIdentitySplit } from "./lib/nostr_client.mjs";
+import { buildLowDataOfferFilter, fetchOffersOnceLowData, deriveTwoKeyIdentitySplit } from "./lib/nostr_client.mjs";
+import { NostrRelayClient, relayDefaultsForHost } from "./lib/nostr_transport.mjs";
 import { assertDisjointNodeSets } from "./lib/rpc_guard.mjs";
+import { nodeSetsForHost, parseNodeList } from "./lib/node_pools.mjs";
 import { CrashSafeJournal } from "./lib/storage_idb.mjs";
 import {
-  runLocalThreePartyTxCeremony,
+  runThreePartyTxCeremony,
   ROLE_INDEX
 } from "./lib/trade_room.mjs";
 import { watermarkAndCompressReceiptImage } from "./lib/watermark.mjs";
@@ -139,7 +141,7 @@ function populateCurrencies() {
     for (const c of codes) {
       const o = document.createElement("option");
       o.value = c;
-      o.textContent = `${c} (${catalog.currencies[c].region})`;
+      o.textContent = c;
       sel.appendChild(o);
     }
   }
@@ -225,14 +227,34 @@ function renderRoom(rec) {
     if (c.note) lines.push(c.note);
     $("room-ceremony").textContent = lines.join("\n");
   }
+  const feeOut = rec.split.outputs.find((o) => o.role === "PROTOCOL_FEE");
+  const payoutOut = rec.split.outputs.find((o) => o.role !== "PROTOCOL_FEE");
+  const feeRouting = rec.feeRouting === "ARBITER" ? "ARBITER" : "PROTOCOL";
+  const feeRoutingLabel = feeRouting === "ARBITER" ? "Arbiter 50 bps dispute fee" : "Protocol 50 bps fee";
   $("room-summary").textContent = [
     `Trade ID       : ${rec.tradeId}`,
     `Topology       : 2-of-3 (Pluggable Arbiter ${rec.arbiterId})`,
-    `Protocol Fee   : 0.20% (${PROTOCOL_FEE_BPS_NUM} bps mandatory -> ${PROTOCOL_FEE_ADDRESS.slice(0, 10)}...)`,
+    `Protocol Fee   : 0.50% (${PROTOCOL_FEE_BPS_NUM} bps, taker pays, 0% maker)`,
+    `Fee Routing    : ${feeRouting} (single 50 bps output)`,
     `Deposit Needed : ${fmtXmr12(rec.split.depositRequiredPiconero)} XMR`,
     `Recipient Out  : ${fmtXmr12(rec.split.outputs[0].amount)} XMR`,
     `Protocol Fee   : ${fmtXmr12(rec.split.protocolFeePiconero)} XMR`
   ].join("\n");
+  if ($("room-payout") && feeOut && payoutOut) {
+    const sideRule = rec.side === "MAKER_BUYS_XMR"
+      ? "Maker buys XMR / Taker sells XMR: taker deposits P + fee + miner; maker gets exact P"
+      : "Maker sells XMR / Taker buys XMR: maker deposits P; taker gets P - fee - miner";
+    $("room-payout").textContent = [
+      "Pre-sign payout breakdown",
+      sideRule,
+      `Fee Routing    : ${feeRoutingLabel}`,
+      `Fee Amount     : ${fmtXmr12(feeOut.amount)} XMR (${PROTOCOL_FEE_BPS_NUM} bps, taker pays, 0% maker)`,
+      `Fee Destination: ${feeOut.address}`,
+      `Recipient Out  : ${fmtXmr12(payoutOut.amount)} XMR -> ${payoutOut.address}`,
+      `Deposit Needed : ${fmtXmr12(rec.split.depositRequiredPiconero)} XMR`,
+      `Miner Fee      : ${fmtXmr12(rec.split.minerFeePiconero)} XMR`
+    ].join("\n");
+  }
 
   $("btn-conf").classList.toggle("hidden", rec.state !== "AWAITING_ONCHAIN_DEPOSIT");
   $("btn-paid").classList.toggle("hidden", rec.state !== "DEPOSIT_LOCKED_10_CONFS");
@@ -278,7 +300,7 @@ $("inp-dest").oninput = async () => {
 
 $("btn-start").onclick = async () => {
   try {
-    assertDisjointNodeSets([$("adv-node-a").value], [$("adv-node-b").value]);
+    assertDisjointNodeSets(parseNodeList($("adv-node-a").value), parseNodeList($("adv-node-b").value));
     const code = $("sel-currency").value;
     const meta = catalog.currencies[code];
     const rail = meta.rails.find((r) => r.id === $("sel-rail").value) || meta.rails[0];
@@ -318,7 +340,9 @@ $("btn-start").onclick = async () => {
       rail,
       winMins: catalog.tiers[rail.tier].defaultWindowMinutes,
       arbiterId,
+      side,
       tipBps,
+      feeRouting: "PROTOCOL",
       split,
       jitter,
       // Fresh per-trade room key, separate from the persistent reputation key.
@@ -385,20 +409,51 @@ $("btn-release").onclick = async () => {
   if (!check.ok) {
     return alert(`2-of-3 wasm signer unavailable: ${check.error || "self-test failed"}`);
   }
+  const liveTransports = [];
   try {
-    activeTrade.banner = "Running 2-of-3 DKG, address encoding, tx build + CLSAG (BUYER + SELLER; ARBITER offline) in the airgapped worker...";
+    const payoutReview = async (p) => {
+      const label = p.feeRouting === "ARBITER" ? "ARBITER (50 bps dispute fee)" : "PROTOCOL (50 bps fee)";
+      const lines = [
+        "Pre-sign payout review — fee destination locked in txLockDigest v2",
+        `Trade ID       : ${p.tradeId}`,
+        `Signer Role    : ${p.role}`,
+        `Fee Routing    : ${label}`,
+        `Fee Amount     : ${fmtXmr12(p.feeAmount)} XMR (${p.feeBps} bps)`,
+        `Fee Destination: ${p.feeAddress}`,
+        `Recipient      : ${p.recipient}`,
+        `Principal      : ${fmtXmr12(p.principal)} XMR`,
+        `Miner Fee      : ${fmtXmr12(p.minerFee)} XMR`,
+        `txLockDigest   : ${p.txLockDigestHex}`
+      ].join("\n");
+      $("room-payout").textContent = lines;
+      if (typeof globalThis.confirm === "function" && !globalThis.confirm(lines)) {
+        throw new Error("PAYOUT_REVIEW_REJECTED");
+      }
+    };
+    activeTrade.banner = "Running 2-of-3 DKG, address encoding, tx build + CLSAG over live Nostr relays (BUYER + SELLER; ARBITER offline)…";
     renderRoom(activeTrade);
     const t0 = Date.now();
     const recipient = activeTrade.split.outputs.find((o) => o.role !== "PROTOCOL_FEE")?.address;
     if (!recipient) throw new Error("MISSING_RECIPIENT_ADDRESS");
-    const res = await runLocalThreePartyTxCeremony({
+    const relays = $("adv-relays").value.split(/\s+/).map((s) => s.trim()).filter(Boolean).slice(0, 5);
+    const useLive = relays.length > 0 && typeof WebSocket === "function";
+    const res = await runThreePartyTxCeremony({
       signer: ceremonySigner,
       tradeId: activeTrade.tradeId,
       coalition: [ROLE_INDEX.BUYER, ROLE_INDEX.SELLER],
       recipient,
       tipBps: PROTOCOL_FEE_BPS_NUM,
       tip: PROTOCOL_FEE_ADDRESS,
-      inputSeed: Date.now()
+      feeRouting: activeTrade.feeRouting || "PROTOCOL",
+      inputSeed: Date.now(),
+      onPayoutReview: payoutReview,
+      transportFactory: useLive
+        ? () => {
+            const t = new NostrRelayClient({ relays });
+            liveTransports.push(t);
+            return t;
+          }
+        : null
     });
     if (!res.groupPubsAgree || !res.txidAgree || !res.depositAddressesAgree) {
       return alert("2-of-3 ceremony produced mismatched groups or txids");
@@ -413,7 +468,7 @@ $("btn-release").onclick = async () => {
       minerFee: res.minerFee,
       txKeyHex: (res.txKeys && res.txKeys[0]) || null,
       ms: Date.now() - t0,
-      note: `Local 3-party demo over synthetic ring (${Date.now() - t0} ms). Not broadcastable: needs chain get_outs + a local scan for live inputs.`
+      note: `Live Nostr 3-party demo over synthetic ring (${Date.now() - t0} ms). Not broadcastable: needs chain get_outs + a local scan for live inputs.`
     };
     activeTrade.state = "RELEASED_2_OF_3";
     activeTrade.banner = `2-of-3 signed tx assembled: ${res.txBytes} B, txid ${res.txidHex.slice(0, 16)}..., ${Date.now() - t0} ms. Real broadcast still needs chain-supplied inputs.`;
@@ -425,6 +480,8 @@ $("btn-release").onclick = async () => {
   } catch (err) {
     alert(`Ceremony failed: ${String(err && err.message ? err.message : err)}`);
     renderRoom(activeTrade);
+  } finally {
+    for (const t of liveTransports) t.close();
   }
 };
 
@@ -445,7 +502,7 @@ $("btn-publish").onclick = async () => {
   };
   const sig = await callWorker("SIGN_TRANSCRIPT", { canonicalJson: JSON.stringify(payload) });
   if (sig.ok) {
-    alert(`Signed resting offer locally (0 XMR locked, 0.20% protocol fee at match). Key: ${sig.repPubHex.slice(0, 16)}...`);
+    alert(`Signed resting offer locally (0 XMR locked, 0.50% taker-pays protocol fee at match; 0% maker fee). Key: ${sig.repPubHex.slice(0, 16)}...`);
     showView("view-take");
   }
 };
@@ -479,12 +536,11 @@ $("btn-refresh-offers").onclick = async () => {
   }
 };
 
-(async () => {
-  $("adv-relays").value = DEFAULT_RELAYS.join("\n");
-  const railsRes = await fetch("./data/rails.json");
-  catalog = await railsRes.json();
-  await loadLocale("en");
-  populateCurrencies();
+let appBooted = false;
+
+async function bootApp() {
+  if (appBooted) return;
+  appBooted = true;
   await initSignerWasm();
 
   const fp = await callWorker("FINGERPRINT_ADDR", { address: $("inp-dest").value.trim() });
@@ -495,5 +551,30 @@ $("btn-refresh-offers").onclick = async () => {
     activeTrade = recoverable[0].snapshot;
     renderRoom(activeTrade);
     showView("view-room");
+  }
+}
+
+function enterApp() {
+  $("view-warn").classList.add("hidden");
+  $("app-shell").classList.remove("hidden");
+  showView("view-take");
+  void bootApp();
+}
+
+$("btn-warn-continue").onclick = enterApp;
+
+(async () => {
+  const nodeSets = nodeSetsForHost(location.hostname);
+  $("adv-node-a").value = nodeSets.lookup.map((n) => n.url).join(", ");
+  $("adv-node-b").value = nodeSets.broadcast.map((n) => n.url).join(", ");
+  $("adv-relays").value = relayDefaultsForHost(location.hostname).join("\n");
+  const railsRes = await fetch("./data/rails.json");
+  catalog = await railsRes.json();
+  await loadLocale("en");
+  populateCurrencies();
+
+  if (location.hostname.endsWith(".onion")) {
+    enterApp();
+    return;
   }
 })();

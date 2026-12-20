@@ -8,6 +8,10 @@ import {
   ed25519GetPublicKey,
   ed25519Sign,
   ed25519Verify,
+  ed25519ScalarToPoint,
+  ed25519ScalarReduce,
+  ed25519PointScalarMul,
+  ed25519PointAdd,
   bytesToHex,
   hexToBytes,
   sha256,
@@ -31,6 +35,7 @@ import {
 } from "../client/lib/protocol.mjs";
 import {
   buildLowDataOfferFilter,
+  buildArbiterProfileFilter,
   MakerOfferLockCoordinator,
   createZeroMetadataWakeupPing
 } from "../client/lib/nostr_client.mjs";
@@ -41,6 +46,29 @@ import {
   verifyMultiNodeRingAgreement
 } from "../client/lib/rpc_guard.mjs";
 import { CrashSafeJournal } from "../client/lib/storage_idb.mjs";
+import {
+  CLEARNET_NODE_SETS,
+  TOR_NODE_SETS,
+  assertCuratedPoolsDisjoint,
+  nodeSetsForHost,
+  parseNodeList
+} from "../client/lib/node_pools.mjs";
+import {
+  fetchDecoyRingFromLookupNodes,
+  fetchGetOutsSingleShotFromNode,
+  fetchTransactions,
+  verifyTxAccepted,
+  broadcastSignedTx,
+  scanDepositTx,
+  getInfo
+} from "../client/lib/chain_sync.mjs";
+import {
+  keccak256,
+  encodeVarint,
+  scanTransactionOutputs,
+  confirmationsForHeight,
+  confirmationStage
+} from "../client/lib/monero_scan.mjs";
 import { createSignerAbi } from "../client/lib/signer_abi.mjs";
 import { sealToPeer, openFromPeer, chacha20 } from "../client/lib/room_seal.mjs";
 import {
@@ -60,6 +88,15 @@ import {
   KIND_GIFT_WRAP,
   KIND_ROOM_RUMOR
 } from "../client/lib/trade_room.mjs";
+import {
+  NostrRelayClient,
+  buildOfferEventTemplate,
+  buildArbiterProfileTemplate,
+  OFFER_NAMESPACE,
+  KIND_RESTING_OFFER,
+  KIND_ARBITER_PROFILE
+} from "../client/lib/nostr_transport.mjs";
+import { startNostrRelayStub } from "./ws_relay_stub.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const CATALOG = JSON.parse(fs.readFileSync(path.join(ROOT, "client/data/rails.json"), "utf8"));
@@ -88,20 +125,21 @@ test("01: RFC 8032 Ed25519 bit-for-bit vector & pinned Slot #3 Arbiter authentic
   );
 });
 
-test("02: mandatory 0.20% protocol fee split (no opt-in, fixed fee address) + 2-of-3 settlement", () => {
-  assert.equal(PROTOCOL_FEE_BPS_NUM, 20);
+test("02: mandatory 0.50% taker-pays protocol fee split (0% maker, no opt-in, fixed fee address) + 2-of-3 settlement", () => {
+  assert.equal(PROTOCOL_FEE_BPS_NUM, 50);
   const sell = computeProtocolSplit({
     side: "MAKER_SELLS_XMR",
     principalPiconero: 100_000_000_000n,
     recipientAddr: "84BuyerAddr"
   });
-  assert.equal(sell.protocolFeePiconero, 200_000_000n);
+  assert.equal(sell.protocolFeePiconero, 500_000_000n);
+  assert.equal(sell.feePayer, "TAKER");
   assert.equal(sell.outputs.length, 2);
   assert.equal(sell.outputs[0].role, "BUYER_RECIPIENT");
-  assert.equal(sell.outputs[0].amount, 99_769_640_000n);
+  assert.equal(sell.outputs[0].amount, 99_469_640_000n);
   assert.equal(sell.outputs[1].role, "PROTOCOL_FEE");
   assert.equal(sell.outputs[1].address, STAGENET_FEE_ADDRESS);
-  assert.equal(sell.outputs[1].amount, 200_000_000n);
+  assert.equal(sell.outputs[1].amount, 500_000_000n);
   assert.equal(sell.depositRequiredPiconero, 100_000_000_000n);
 
   const buy = computeProtocolSplit({
@@ -109,11 +147,12 @@ test("02: mandatory 0.20% protocol fee split (no opt-in, fixed fee address) + 2-
     principalPiconero: 2n * PICONERO,
     recipientAddr: "84MakerAddr"
   });
-  assert.equal(buy.protocolFeePiconero, 4_000_000_000n);
+  assert.equal(buy.protocolFeePiconero, 10_000_000_000n);
+  assert.equal(buy.feePayer, "TAKER");
   assert.equal(buy.outputs[0].amount, 2n * PICONERO);
   assert.equal(buy.outputs[1].address, STAGENET_FEE_ADDRESS);
-  assert.equal(buy.outputs[1].amount, 4_000_000_000n);
-  assert.equal(buy.depositRequiredPiconero, 2n * PICONERO + 4_000_000_000n + 30_360_000n);
+  assert.equal(buy.outputs[1].amount, 10_000_000_000n);
+  assert.equal(buy.depositRequiredPiconero, 2n * PICONERO + 10_000_000_000n + 30_360_000n);
 
   assert.throws(
     () => computeProtocolSplit({
@@ -259,7 +298,7 @@ test("07: wasm signer artifact loads and runs real 2-of-3 monero-oxide self-test
   const e = instance.exports;
   assert.equal(e.xmr_threshold_t(), 2);
   assert.equal(e.xmr_participants_n(), 3);
-  assert.equal(e.xmr_protocol_fee_bps(), 20);
+  assert.equal(e.xmr_protocol_fee_bps(), 50);
   assert.equal(e.probe_2of3_sign_path(12345n), 1);
   assert.equal(e.probe_decoy_batch(7n, 500n), 75);
   assert.equal(e.xmr_abi_version(), 6);
@@ -410,17 +449,21 @@ test("09: trade-room envelope seal (ed25519 ECDH + HKDF + ChaCha20 + HMAC) and R
   );
 
   // MS-02: seller cannot inject an inner rumor claiming arbiter role.
+  const wasmBytes = fs.readFileSync(path.join(ROOT, "client", "monero_2of3.wasm"));
+  const { instance } = await WebAssembly.instantiate(wasmBytes, {});
+  const abi = createSignerAbi(instance.exports);
+  const signer = async (op, payload) => abi.call(op, payload);
   const bus = new LocalRelayBus();
   const buyer = new TradeRoomCeremony({
     tradeId: "TRD-SPOOF",
     role: 1,
-    signer: async () => ({}),
+    signer,
     transport: bus
   });
   const seller = new TradeRoomCeremony({
     tradeId: "TRD-SPOOF",
     role: 2,
-    signer: async () => ({}),
+    signer,
     transport: bus
   });
   await buyer.initRoomKey();
@@ -441,20 +484,30 @@ test("09: trade-room envelope seal (ed25519 ECDH + HKDF + ChaCha20 + HMAC) and R
     tags: [["d", "TRD-SPOOF"], ["round", "ID_PUB"], ["from", "2"]],
     payload: { idPubHex: "00".repeat(32) }
   };
-  const spoofContent = await sealToPeer({
-    plaintext: utf8Bytes(JSON.stringify(spoofRumor)),
-    mySeed32: hexToBytes(seller.roomSeedHex),
-    peerPub32: hexToBytes(buyer.roomPubHex),
-    info: buyer._info()
+  const ck = await conversationKeyFromSigner({
+    skHex: seller.roomSeedHex,
+    peerPubHex: buyer.roomPubHex,
+    signer
   });
-  const outerSeed = Uint8Array.from({ length: 32 }, (_, i) => i + 201);
-  await bus.publish({
+  const spoofContent = await nip44Encrypt(utf8Bytes(JSON.stringify(spoofRumor)), ck);
+  const outerSeed = "cd".repeat(32);
+  const outerPub = (await signer("SECP_XONLY_PUB", { skHex: outerSeed })).pubHex;
+  const baseEvent = {
     kind: KIND_GIFT_WRAP,
-    pubkey: bytesToHex(await ed25519GetPublicKey(outerSeed)),
+    pubkey: outerPub,
     created_at: Math.floor(Date.now() / 1000),
     tags: [["p", buyer.roomPubHex]],
     content: spoofContent
-  });
+  };
+  const outerId = bytesToHex(await sha256(utf8Bytes(JSON.stringify([
+    0, baseEvent.pubkey, baseEvent.created_at, baseEvent.kind, baseEvent.tags, baseEvent.content
+  ]))));
+  const outerSig = (await signer("BIP340_SIGN", {
+    skHex: outerSeed,
+    msgHex: outerId,
+    auxHex: "ef".repeat(32)
+  })).sigHex;
+  await bus.publish({ ...baseEvent, id: outerId, sig: outerSig });
   assert.equal(buyer.received.size, 0, "role-spoofed rumor must be dropped");
 });
 
@@ -491,10 +544,11 @@ test("11: ABI v6 builds a real SignableTransaction and 2-of-3 signs it to a fina
   const signer = async (op, payload) => abi.call(op, payload);
   const RECIPIENT = "54kuPY9Ggm65EFpiFv9g8cSobegGcpn6n3FKtURkabksWszASD36pejRGFCw59pqXVSt5dj9dqRHk8d5g1CJAWCuTeTzuCb";
   const journal = new CrashSafeJournal();
+  const reviews = [];
 
   const happy = await runLocalThreePartyTxCeremony({
     signer, tradeId: "TRD-TX-11", coalition: [1, 2], recipient: RECIPIENT,
-    inputSeed: 42, journal
+    inputSeed: 42, journal, onPayoutReview: (p) => reviews.push(p)
   });
   assert.equal(happy.groupPubsAgree, true);
   assert.equal(happy.viewScalarsAgree, true);
@@ -506,7 +560,18 @@ test("11: ABI v6 builds a real SignableTransaction and 2-of-3 signs it to a fina
   assert.ok(BigInt(happy.minerFee) > 0n, "miner fee must be non-zero");
   assert.ok(BigInt(happy.minerFee) < BigInt(happy.principal) / 100n);
   assert.match(happy.txLockDigestHex, /^[0-9a-f]{64}$/);
-  assert.ok(happy.parties.every((c) => c.tipBps === 20));
+  assert.ok(happy.parties.every((c) => c.tipBps === 50));
+  assert.equal(happy.tip, "11979490000" /* 50 bps of 2395898000000 */);
+  assert.equal(reviews.length, 2, "both coalition signers review the payout before TX_SHARE");
+  assert.ok(reviews.every((p) =>
+    p.feeBps === 50 &&
+    p.feeAddress === STAGENET_FEE_ADDRESS &&
+    p.feeRouting === "PROTOCOL" &&
+    p.feeRoutingLabel === "Protocol" &&
+    p.feeAmount === happy.tip &&
+    p.recipient === RECIPIENT &&
+    /^[0-9a-f]{64}$/.test(p.txLockDigestHex)
+  ));
   assert.ok(happy.txBytes > 1000, "assembled tx must be a real RingCT blob");
   assert.equal(happy.txKeys.length, 1, "legacy recipient: one tx key");
   assert.match(happy.txKeys[0], /^[0-9a-f]{64}$/);
@@ -524,10 +589,10 @@ test("11: ABI v6 builds a real SignableTransaction and 2-of-3 signs it to a fina
   assert.match(dispute.txidHex, /^[0-9a-f]{64}$/);
 
   // 100 bps extra tip adds an output and changes the txid (ABI check only;
-  // the app never exposes this selector and always sends the mandatory 20 bps).
+  // the app never exposes this selector and always sends the mandatory 50 bps).
   const tipped = await runLocalThreePartyTxCeremony({
     signer, tradeId: "TRD-TX-11C", coalition: [1, 2], recipient: RECIPIENT,
-    tip: RECIPIENT, tipBps: 100, inputSeed: 42, ovkHex: ovk
+    tip: RECIPIENT, tipBps: 100, feeRouting: "ARBITER", inputSeed: 42, ovkHex: ovk
   });
   assert.equal(tipped.tip, "23958980000" /* 1% of 2395898000000 */);
   assert.ok(tipped.txBytes > 1000, "assembled tx must be a real RingCT blob");
@@ -536,6 +601,20 @@ test("11: ABI v6 builds a real SignableTransaction and 2-of-3 signs it to a fina
 
   // Tip cap: >250 bps is rejected by the ABI itself, fail-closed.
   const { inputsHex } = await signer("TEST_INPUT", { groupPubHex: happy.groupPubHex, seed: 42 });
+
+  // Same 50 bps amount but a different fee destination must alter txLockDigest.
+  const feeDestA = await signer("BUILD_TX", {
+    hf: 16, net: 1, ovkHex: ovk, inputsHex, recipient: RECIPIENT,
+    tip: STAGENET_FEE_ADDRESS, tipBps: 50, change: happy.depositAddress,
+    feePerWeight: 20000, feeMask: 10000
+  });
+  const feeDestB = await signer("BUILD_TX", {
+    hf: 16, net: 1, ovkHex: ovk, inputsHex, recipient: RECIPIENT,
+    tip: RECIPIENT, tipBps: 50, change: happy.depositAddress,
+    feePerWeight: 20000, feeMask: 10000
+  });
+  assert.equal(feeDestA.tip, feeDestB.tip);
+  assert.notEqual(feeDestA.txLockDigestHex, feeDestB.txLockDigestHex, "fee destination must bind into txLockDigest");
   await assert.rejects(
     () => signer("BUILD_TX", {
       hf: 16, net: 1, ovkHex: ovk, inputsHex, recipient: RECIPIENT,
@@ -660,4 +739,381 @@ test("12: ABI v6 secp256k1 + NIP-44 v2 official vectors", async () => {
   await assert.rejects(() => nip44Encrypt(new Uint8Array(0), extCk, extNonce), /NIP44_BAD_PLAINTEXT_LENGTH/);
   const extOk = await nip44Encrypt("a".repeat(65536), extCk, extNonce);
   assert.equal(await nip44Decrypt(extOk, extCk), "a".repeat(65536));
+});
+
+test("13: live Nostr transport runs 3-party DKG + 2-of-3 signing over WebSocket and never leaks R2", async () => {
+  const wasm = fs.readFileSync(path.join(ROOT, "client", "monero_2of3.wasm"));
+  const { instance } = await WebAssembly.instantiate(wasm, {});
+  const abi = createSignerAbi(instance.exports);
+  const r2Outputs = [];
+  const signer = async (op, payload) => {
+    const out = await abi.call(op, payload);
+    if (op === "DKG_R2") r2Outputs.push(out.r2Hex);
+    return out;
+  };
+
+  const relay = await startNostrRelayStub();
+  const transports = [];
+  const parties = [];
+  try {
+    for (const role of [1, 2, 3]) {
+      const transport = new NostrRelayClient({
+        relays: [relay.url],
+        reconnectBaseMs: 25,
+        reconnectMaxMs: 150
+      });
+      transports.push(transport);
+      const c = new TradeRoomCeremony({
+        tradeId: "TRD-LIVE-13",
+        role,
+        signer,
+        transport
+      });
+      await c.initRoomKey();
+      parties.push(c);
+    }
+    const peerList = parties.map((c) => ({ role: c.roleIndex, roomPubHex: c.roomPubHex }));
+    for (const c of parties) c.setPeers(peerList);
+
+    const dkg = await Promise.all(parties.map((c) => c.runDkg()));
+    assert.equal(dkg.every((d) => d.groupPubHex === dkg[0].groupPubHex), true);
+    assert.equal(dkg.every((d) => d.viewScalarHex === dkg[0].viewScalarHex), true);
+    assert.equal(parties.every((c) => c.depositAddress === parties[0].depositAddress), true);
+    assert.match(parties[0].depositAddress, /^5[1-9A-HJ-NP-Za-km-z]{94}$/);
+
+    const sigs = await Promise.all(parties.slice(0, 2).map((c) => c.runSigning([1, 2])));
+    assert.equal(sigs[0].sigHex, sigs[1].sigHex, "both coalition signers agree");
+    assert.equal(sigs[0].sigHex.length, (16 * 32 + 32 + 32 + 32) * 2);
+
+    // Every R2 packet must be individually encrypted; no raw packet or JSON field
+    // may appear in any relay frame or stored event content.
+    assert.equal(r2Outputs.length, 3);
+    for (const r2Hex of r2Outputs) {
+      assert.equal(r2Hex.length % 200, 0);
+      for (let off = 0; off < r2Hex.length; off += 200) {
+        const packet = r2Hex.slice(off, off + 200);
+        assert.equal(relay.frames.some((f) => f.includes(packet)), false, "plaintext R2 packet leaked");
+      }
+    }
+    for (const event of relay.events.values()) {
+      assert.equal(String(event.content || "").includes("r2Hex"), false);
+      assert.equal(String(event.content || "").includes("DKG_R2"), false);
+    }
+    assert.equal(relay.frames.some((f) => f.includes("r2Hex") || f.includes("DKG_R2")), false);
+
+    // Mandatory R2 split: two 100-byte packets must become two separately
+    // encrypted, peer-addressed events; never one concatenated blob.
+    const splitEvents = [];
+    const splitTransport = { publish: async (ev) => { splitEvents.push(ev); } };
+    const splitParties = [];
+    for (const role of [1, 2, 3]) {
+      const c = new TradeRoomCeremony({
+        tradeId: "TRD-SPLIT-13",
+        role,
+        signer,
+        transport: splitTransport
+      });
+      await c.initRoomKey();
+      splitParties.push(c);
+    }
+    for (const c of splitParties) {
+      c.setPeers(splitParties.map((x) => ({ role: x.roleIndex, roomPubHex: x.roomPubHex })));
+    }
+    const p2 = "01000200" + "ab".repeat(96);
+    const p3 = "01000300" + "cd".repeat(96);
+    await splitParties[0]._sendDkgR2(p2 + p3);
+    assert.equal(splitEvents.length, 2, "one relay event per R2 target");
+    for (const ev of splitEvents) {
+      const targetPub = ev.tags.find(([t]) => t === "p")?.[1];
+      const target = splitParties.find((c) => c.roomPubHex === targetPub);
+      assert.ok(target, "R2 event must target a known peer");
+      const ck = await conversationKeyFromSigner({
+        skHex: target.roomSeedHex,
+        peerPubHex: splitParties[0].roomPubHex,
+        signer
+      });
+      const rumor = JSON.parse(await nip44Decrypt(ev.content, ck));
+      assert.equal(rumor.round, "DKG_R2");
+      assert.equal(rumor.payload.r2Hex.length, 200);
+      assert.ok(rumor.payload.r2Hex === p2 || rumor.payload.r2Hex === p3);
+    }
+  } finally {
+    for (const t of transports) t.close();
+    await relay.close();
+  }
+});
+
+test("14: kind 30078 order book + arbiter profile templates and namespace filters", () => {
+  const offer = buildOfferEventTemplate({
+    offerId: "offer-123",
+    side: "SELL_XMR",
+    currency: "thb",
+    rail: "promptpay",
+    amountMin: 100,
+    amountMax: 5000,
+    arbiterPubHex: "ab".repeat(32)
+  });
+  assert.equal(offer.kind, KIND_RESTING_OFFER);
+  assert.equal(offer.kind, 30078);
+  assert.ok(offer.tags.some(([t, v]) => t === "t" && v === OFFER_NAMESPACE));
+  assert.ok(offer.tags.some(([t, v]) => t === "d" && v === `${OFFER_NAMESPACE}:offer:offer-123`));
+  assert.ok(offer.tags.some(([t, v]) => t === "fee" && v === "0.50% taker / 0% maker"));
+  const offerFilter = buildLowDataOfferFilter({ currency: "thb", limit: 500 });
+  assert.deepEqual(offerFilter.kinds, [30078]);
+  assert.deepEqual(offerFilter["#t"], [OFFER_NAMESPACE]);
+  assert.deepEqual(offerFilter["#c"], ["THB"]);
+  assert.equal(offerFilter.limit, 50);
+
+  const profile = buildArbiterProfileTemplate({
+    arbiterId: "arbiter-1",
+    pubHex: "cd".repeat(32),
+    networks: ["stagenet"],
+    bondPolicy: "capped"
+  });
+  assert.equal(profile.kind, KIND_ARBITER_PROFILE);
+  assert.equal(profile.kind, 30078);
+  assert.ok(profile.tags.some(([t, v]) => t === "d" && v === `${OFFER_NAMESPACE}:arbiter:arbiter-1`));
+  assert.ok(profile.tags.some(([t, v]) => t === "p" && v === "cd".repeat(32)));
+  const profileFilter = buildArbiterProfileFilter({ limit: 100 });
+  assert.deepEqual(profileFilter.kinds, [30078]);
+  assert.deepEqual(profileFilter["#t"], [OFFER_NAMESPACE]);
+  assert.equal(profileFilter["#type"], undefined);
+  assert.equal(profileFilter.limit, 50);
+});
+
+test("15: curated stagenet pools are disjoint, community-only, and USDT rails are explicit", () => {
+  assert.equal(assertCuratedPoolsDisjoint(), true);
+  assert.ok(CLEARNET_NODE_SETS.lookup.length >= 2);
+  assert.ok(TOR_NODE_SETS.lookup.length >= 2);
+
+  const lookupOps = new Set(CLEARNET_NODE_SETS.lookup.map((n) => n.operator));
+  assert.equal(lookupOps.size, CLEARNET_NODE_SETS.lookup.length, "Set A operators must be independent");
+  for (const n of CLEARNET_NODE_SETS.lookup) {
+    assert.match(n.url, /^https:\/\//);
+    assert.equal(n.cors, true);
+    assert.equal(n.tor, false);
+  }
+  for (const n of CLEARNET_NODE_SETS.broadcast) {
+    assert.match(n.url, /^https:\/\//);
+    assert.equal(n.noCorsBroadcast, true);
+    assert.equal(lookupOps.has(n.operator), false, "Set B must not share a Set A operator");
+  }
+  for (const set of [TOR_NODE_SETS.lookup, TOR_NODE_SETS.broadcast]) {
+    for (const n of set) assert.match(n.url, /^http:\/\/[a-z2-7]+\.onion:\d+$/);
+  }
+  assert.equal(nodeSetsForHost("monerosouk.com"), CLEARNET_NODE_SETS);
+  assert.equal(nodeSetsForHost("abc.onion"), TOR_NODE_SETS);
+  assert.deepEqual(parseNodeList(" https://a.example, https://b.example\nhttps://c.example "), [
+    "https://a.example", "https://b.example", "https://c.example"
+  ]);
+
+  const usdtRails = CATALOG.currencies.USDT.rails;
+  assert.deepEqual(usdtRails.map((r) => r.name), [
+    "USDT-TRC20", "USDT-Polygon", "USDT-Arbitrum", "USDT-ERC20", "USDT-Liquid"
+  ]);
+  assert.ok(usdtRails.every((r) => r.tier === "CRYPTO_BRIDGE" && r.supportsMemo === false));
+  assert.ok(!usdtRails.some((r) => r.id === "USDT_TON"));
+});
+
+function jsonResponse(obj) {
+  return { ok: true, status: 200, json: async () => obj };
+}
+
+test("16: Set A single-shot sorted get_outs -> 16-ring with >=2 node agreement and zero retries", async () => {
+  const real = 500;
+  const candidates = Array.from({ length: 80 }, (_, i) => 900 - i * 5);
+  const calls = [];
+  const goodFetch = async (url, init) => {
+    const body = JSON.parse(init.body);
+    calls.push({ url, body });
+    assert.deepEqual(body.outputs.map((o) => o.index), [...body.outputs.map((o) => o.index)].sort((a, b) => a - b));
+    return jsonResponse({
+      outs: body.outputs.map((o) => ({
+        index: o.index,
+        unlocked: true,
+        key: (o.index + 1).toString(16).padStart(64, "0"),
+        mask: (o.index + 2).toString(16).padStart(64, "0")
+      }))
+    });
+  };
+
+  const ring = await fetchDecoyRingFromLookupNodes({
+    lookupNodes: CLEARNET_NODE_SETS.lookup,
+    realOutputIndex: real,
+    candidateIndices: candidates,
+    fetchImpl: goodFetch
+  });
+  assert.equal(ring.length, 16);
+  assert.ok(ring.some((o) => o.index === real));
+  assert.deepEqual(ring, [...ring].sort((a, b) => a.index - b.index));
+  assert.equal(calls.length, CLEARNET_NODE_SETS.lookup.length);
+
+  // One malformed reply aborts immediately; that node is called exactly once.
+  let badCalls = 0;
+  await assert.rejects(
+    () => fetchGetOutsSingleShotFromNode(CLEARNET_NODE_SETS.lookup[0], {
+      realOutputIndex: real,
+      candidateIndices: candidates,
+      fetchImpl: async () => {
+        badCalls += 1;
+        return jsonResponse({ outs: [] });
+      }
+    }),
+    /RPC_ABORT_EMPTY_GET_OUTS/
+  );
+  assert.equal(badCalls, 1, "zero retries on faulty get_outs node");
+
+  // Two nodes that disagree on the ring fail closed.
+  let n = 0;
+  await assert.rejects(
+    () => fetchDecoyRingFromLookupNodes({
+      lookupNodes: CLEARNET_NODE_SETS.lookup,
+      realOutputIndex: real,
+      candidateIndices: candidates,
+      fetchImpl: async (url, init) => {
+        const body = JSON.parse(init.body);
+        const salt = n++ === 0 ? 0 : 1000;
+        return jsonResponse({
+          outs: body.outputs.map((o) => ({
+            index: o.index,
+            unlocked: true,
+            key: (o.index + 1 + salt).toString(16).padStart(64, "0"),
+            mask: (o.index + 2).toString(16).padStart(64, "0")
+          }))
+        });
+      }
+    }),
+    /LYING_NODE_DETECTED/
+  );
+
+  await assert.rejects(
+    () => getInfo("https://wrong.example", {
+      fetchImpl: async () => jsonResponse({ nettype: "mainnet", status: "OK" })
+    }),
+    /WRONG_NETWORK/
+  );
+});
+
+test("17: Keccak-256, real view+spend output scan, and 0/10 -> 10/10 confirmation stages", async () => {
+  assert.equal(
+    bytesToHex(keccak256(new Uint8Array())),
+    "c5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470"
+  );
+  assert.equal(
+    bytesToHex(keccak256(new TextEncoder().encode("abc"))),
+    "4e03657aea45a94fc7d47ba826c8d667c0d1e6e33a64a036ec44f58fa12d6c45"
+  );
+  assert.deepEqual([...encodeVarint(128)], [0x80, 0x01]);
+
+  const spendScalar = new Uint8Array(32).fill(7);
+  const viewScalar = new Uint8Array(32).fill(9);
+  const txScalar = new Uint8Array(32).fill(11);
+  const spendPub = ed25519ScalarToPoint(spendScalar);
+  const txPub = ed25519ScalarToPoint(txScalar);
+  const derivation = ed25519PointScalarMul(
+    ed25519PointScalarMul(txPub, viewScalar),
+    Uint8Array.from([8, ...new Uint8Array(31)])
+  );
+  const hs = ed25519ScalarReduce(keccak256(Uint8Array.from([...derivation, ...encodeVarint(0)])));
+  const outKey = ed25519PointAdd(ed25519ScalarToPoint(hs), spendPub);
+  const tx = {
+    extra: [1, ...txPub],
+    vout: [{ target: { tagged_key: { key: bytesToHex(outKey), view_tag: "00" } } }]
+  };
+  const scanned = scanTransactionOutputs({
+    tx,
+    viewScalarHex: bytesToHex(viewScalar),
+    spendPubHex: bytesToHex(spendPub)
+  });
+  assert.equal(scanned.matches.length, 1);
+  assert.equal(scanned.matches[0].outputIndex, 0);
+  assert.equal(scanned.matches[0].key, bytesToHex(outKey));
+
+  const wrong = scanTransactionOutputs({
+    tx,
+    viewScalarHex: bytesToHex(viewScalar),
+    spendPubHex: bytesToHex(ed25519ScalarToPoint(new Uint8Array(32).fill(8)))
+  });
+  assert.equal(wrong.matches.length, 0);
+
+  assert.equal(confirmationsForHeight({ blockHeight: 0, chainHeight: 109 }), 0);
+  assert.equal(confirmationStage(0), "0/10 confs");
+  assert.equal(confirmationsForHeight({ blockHeight: 100, chainHeight: 109 }), 10);
+  assert.equal(confirmationStage(10), "10/10 confs");
+
+  const inPool = scanDepositTx({
+    txRecord: { tx_hash: "ab".repeat(32), in_pool: true, block_height: 0, as_json: JSON.stringify(tx) },
+    viewScalarHex: bytesToHex(viewScalar),
+    spendPubHex: bytesToHex(spendPub),
+    chainHeight: 109
+  });
+  assert.equal(inPool.stage, "0/10 confs");
+  const confirmed = scanDepositTx({
+    txRecord: { tx_hash: "ab".repeat(32), in_pool: false, block_height: 100, as_json: JSON.stringify(tx) },
+    viewScalarHex: bytesToHex(viewScalar),
+    spendPubHex: bytesToHex(spendPub),
+    chainHeight: 109
+  });
+  assert.equal(confirmed.stage, "10/10 confs");
+  assert.equal(confirmed.matches.length, 1);
+});
+
+test("18: broadcast strictly on Set B and verify txid acceptance on Set A", async () => {
+  const txid = "ab".repeat(32);
+  assert.deepEqual(
+    verifyTxAccepted({ txid, response: { txs: [{ tx_hash: txid, in_pool: true, block_height: 0 }], missed_tx: [] } }),
+    { txid, inPool: true, blockHeight: 0 }
+  );
+  assert.deepEqual(
+    verifyTxAccepted({ txid, response: { txs: [{ tx_hash: txid, in_pool: false, block_height: 123 }] } }),
+    { txid, inPool: false, blockHeight: 123 }
+  );
+  assert.throws(
+    () => verifyTxAccepted({ txid, response: { txs: [{ tx_hash: txid, in_pool: true, block_height: 0 }], missed_tx: [txid] } }),
+    /TX_MISSED_BY_NODE/
+  );
+  assert.throws(
+    () => verifyTxAccepted({ txid, response: { txs: [], missed_tx: [] } }),
+    /TX_NOT_FOUND/
+  );
+
+  const seen = [];
+  const fetchImpl = async (url, init) => {
+    seen.push({ url, init });
+    if (url.endsWith("/send_raw_transaction")) return { status: 0 };
+    if (url.endsWith("/get_transactions")) {
+      return jsonResponse({ txs: [{ tx_hash: txid, in_pool: true, block_height: 0 }], missed_tx: [] });
+    }
+    throw new Error(`unexpected fetch ${url}`);
+  };
+  const res = await broadcastSignedTx({
+    txHex: "00",
+    txid,
+    broadcastNodes: CLEARNET_NODE_SETS.broadcast,
+    verifyNodes: CLEARNET_NODE_SETS.lookup,
+    fetchImpl
+  });
+  const sends = seen.filter((x) => x.url.endsWith("/send_raw_transaction"));
+  assert.equal(sends.length, 1);
+  assert.equal(sends[0].url, `${CLEARNET_NODE_SETS.broadcast[0].url}/send_raw_transaction`);
+  assert.equal(sends[0].init.mode, "no-cors");
+  assert.match(sends[0].init.headers["Content-Type"], /^text\/plain/);
+  const verifyCalls = seen.filter((x) => x.url.endsWith("/get_transactions"));
+  assert.equal(verifyCalls.length, CLEARNET_NODE_SETS.lookup.length);
+  assert.equal(res.verified.inPool, true);
+
+  const responses = await fetchTransactions(CLEARNET_NODE_SETS.lookup, [txid], { fetchImpl });
+  assert.equal(responses.length, 2);
+  await assert.rejects(
+    () => broadcastSignedTx({
+      txHex: "00",
+      txid,
+      broadcastNodes: CLEARNET_NODE_SETS.broadcast,
+      verifyNodes: CLEARNET_NODE_SETS.lookup,
+      fetchImpl: async (url) => url.endsWith("/send_raw_transaction")
+        ? { status: 0 }
+        : jsonResponse({ txs: [], missed_tx: [] })
+    }),
+    /TX_NOT_FOUND/
+  );
 });

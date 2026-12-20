@@ -305,6 +305,20 @@ fn abi_v5_build_and_sign_stagenet_style_tx() {
   assert_eq!(tipped.txblob[0], 6, "SignableTransaction begins with RctType byte");
   assert_eq!(built.txblob[0], 6);
   assert!(tipped.txblob.len() > built.txblob.len(), "extra tip output grows the tx");
+
+  // Same fee amount but a different fee destination must alter txLockDigest,
+  // and the old digest must be rejected by tx_preprocess.
+  let alt_tip_out = abi::build_tx(
+    16, 1, &ovk, &inputs, recipient.as_bytes(), deposit.as_bytes(), 100, deposit.as_bytes(),
+    20_000, 10_000,
+  )
+  .unwrap();
+  let alt_tip = parse_build(&alt_tip_out);
+  assert_eq!(alt_tip.tip, tipped.tip);
+  assert_ne!(alt_tip.lock_digest, tipped.lock_digest, "tip destination alters lock");
+  let err = abi::tx_preprocess(&d.keys[0], &alt_tip.txblob, &seed32(&mut rng), &tipped.lock_digest)
+    .unwrap_err();
+  assert_eq!(err, abi::E_CRYPTO);
   // The tipped tx signs and assembles too, with its own (different) txid.
   let signed_tip = sign_tx(
     &[(&d.keys[0], 1), (&d.keys[1], 2)],

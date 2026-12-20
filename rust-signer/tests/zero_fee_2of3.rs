@@ -1,4 +1,4 @@
-//! 2-of-3 FROSTLASS + mandatory 20 bps protocol fee tests.
+//! 2-of-3 FROSTLASS + mandatory 50 bps taker-pays protocol fee tests.
 use std::collections::HashMap;
 use rand_core::OsRng;
 use dalek_ff_group::EdwardsPoint as DPoint;
@@ -33,16 +33,16 @@ fn sign_with(keys: &Keys, included: &[u16]) -> Result<(), String> {
 
 #[test]
 fn mandatory_protocol_fee_and_sweep() {
-  assert_eq!(PROTOCOL_FEE_BPS, 20);
+  assert_eq!(PROTOCOL_FEE_BPS, 50);
   let s = compute_protocol_split(TradeSide::MakerSellsXmr, 100_000_000_000, 30_000_000).unwrap();
-  assert_eq!(s.protocol_fee_piconero, 200_000_000);
-  assert_eq!(s.recipient_net_piconero, 99_770_000_000);
+  assert_eq!(s.protocol_fee_piconero, 500_000_000);
+  assert_eq!(s.recipient_net_piconero, 99_470_000_000);
   assert_eq!(s.deposit_required_piconero, 100_000_000_000);
 
   let b = compute_protocol_split(TradeSide::MakerBuysXmr, 2_000_000_000_000, 30_000_000).unwrap();
-  assert_eq!(b.protocol_fee_piconero, 4_000_000_000);
+  assert_eq!(b.protocol_fee_piconero, 10_000_000_000);
   assert_eq!(b.recipient_net_piconero, 2_000_000_000_000);
-  assert_eq!(b.deposit_required_piconero, 2_004_030_000_000);
+  assert_eq!(b.deposit_required_piconero, 2_010_030_000_000);
 
   assert!(compute_protocol_split(TradeSide::MakerSellsXmr, 100, 100).is_err());
   assert!(compute_protocol_split(TradeSide::MakerSellsXmr, 1_000, 999).is_err());

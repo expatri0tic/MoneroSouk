@@ -171,6 +171,29 @@ export async function ed25519Sign(seed32, msgBytes) {
   return concatBytes(R, bigIntToBytes32LE(S));
 }
 
+/** Point/scalar helpers used by the Monero output scanner (view+spend keys). */
+export function ed25519ScalarToPoint(scalar32) {
+  const s = bytesToBigIntLE(scalar32);
+  return ptEncode(ptMul(G, s));
+}
+
+export function ed25519ScalarReduce(bytes) {
+  return bigIntToBytes32LE(mod(bytesToBigIntLE(bytes), L));
+}
+
+export function ed25519PointScalarMul(point32, scalar32) {
+  const p = ptDecode(point32);
+  if (!p) throw new Error("ED25519_BAD_POINT");
+  return ptEncode(ptMul(p, bytesToBigIntLE(scalar32)));
+}
+
+export function ed25519PointAdd(a32, b32) {
+  const a = ptDecode(a32);
+  const b = ptDecode(b32);
+  if (!a || !b) throw new Error("ED25519_BAD_POINT_ADD");
+  return ptEncode(ptAdd(a, b));
+}
+
 export async function ed25519Verify(pub32, msgBytes, sig64) {
   if (!(pub32 instanceof Uint8Array) || pub32.length !== 32) return false;
   if (!(sig64 instanceof Uint8Array) || sig64.length !== 64) return false;

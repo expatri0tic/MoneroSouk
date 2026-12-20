@@ -524,19 +524,31 @@
       "rails": [
         {
           "id": "USDT_TRC20",
-          "name": "USDT (TRC20)",
+          "name": "USDT-TRC20",
           "tier": "CRYPTO_BRIDGE",
           "supportsMemo": false
         },
         {
-          "id": "USDT_TON",
-          "name": "USDT (TON)",
+          "id": "USDT_POLYGON",
+          "name": "USDT-Polygon",
           "tier": "CRYPTO_BRIDGE",
-          "supportsMemo": true
+          "supportsMemo": false
         },
         {
-          "id": "USDT_ARB",
-          "name": "USDT (Arbitrum / Polygon)",
+          "id": "USDT_ARBITRUM",
+          "name": "USDT-Arbitrum",
+          "tier": "CRYPTO_BRIDGE",
+          "supportsMemo": false
+        },
+        {
+          "id": "USDT_ERC20",
+          "name": "USDT-ERC20",
+          "tier": "CRYPTO_BRIDGE",
+          "supportsMemo": false
+        },
+        {
+          "id": "USDT_LIQUID",
+          "name": "USDT-Liquid",
           "tier": "CRYPTO_BRIDGE",
           "supportsMemo": false
         }

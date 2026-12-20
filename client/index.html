@@ -4,13 +4,23 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#0d1117" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self' wss: https:; img-src 'self' data: blob:; object-src 'none'; base-uri 'none';" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self' wss: ws: https: http:; img-src 'self' data: blob:; object-src 'none'; base-uri 'none';" />
   <title>MoneroSouk</title>
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
   <main class="app">
+    <section id="view-warn" class="card warn-card" aria-labelledby="warn-title">
+      <div class="brand"><span class="dot"></span><strong>MoneroSouk</strong></div>
+      <h1 id="warn-title">Clearnet warning</h1>
+      <p class="sub">You are visiting over clearnet (<code>monerosouk.com</code>), not Tor. Your ISP, GitHub Pages, and relays can observe your IP address. Use a trusted VPN or switch to Tor Browser before real trades.</p>
+      <button id="btn-warn-continue" class="btn-primary" type="button">Continue to MoneroSouk</button>
+      <a id="link-tor" class="btn-ghost tor-link" href="https://www.torproject.org/download/" target="_blank" rel="noopener noreferrer">Use Tor instead</a>
+      <p class="sub">Tor .onion mirror is not live yet; the button opens Tor Browser.</p>
+    </section>
+
+    <div id="app-shell" class="hidden">
     <header class="topbar">
       <div class="brand"><span class="dot"></span><strong>MoneroSouk</strong></div>
       <div class="nav-controls">
@@ -56,7 +66,7 @@
 
       <div class="summary">
         <div><span id="t-rate">Protected Rate</span><strong id="out-rate">--</strong></div>
-        <div><span id="t-fee">Protocol Fee (mandatory)</span><strong class="green">0.20%</strong></div>
+        <div><span id="t-fee">Protocol Fee (taker pays, 0% maker)</span><strong class="green">0.50%</strong></div>
         <div><span id="t-window">Payment Window</span><strong id="out-window">90 min</strong></div>
         <div class="total"><span id="t-receive">Estimated Output</span><strong id="out-receive">-- XMR</strong></div>
       </div>
@@ -75,10 +85,11 @@
     <section id="view-room" class="card hidden">
       <div id="room-badge" class="badge">Step 1/4</div>
       <pre id="room-summary" class="summary mono"></pre>
+      <pre id="room-payout" class="summary mono"></pre>
       <pre id="room-ceremony" class="summary mono"></pre>
       <div id="room-pay" class="paybox hidden"></div>
 
-      <label id="wrap-receipt" class="fld hidden">Watermark Receipt Photo (&lt;80 KB, Anti-Replay)
+      <label id="wrap-receipt" class="fld hidden">Trade-Reference Receipt Overlay (&lt;80 KB)
         <input id="inp-receipt" type="file" accept="image/*" />
         <small id="out-watermark" class="sub mono"></small>
       </label>
@@ -89,9 +100,9 @@
       <button id="btn-close-room" class="btn-ghost" type="button">Close / New Trade</button>
     </section>
 
-    <!-- SCREEN 3: POST RESTING OFFER (0 XMR LOCKED, 0.20% PROTOCOL FEE AT MATCH) -->
+    <!-- SCREEN 3: POST RESTING OFFER (0 XMR LOCKED, 0.50% TAKER-PAYS PROTOCOL FEE) -->
     <section id="view-make" class="card hidden">
-      <p class="sub">Resting offers lock <strong>0 XMR</strong>. Settlement includes the mandatory <strong>0.20% protocol fee</strong> (20 bps). Escrows exist only per matched trade.</p>
+      <p class="sub">Resting offers lock <strong>0 XMR</strong>. Settlement includes the mandatory <strong>0.50% taker-pays protocol fee</strong> (50 bps, 0% maker). Escrows exist only per matched trade.</p>
       <div class="row2">
         <label class="fld">Direction
           <select id="mk-side">
@@ -145,16 +156,16 @@
       </label>
 
       <div class="row2">
-        <label class="fld">Monero Node Set A (Sample)
-          <input id="adv-node-a" type="text" value="https://node.sethforprivacy.com" spellcheck="false" />
+        <label class="fld">Monero Node Set A (Lookup, comma/newline)
+          <input id="adv-node-a" type="text" value="" placeholder="https://stagenet.xmr.kernal.eu:38089, https://xmr.nodely.dev:38089" spellcheck="false" />
         </label>
-        <label class="fld">Monero Node Set B (Broadcast)
-          <input id="adv-node-b" type="text" value="https://nodes.hashvault.pro" spellcheck="false" />
+        <label class="fld">Monero Node Set B (Broadcast, comma/newline)
+          <input id="adv-node-b" type="text" value="" placeholder="https://stage.monero.raubritter.org" spellcheck="false" />
         </label>
       </div>
 
       <div class="summary mono">
-        <div><span>Protocol Fee (mandatory)</span><strong>0.20% (20 bps)</strong></div>
+        <div><span>Protocol Fee (taker pays, 0% maker)</span><strong>0.50% (50 bps)</strong></div>
         <div><span>Stagenet Fee Address</span><strong style="word-break:break-all">54SYHiF6rYd6ZxrxBFzobgXRVWeMvwCXvdPREvGNb6X5N5LrYdBM2mSJhzPo9SR2VzXPJPRv1wBsu8AbZFAfc8wQNqC78Et</strong></div>
         <div><span>Payment Proof Verifier</span><strong>https://localmonero.co/blocks</strong></div>
         <div><span>Signer (monero_2of3.wasm)</span><strong id="out-wasm">loading...</strong></div>
@@ -163,6 +174,7 @@
       <button id="btn-reveal-words" class="btn-ghost" type="button">Show 12-Word Recovery Backup</button>
       <pre id="box-words" class="summary mono hidden"></pre>
     </section>
+    </div>
   </main>
   <script type="module" src="./app.js"></script>
 </body>

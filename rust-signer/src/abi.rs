@@ -632,6 +632,7 @@ fn push_lp(h: &mut Sha256, bytes: &[u8]) {
 fn tx_lock_digest_from_parts(
   input_hash: &[u8; 32],
   recipient: &str,
+  tip_address: &str,
   principal: u64,
   tip: u64,
   tip_bps: u32,
@@ -643,9 +644,10 @@ fn tx_lock_digest_from_parts(
 ) -> [u8; 32] {
   let ovk_hash = sha256_bytes(ovk);
   let mut h = Sha256::new();
-  h.update(b"xmr-tx-lock-v1");
+  h.update(b"xmr-tx-lock-v2");
   h.update(input_hash);
   push_lp(&mut h, recipient.as_bytes());
+  push_lp(&mut h, tip_address.as_bytes());
   h.update(principal.to_le_bytes());
   h.update(tip.to_le_bytes());
   h.update(tip_bps.to_le_bytes());
@@ -654,7 +656,7 @@ fn tx_lock_digest_from_parts(
   h.update(ovk_hash);
   h.update(hf.to_le_bytes());
   h.update(net.to_le_bytes());
-  h.update(1u32.to_le_bytes()); // lock schema version
+  h.update(2u32.to_le_bytes()); // lock schema version
   h.finalize().into()
 }
 
@@ -748,6 +750,7 @@ fn tx_lock_digest_from_txblob(txblob: &[u8], ev: &SignableTransaction) -> Result
   pays.sort_by(|a, b| b.1.cmp(&a.1));
   let (recipient, recipient_amt) = &pays[0];
   let tip_amt = if pays.len() == 2 { pays[1].1 } else { 0 };
+  let tip_addr = if pays.len() == 2 { pays[1].0.to_string() } else { String::new() };
   let tip_bps = effective_tip_bps(principal, tip_amt);
   // MS-01: enforce exact amount conservation and same network across all outputs.
   if tip_bps > 250 {
@@ -773,6 +776,7 @@ fn tx_lock_digest_from_txblob(txblob: &[u8], ev: &SignableTransaction) -> Result
   Ok(tx_lock_digest_from_parts(
     &input_hash,
     &recipient.to_string(),
+    &tip_addr,
     principal,
     tip_amt,
     tip_bps,
@@ -785,7 +789,7 @@ fn tx_lock_digest_from_txblob(txblob: &[u8], ev: &SignableTransaction) -> Result
 }
 
 /// Build a sweep transaction paying `recipient` the escrow balance minus the
-/// Builds a transaction with a protocol fee output (20 bps in MoneroSouk; the
+/// Builds a transaction with a protocol fee output (50 bps in MoneroSouk; the
 /// ABI enforces a 250 bps hard cap fail-closed).
 ///
 /// `change` is the escrow deposit address; the builder needs a second output
@@ -842,6 +846,7 @@ pub fn build_tx(
   )
   .map_err(|_| E_ARGS)?;
   let ovk_arr: [u8; 32] = ovk.try_into().map_err(|_| E_ARGS)?;
+  let tip_addr_str = tip_addr.as_ref().map(|a| a.to_string()).unwrap_or_default();
 
   let build = |miner: u64| -> Result<SignableTransaction, SendError> {
     let recipient_amt = principal
@@ -898,6 +903,7 @@ pub fn build_tx(
   let lock_digest = tx_lock_digest_from_parts(
     &input_hash,
     &recipient_addr.to_string(),
+    &tip_addr_str,
     principal,
     tip_amt,
     effective_tip_bps(principal, tip_amt),
