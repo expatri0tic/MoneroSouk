@@ -479,12 +479,35 @@ $("btn-refresh-offers").onclick = async () => {
   }
 };
 
-(async () => {
-  $("adv-relays").value = DEFAULT_RELAYS.join("\n");
-  const railsRes = await fetch("./data/rails.json");
-  catalog = await railsRes.json();
-  await loadLocale("en");
-  populateCurrencies();
+async function loadNetworkExposure() {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 6000);
+  try {
+    const res = await fetch("https://ipwho.is/?fields=success,ip,city,region,country_code,type", {
+      cache: "no-store",
+      signal: ctrl.signal
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    if (!data || data.success === false) throw new Error("lookup failed");
+    $("warn-ip").textContent = data.ip || "unknown";
+    $("warn-city").textContent = data.city || "unknown";
+    $("warn-state").textContent = data.region || "unknown";
+  } catch {
+    $("warn-ip").textContent = "lookup failed";
+    $("warn-city").textContent = "unknown";
+    $("warn-state").textContent = "unknown";
+  } finally {
+    clearTimeout(timer);
+    $("btn-warn-continue").disabled = false;
+  }
+}
+
+let appBooted = false;
+
+async function bootApp() {
+  if (appBooted) return;
+  appBooted = true;
   await initSignerWasm();
 
   const fp = await callWorker("FINGERPRINT_ADDR", { address: $("inp-dest").value.trim() });
@@ -496,4 +519,27 @@ $("btn-refresh-offers").onclick = async () => {
     renderRoom(activeTrade);
     showView("view-room");
   }
+}
+
+function enterApp() {
+  $("view-warn").classList.add("hidden");
+  $("app-shell").classList.remove("hidden");
+  showView("view-take");
+  void bootApp();
+}
+
+$("btn-warn-continue").onclick = enterApp;
+
+(async () => {
+  $("adv-relays").value = DEFAULT_RELAYS.join("\n");
+  const railsRes = await fetch("./data/rails.json");
+  catalog = await railsRes.json();
+  await loadLocale("en");
+  populateCurrencies();
+
+  if (location.hostname.endsWith(".onion")) {
+    enterApp();
+    return;
+  }
+  await loadNetworkExposure();
 })();

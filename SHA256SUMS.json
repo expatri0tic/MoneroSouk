@@ -2,7 +2,7 @@
   "name": "monerosouk",
   "version": "2.0.0",
   "files": {
-    "app.js": "168bfbb7ee5c802cb7733a6578ced4090e878559dc28ac2efe30f1cf1561c05f",
+    "app.js": "02a28a9eda26488162979836fc4bb7d2754bbdf884c20759e88e8341ca780162",
     "data/rails.json": "d43dce5974e51631f010bdf606667f18bddbe5b71a7548afff5f22b4feb1fa0d",
     "i18n/en.json": "0d550a6592e870eedcc716f64498c0921b8bebfe65d77d5739efd736d82d4227",
     "i18n/es.json": "9f562dac374ac83472665888a61f004f0e56de78f0f5327144c82a0f169b2c5b",
@@ -10,7 +10,7 @@
     "i18n/pt.json": "5d78ca35e97683d9190fa1c41e7aca00815443226483b740e72e935ba40937f2",
     "i18n/sw.json": "1f584caceedf45e5602660e4018d1507ca47cc3fdfca4e290a2b782d8ee45147",
     "i18n/th.json": "5e458356bef40a01d545f6b4730908477b0165c3f75b42e73e6d61db54e08d73",
-    "index.html": "766f5997ed98360ea8f3911744a5ae4ea64fd4030fda30a2e0247766200bad0d",
+    "index.html": "961c57c049c4a4e8b899539b5cfcc0c9f859afb640f7cb24c4eb8ddf09182ce8",
     "lib/ed25519.mjs": "410af96fcd56f5c3b96367c79068f53ed12637dcb3585f1fbb21fb3ce1394ff0",
     "lib/nip44.mjs": "948858860879c8d43aad9f183f9e5a6f897877e965a75b2d5d82d691acf38ec2",
     "lib/nostr_client.mjs": "f862c19c28b30b637680912a864e88d2dc6c0e236b29f455eb67a19419c12853",
@@ -23,8 +23,8 @@
     "lib/watermark.mjs": "49ece6f9326fa8f920a599c06ce70cddd7dadd5bf020beabab9c2a330e59ca0f",
     "manifest.webmanifest": "4e3bccc269a79fd2fe1693f28a3bdce35ebceda3ae1eea5f28bfe2a5e9053a48",
     "monero_2of3.wasm": "72d20ed38a068d0b04ff571649a0d0c37c206e077694a3415af79bc7719ec88a",
-    "styles.css": "ea9c3346ee27243022eeccf5c8e5b675c89c05194f3d7ea0d016fe54e35a06d0",
-    "sw.js": "f7beb661f936927a401cf265315de4aa1ebd36117e03bc594a6e30a7ef1b3010",
+    "styles.css": "6209cb8f79bb22afb49ef0f52c647e0e111e3b5369d4881ace403fde5b05c808",
+    "sw.js": "53956c41c6a08c30a4da7c91eb84586b95a8422095c9d111f0fa67c7789ee591",
     "vault-worker.js": "598b9d1c0fa5fbd11878797cf3d66954fad3b29b8aeca2e2bb4b3329502bbe71"
   }
 }

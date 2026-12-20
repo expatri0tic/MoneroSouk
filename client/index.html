@@ -11,6 +11,21 @@
 </head>
 <body>
   <main class="app">
+    <section id="view-warn" class="card warn-card" aria-labelledby="warn-title">
+      <div class="brand"><span class="dot"></span><strong>MoneroSouk</strong></div>
+      <h1 id="warn-title">Check what this site can see</h1>
+      <div class="exposure">
+        <div><span>IP address</span><strong id="warn-ip" class="mono">checking...</strong></div>
+        <div><span>City</span><strong id="warn-city">checking...</strong></div>
+        <div><span>State / Region</span><strong id="warn-state">checking...</strong></div>
+      </div>
+      <p class="sub">This is what clearnet exposes. For better privacy, use a VPN before continuing. If your VPN is already active, or you accept the risk, continue.</p>
+      <button id="btn-warn-continue" class="btn-primary" type="button" disabled>Continue to MoneroSouk</button>
+      <a id="link-tor" class="btn-ghost tor-link" href="https://www.torproject.org/download/" target="_blank" rel="noopener noreferrer">Use Tor instead</a>
+      <p class="sub">Lookup by ipwho.is. Tor .onion mirror is not live yet; the button opens Tor Browser.</p>
+    </section>
+
+    <div id="app-shell" class="hidden">
     <header class="topbar">
       <div class="brand"><span class="dot"></span><strong>MoneroSouk</strong></div>
       <div class="nav-controls">
@@ -163,6 +178,7 @@
       <button id="btn-reveal-words" class="btn-ghost" type="button">Show 12-Word Recovery Backup</button>
       <pre id="box-words" class="summary mono hidden"></pre>
     </section>
+    </div>
   </main>
   <script type="module" src="./app.js"></script>
 </body>
