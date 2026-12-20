@@ -9,7 +9,7 @@ jobs:
   verify-js-and-pwa:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -21,7 +21,7 @@ jobs:
   verify-rust-signer:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install Rust + wasm32 target
         run: |
           rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown
