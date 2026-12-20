@@ -88,20 +88,21 @@ test("01: RFC 8032 Ed25519 bit-for-bit vector & pinned Slot #3 Arbiter authentic
   );
 });
 
-test("02: mandatory 0.20% protocol fee split (no opt-in, fixed fee address) + 2-of-3 settlement", () => {
-  assert.equal(PROTOCOL_FEE_BPS_NUM, 20);
+test("02: mandatory 0.50% taker-pays protocol fee split (0% maker, no opt-in, fixed fee address) + 2-of-3 settlement", () => {
+  assert.equal(PROTOCOL_FEE_BPS_NUM, 50);
   const sell = computeProtocolSplit({
     side: "MAKER_SELLS_XMR",
     principalPiconero: 100_000_000_000n,
     recipientAddr: "84BuyerAddr"
   });
-  assert.equal(sell.protocolFeePiconero, 200_000_000n);
+  assert.equal(sell.protocolFeePiconero, 500_000_000n);
+  assert.equal(sell.feePayer, "TAKER");
   assert.equal(sell.outputs.length, 2);
   assert.equal(sell.outputs[0].role, "BUYER_RECIPIENT");
-  assert.equal(sell.outputs[0].amount, 99_769_640_000n);
+  assert.equal(sell.outputs[0].amount, 99_469_640_000n);
   assert.equal(sell.outputs[1].role, "PROTOCOL_FEE");
   assert.equal(sell.outputs[1].address, STAGENET_FEE_ADDRESS);
-  assert.equal(sell.outputs[1].amount, 200_000_000n);
+  assert.equal(sell.outputs[1].amount, 500_000_000n);
   assert.equal(sell.depositRequiredPiconero, 100_000_000_000n);
 
   const buy = computeProtocolSplit({
@@ -109,11 +110,12 @@ test("02: mandatory 0.20% protocol fee split (no opt-in, fixed fee address) + 2-
     principalPiconero: 2n * PICONERO,
     recipientAddr: "84MakerAddr"
   });
-  assert.equal(buy.protocolFeePiconero, 4_000_000_000n);
+  assert.equal(buy.protocolFeePiconero, 10_000_000_000n);
+  assert.equal(buy.feePayer, "TAKER");
   assert.equal(buy.outputs[0].amount, 2n * PICONERO);
   assert.equal(buy.outputs[1].address, STAGENET_FEE_ADDRESS);
-  assert.equal(buy.outputs[1].amount, 4_000_000_000n);
-  assert.equal(buy.depositRequiredPiconero, 2n * PICONERO + 4_000_000_000n + 30_360_000n);
+  assert.equal(buy.outputs[1].amount, 10_000_000_000n);
+  assert.equal(buy.depositRequiredPiconero, 2n * PICONERO + 10_000_000_000n + 30_360_000n);
 
   assert.throws(
     () => computeProtocolSplit({
@@ -259,7 +261,7 @@ test("07: wasm signer artifact loads and runs real 2-of-3 monero-oxide self-test
   const e = instance.exports;
   assert.equal(e.xmr_threshold_t(), 2);
   assert.equal(e.xmr_participants_n(), 3);
-  assert.equal(e.xmr_protocol_fee_bps(), 20);
+  assert.equal(e.xmr_protocol_fee_bps(), 50);
   assert.equal(e.probe_2of3_sign_path(12345n), 1);
   assert.equal(e.probe_decoy_batch(7n, 500n), 75);
   assert.equal(e.xmr_abi_version(), 6);
@@ -491,10 +493,11 @@ test("11: ABI v6 builds a real SignableTransaction and 2-of-3 signs it to a fina
   const signer = async (op, payload) => abi.call(op, payload);
   const RECIPIENT = "54kuPY9Ggm65EFpiFv9g8cSobegGcpn6n3FKtURkabksWszASD36pejRGFCw59pqXVSt5dj9dqRHk8d5g1CJAWCuTeTzuCb";
   const journal = new CrashSafeJournal();
+  const reviews = [];
 
   const happy = await runLocalThreePartyTxCeremony({
     signer, tradeId: "TRD-TX-11", coalition: [1, 2], recipient: RECIPIENT,
-    inputSeed: 42, journal
+    inputSeed: 42, journal, onPayoutReview: (p) => reviews.push(p)
   });
   assert.equal(happy.groupPubsAgree, true);
   assert.equal(happy.viewScalarsAgree, true);
@@ -506,7 +509,16 @@ test("11: ABI v6 builds a real SignableTransaction and 2-of-3 signs it to a fina
   assert.ok(BigInt(happy.minerFee) > 0n, "miner fee must be non-zero");
   assert.ok(BigInt(happy.minerFee) < BigInt(happy.principal) / 100n);
   assert.match(happy.txLockDigestHex, /^[0-9a-f]{64}$/);
-  assert.ok(happy.parties.every((c) => c.tipBps === 20));
+  assert.ok(happy.parties.every((c) => c.tipBps === 50));
+  assert.equal(happy.tip, "11979490000" /* 50 bps of 2395898000000 */);
+  assert.equal(reviews.length, 2, "both coalition signers review the payout before TX_SHARE");
+  assert.ok(reviews.every((p) =>
+    p.feeBps === 50 &&
+    p.feeAddress === STAGENET_FEE_ADDRESS &&
+    p.feeAmount === happy.tip &&
+    p.recipient === RECIPIENT &&
+    /^[0-9a-f]{64}$/.test(p.txLockDigestHex)
+  ));
   assert.ok(happy.txBytes > 1000, "assembled tx must be a real RingCT blob");
   assert.equal(happy.txKeys.length, 1, "legacy recipient: one tx key");
   assert.match(happy.txKeys[0], /^[0-9a-f]{64}$/);
@@ -524,7 +536,7 @@ test("11: ABI v6 builds a real SignableTransaction and 2-of-3 signs it to a fina
   assert.match(dispute.txidHex, /^[0-9a-f]{64}$/);
 
   // 100 bps extra tip adds an output and changes the txid (ABI check only;
-  // the app never exposes this selector and always sends the mandatory 20 bps).
+  // the app never exposes this selector and always sends the mandatory 50 bps).
   const tipped = await runLocalThreePartyTxCeremony({
     signer, tradeId: "TRD-TX-11C", coalition: [1, 2], recipient: RECIPIENT,
     tip: RECIPIENT, tipBps: 100, inputSeed: 42, ovkHex: ovk
@@ -536,6 +548,20 @@ test("11: ABI v6 builds a real SignableTransaction and 2-of-3 signs it to a fina
 
   // Tip cap: >250 bps is rejected by the ABI itself, fail-closed.
   const { inputsHex } = await signer("TEST_INPUT", { groupPubHex: happy.groupPubHex, seed: 42 });
+
+  // Same 50 bps amount but a different fee destination must alter txLockDigest.
+  const feeDestA = await signer("BUILD_TX", {
+    hf: 16, net: 1, ovkHex: ovk, inputsHex, recipient: RECIPIENT,
+    tip: STAGENET_FEE_ADDRESS, tipBps: 50, change: happy.depositAddress,
+    feePerWeight: 20000, feeMask: 10000
+  });
+  const feeDestB = await signer("BUILD_TX", {
+    hf: 16, net: 1, ovkHex: ovk, inputsHex, recipient: RECIPIENT,
+    tip: RECIPIENT, tipBps: 50, change: happy.depositAddress,
+    feePerWeight: 20000, feeMask: 10000
+  });
+  assert.equal(feeDestA.tip, feeDestB.tip);
+  assert.notEqual(feeDestA.txLockDigestHex, feeDestB.txLockDigestHex, "fee destination must bind into txLockDigest");
   await assert.rejects(
     () => signer("BUILD_TX", {
       hf: 16, net: 1, ovkHex: ovk, inputsHex, recipient: RECIPIENT,

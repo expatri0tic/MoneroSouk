@@ -1,6 +1,6 @@
 # MoneroSouk fee addresses
 
-Protocol fee: **20 bps (0.20%)**, mandatory on every matched trade.
+Protocol fee: **50 bps (0.50%)**, taker pays, 0% maker; mandatory on every matched trade.
 
 ## Active beta (stagenet, net=1)
 

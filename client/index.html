@@ -66,7 +66,7 @@
 
       <div class="summary">
         <div><span id="t-rate">Protected Rate</span><strong id="out-rate">--</strong></div>
-        <div><span id="t-fee">Protocol Fee (mandatory)</span><strong class="green">0.20%</strong></div>
+        <div><span id="t-fee">Protocol Fee (taker pays, 0% maker)</span><strong class="green">0.50%</strong></div>
         <div><span id="t-window">Payment Window</span><strong id="out-window">90 min</strong></div>
         <div class="total"><span id="t-receive">Estimated Output</span><strong id="out-receive">-- XMR</strong></div>
       </div>
@@ -85,6 +85,7 @@
     <section id="view-room" class="card hidden">
       <div id="room-badge" class="badge">Step 1/4</div>
       <pre id="room-summary" class="summary mono"></pre>
+      <pre id="room-payout" class="summary mono"></pre>
       <pre id="room-ceremony" class="summary mono"></pre>
       <div id="room-pay" class="paybox hidden"></div>
 
@@ -99,9 +100,9 @@
       <button id="btn-close-room" class="btn-ghost" type="button">Close / New Trade</button>
     </section>
 
-    <!-- SCREEN 3: POST RESTING OFFER (0 XMR LOCKED, 0.20% PROTOCOL FEE AT MATCH) -->
+    <!-- SCREEN 3: POST RESTING OFFER (0 XMR LOCKED, 0.50% TAKER-PAYS PROTOCOL FEE) -->
     <section id="view-make" class="card hidden">
-      <p class="sub">Resting offers lock <strong>0 XMR</strong>. Settlement includes the mandatory <strong>0.20% protocol fee</strong> (20 bps). Escrows exist only per matched trade.</p>
+      <p class="sub">Resting offers lock <strong>0 XMR</strong>. Settlement includes the mandatory <strong>0.50% taker-pays protocol fee</strong> (50 bps, 0% maker). Escrows exist only per matched trade.</p>
       <div class="row2">
         <label class="fld">Direction
           <select id="mk-side">
@@ -164,7 +165,7 @@
       </div>
 
       <div class="summary mono">
-        <div><span>Protocol Fee (mandatory)</span><strong>0.20% (20 bps)</strong></div>
+        <div><span>Protocol Fee (taker pays, 0% maker)</span><strong>0.50% (50 bps)</strong></div>
         <div><span>Stagenet Fee Address</span><strong style="word-break:break-all">54SYHiF6rYd6ZxrxBFzobgXRVWeMvwCXvdPREvGNb6X5N5LrYdBM2mSJhzPo9SR2VzXPJPRv1wBsu8AbZFAfc8wQNqC78Et</strong></div>
         <div><span>Payment Proof Verifier</span><strong>https://localmonero.co/blocks</strong></div>
         <div><span>Signer (monero_2of3.wasm)</span><strong id="out-wasm">loading...</strong></div>

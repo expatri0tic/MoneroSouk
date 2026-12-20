@@ -62,7 +62,7 @@ export class LocalRelayBus {
 }
 
 export class TradeRoomCeremony {
-  constructor({ tradeId, role, signer, transport, journal = null, tipBps = PROTOCOL_FEE_BPS_NUM }) {
+  constructor({ tradeId, role, signer, transport, journal = null, tipBps = PROTOCOL_FEE_BPS_NUM, onPayoutReview = null }) {
     this.tradeId = tradeId;
     this.roleIndex = typeof role === "number" ? role : ROLE_INDEX[role];
     if (!this.roleIndex) throw new Error("BAD_ROLE");
@@ -70,6 +70,7 @@ export class TradeRoomCeremony {
     this.signer = signer;
     this.transport = transport;
     this.journal = journal;
+    this.onPayoutReview = onPayoutReview;
     this.tipBps = Number(tipBps || 0);
     if (this.tipBps < 0 || this.tipBps > 250) throw new Error("TIP_BPS_OUT_OF_RANGE");
 
@@ -441,7 +442,7 @@ export class TradeRoomCeremony {
         hf, net, ovkHex, inputsHex, recipient, tip, tipBps,
         change: this.depositAddress, feePerWeight, feeMask
       });
-      await this._send("TX_PROPOSAL", { ...built, attempt }, attempt);
+      await this._send("TX_PROPOSAL", { ...built, attempt, recipient, feeAddress: tip, feeBps: tipBps }, attempt);
     } else {
       await this._waitFor("TX_PROPOSAL", [proposer], null);
       attempt = this._anyPayload("TX_PROPOSAL", proposer).attempt;
@@ -453,6 +454,25 @@ export class TradeRoomCeremony {
     const proposal = this._rolePayload("TX_PROPOSAL", proposer, attempt);
     if (proposal.attempt !== attempt) throw new Error("TX_PROPOSAL_ATTEMPT_MISMATCH");
     if (!/^[0-9a-f]{40,}$/i.test(proposal.txHex || "")) throw new Error("TX_PROPOSAL_BAD_TX");
+    if (!/^[0-9a-f]{64}$/i.test(proposal.txLockDigestHex || "")) throw new Error("TX_PROPOSAL_BAD_LOCK_DIGEST");
+    if (proposal.recipient !== recipient) throw new Error("TX_PROPOSAL_RECIPIENT_MISMATCH");
+    if (proposal.feeAddress !== tip) throw new Error("TX_PROPOSAL_FEE_ADDRESS_MISMATCH");
+    if (Number(proposal.feeBps) !== Number(tipBps)) throw new Error("TX_PROPOSAL_FEE_BPS_MISMATCH");
+    const expectedFee = (BigInt(proposal.principal) * BigInt(tipBps)) / 10_000n;
+    if (BigInt(proposal.tip || "0") !== expectedFee) throw new Error("TX_PROPOSAL_FEE_AMOUNT_MISMATCH");
+    if (typeof this.onPayoutReview === "function") {
+      await this.onPayoutReview({
+        tradeId: this.tradeId,
+        role: this.role,
+        recipient: proposal.recipient,
+        feeAddress: proposal.feeAddress,
+        feeBps: Number(proposal.feeBps),
+        feeAmount: proposal.tip,
+        principal: proposal.principal,
+        minerFee: proposal.minerFee,
+        txLockDigestHex: proposal.txLockDigestHex
+      });
+    }
     this.state = "TX_PREPROCESS";
 
     const pre = await this.signer("TX_PREPROCESS", {
@@ -549,12 +569,13 @@ export async function runLocalThreePartyTxCeremony({
   tipBps = PROTOCOL_FEE_BPS_NUM,
   inputSeed = 42,
   ovkHex = randomHex32(),
-  journal = null
+  journal = null,
+  onPayoutReview = null
 }) {
   const bus = new LocalRelayBus();
   const parties = [];
   for (const role of [1, 2, 3]) {
-    const c = new TradeRoomCeremony({ tradeId, role, signer, transport: bus, journal, tipBps });
+    const c = new TradeRoomCeremony({ tradeId, role, signer, transport: bus, journal, tipBps, onPayoutReview });
     await c.initRoomKey();
     parties.push(c);
   }
@@ -588,6 +609,8 @@ export async function runLocalThreePartyTxCeremony({
     minerFee: first.minerFee,
     principal: first.principal,
     tip: first.tip,
+    tipAddress: tip,
+    tipBps,
     txKeys: first.txKeys,
     txLockDigestHex: first.txLockDigestHex,
     parties

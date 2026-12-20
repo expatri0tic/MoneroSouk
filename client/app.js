@@ -225,14 +225,30 @@ function renderRoom(rec) {
     if (c.note) lines.push(c.note);
     $("room-ceremony").textContent = lines.join("\n");
   }
+  const feeOut = rec.split.outputs.find((o) => o.role === "PROTOCOL_FEE");
+  const payoutOut = rec.split.outputs.find((o) => o.role !== "PROTOCOL_FEE");
   $("room-summary").textContent = [
     `Trade ID       : ${rec.tradeId}`,
     `Topology       : 2-of-3 (Pluggable Arbiter ${rec.arbiterId})`,
-    `Protocol Fee   : 0.20% (${PROTOCOL_FEE_BPS_NUM} bps mandatory -> ${PROTOCOL_FEE_ADDRESS.slice(0, 10)}...)`,
+    `Protocol Fee   : 0.50% (${PROTOCOL_FEE_BPS_NUM} bps, taker pays, 0% maker)`,
     `Deposit Needed : ${fmtXmr12(rec.split.depositRequiredPiconero)} XMR`,
     `Recipient Out  : ${fmtXmr12(rec.split.outputs[0].amount)} XMR`,
     `Protocol Fee   : ${fmtXmr12(rec.split.protocolFeePiconero)} XMR`
   ].join("\n");
+  if ($("room-payout") && feeOut && payoutOut) {
+    const sideRule = rec.side === "MAKER_BUYS_XMR"
+      ? "Maker buys XMR / Taker sells XMR: taker deposits P + fee + miner; maker gets exact P"
+      : "Maker sells XMR / Taker buys XMR: maker deposits P; taker gets P - fee - miner";
+    $("room-payout").textContent = [
+      "Pre-sign payout breakdown",
+      sideRule,
+      `Protocol Fee   : ${fmtXmr12(feeOut.amount)} XMR (${PROTOCOL_FEE_BPS_NUM} bps, taker pays, 0% maker)`,
+      `Fee Destination: ${feeOut.address}`,
+      `Recipient Out  : ${fmtXmr12(payoutOut.amount)} XMR -> ${payoutOut.address}`,
+      `Deposit Needed : ${fmtXmr12(rec.split.depositRequiredPiconero)} XMR`,
+      `Miner Fee      : ${fmtXmr12(rec.split.minerFeePiconero)} XMR`
+    ].join("\n");
+  }
 
   $("btn-conf").classList.toggle("hidden", rec.state !== "AWAITING_ONCHAIN_DEPOSIT");
   $("btn-paid").classList.toggle("hidden", rec.state !== "DEPOSIT_LOCKED_10_CONFS");
@@ -318,6 +334,7 @@ $("btn-start").onclick = async () => {
       rail,
       winMins: catalog.tiers[rail.tier].defaultWindowMinutes,
       arbiterId,
+      side,
       tipBps,
       split,
       jitter,
@@ -445,7 +462,7 @@ $("btn-publish").onclick = async () => {
   };
   const sig = await callWorker("SIGN_TRANSCRIPT", { canonicalJson: JSON.stringify(payload) });
   if (sig.ok) {
-    alert(`Signed resting offer locally (0 XMR locked, 0.20% protocol fee at match). Key: ${sig.repPubHex.slice(0, 16)}...`);
+    alert(`Signed resting offer locally (0 XMR locked, 0.50% taker-pays protocol fee at match; 0% maker fee). Key: ${sig.repPubHex.slice(0, 16)}...`);
     showView("view-take");
   }
 };
