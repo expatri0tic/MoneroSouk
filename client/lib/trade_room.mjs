@@ -64,7 +64,7 @@ export class LocalRelayBus {
 }
 
 export class TradeRoomCeremony {
-  constructor({ tradeId, role, signer, transport, journal = null, tipBps = PROTOCOL_FEE_BPS_NUM, onPayoutReview = null }) {
+  constructor({ tradeId, role, signer, transport, journal = null, tipBps = PROTOCOL_FEE_BPS_NUM, onPayoutReview = null, feeRouting = "PROTOCOL" }) {
     this.tradeId = tradeId;
     this.roleIndex = typeof role === "number" ? role : ROLE_INDEX[role];
     if (!this.roleIndex) throw new Error("BAD_ROLE");
@@ -75,6 +75,8 @@ export class TradeRoomCeremony {
     this.onPayoutReview = onPayoutReview;
     this.tipBps = Number(tipBps || 0);
     if (this.tipBps < 0 || this.tipBps > 250) throw new Error("TIP_BPS_OUT_OF_RANGE");
+    if (!["PROTOCOL", "ARBITER"].includes(feeRouting)) throw new Error("BAD_FEE_ROUTING");
+    this.feeRouting = feeRouting;
 
     this.roomSeedHex = null;
     this.roomPubHex = null;
@@ -476,6 +478,9 @@ export class TradeRoomCeremony {
     if (!coalition.includes(this.roleIndex)) throw new Error("NOT_IN_COALITION");
     if (coalition.length < 2) throw new Error("SIGNING_BELOW_THRESHOLD");
     if (!this.keysHex || !this.depositAddress) throw new Error("DKG_NOT_FINALIZED");
+    if (this.feeRouting === "PROTOCOL" && tip !== STAGENET_FEE_ADDRESS) {
+      throw new Error("PROTOCOL_FEE_ADDRESS_MISMATCH");
+    }
     if (!/^[0-9a-f]{64}$/i.test(ovkHex || "")) throw new Error("BAD_OVK");
     if (typeof inputsHex !== "string" || inputsHex.length % 2 !== 0 || !/^[0-9a-f]+$/i.test(inputsHex)) {
       throw new Error("BAD_INPUTS");
@@ -516,6 +521,9 @@ export class TradeRoomCeremony {
         feeAddress: proposal.feeAddress,
         feeBps: Number(proposal.feeBps),
         feeAmount: proposal.tip,
+        feeRouting: this.feeRouting,
+        feeRoutingLabel: this.feeRouting === "ARBITER" ? "Arbiter" : "Protocol",
+        feeDestinationKind: this.feeRouting === "ARBITER" ? "Arbiter 50 bps dispute fee" : "Protocol 50 bps fee",
         principal: proposal.principal,
         minerFee: proposal.minerFee,
         txLockDigestHex: proposal.txLockDigestHex
@@ -615,6 +623,7 @@ export async function runThreePartyTxCeremony({
   recipient,
   tip = STAGENET_FEE_ADDRESS,
   tipBps = PROTOCOL_FEE_BPS_NUM,
+  feeRouting = "PROTOCOL",
   inputSeed = 42,
   ovkHex = randomHex32(),
   journal = null,
@@ -628,7 +637,7 @@ export async function runThreePartyTxCeremony({
     if (!transport || typeof transport.publish !== "function" || typeof transport.subscribe !== "function") {
       throw new Error("TRANSPORT_UNAVAILABLE");
     }
-    const c = new TradeRoomCeremony({ tradeId, role, signer, transport, journal, tipBps, onPayoutReview });
+    const c = new TradeRoomCeremony({ tradeId, role, signer, transport, journal, tipBps, onPayoutReview, feeRouting });
     await c.initRoomKey();
     parties.push(c);
   }
@@ -664,6 +673,7 @@ export async function runThreePartyTxCeremony({
     tip: first.tip,
     tipAddress: tip,
     tipBps,
+    feeRouting,
     txKeys: first.txKeys,
     txLockDigestHex: first.txLockDigestHex,
     parties

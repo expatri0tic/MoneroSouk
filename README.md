@@ -32,7 +32,7 @@ Custodial P2P markets become honeypots and shut down under pressure. Desktop-onl
 | **Per-Party WASM C-ABI v6** | Implemented | FROST DKG R1/R2/Finalize, Monero address encode, `SignableTransaction` builder, `txLockDigest`, BIP-340 Schnorr + secp256k1 ECDH, NIP-44 v2 |
 | **Decoy Selection Vectors** | Passing (8/8) | Tested against `monerostar/monero-decoy-vectors` |
 | **Live Nostr Relay Transport (`kind 1059`)** | Implemented (PR2 core) | Native WebSocket relay client, kind 30078 offers/arbiter profiles, NIP-44 v2 pairwise rooms, per-recipient R2 split; 3-client WebSocket ceremony test passes |
-| **Browser Chain Scan + Broadcast** | In Progress (PR2) | Wiring real stagenet `get_outs` / scanner inputs + persisted withheld-tx retry lock |
+| **Browser Chain Scan + Broadcast** | Implemented (PR2 core) | Curated disjoint community stagenet pools (`node_pools.mjs`), view+spend output scan (`monero_scan.mjs`), single-shot sorted `/get_outs` with >=2 Set A agreement (`chain_sync.mjs`), Set B `/send_raw_transaction` + Set A `/get_transactions` verification; 0/10 to 10/10 conf stages |
 | **Tor `.onion` + Reproducible Android APK** | Planned (Beta) | `.onion` mirror + GPG-signed APK for Obtainium, Zapstore, and F-Droid |
 
 ## Security Tiers

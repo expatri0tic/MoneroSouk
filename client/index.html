@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#0d1117" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self' wss: https:; img-src 'self' data: blob:; object-src 'none'; base-uri 'none';" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self' wss: ws: https: http:; img-src 'self' data: blob:; object-src 'none'; base-uri 'none';" />
   <title>MoneroSouk</title>
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="stylesheet" href="./styles.css" />
@@ -156,11 +156,11 @@
       </label>
 
       <div class="row2">
-        <label class="fld">Monero Node Set A (Sample)
-          <input id="adv-node-a" type="text" value="https://node.sethforprivacy.com" spellcheck="false" />
+        <label class="fld">Monero Node Set A (Lookup, comma/newline)
+          <input id="adv-node-a" type="text" value="" placeholder="https://stagenet.xmr.kernal.eu:38089, https://xmr.nodely.dev:38089" spellcheck="false" />
         </label>
-        <label class="fld">Monero Node Set B (Broadcast)
-          <input id="adv-node-b" type="text" value="https://nodes.hashvault.pro" spellcheck="false" />
+        <label class="fld">Monero Node Set B (Broadcast, comma/newline)
+          <input id="adv-node-b" type="text" value="" placeholder="https://stage.monero.raubritter.org" spellcheck="false" />
         </label>
       </div>
 

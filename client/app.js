@@ -15,6 +15,7 @@ import {
 import { buildLowDataOfferFilter, fetchOffersOnceLowData, deriveTwoKeyIdentitySplit } from "./lib/nostr_client.mjs";
 import { NostrRelayClient, relayDefaultsForHost } from "./lib/nostr_transport.mjs";
 import { assertDisjointNodeSets } from "./lib/rpc_guard.mjs";
+import { nodeSetsForHost, parseNodeList } from "./lib/node_pools.mjs";
 import { CrashSafeJournal } from "./lib/storage_idb.mjs";
 import {
   runThreePartyTxCeremony,
@@ -140,7 +141,7 @@ function populateCurrencies() {
     for (const c of codes) {
       const o = document.createElement("option");
       o.value = c;
-      o.textContent = `${c} (${catalog.currencies[c].region})`;
+      o.textContent = c;
       sel.appendChild(o);
     }
   }
@@ -228,10 +229,13 @@ function renderRoom(rec) {
   }
   const feeOut = rec.split.outputs.find((o) => o.role === "PROTOCOL_FEE");
   const payoutOut = rec.split.outputs.find((o) => o.role !== "PROTOCOL_FEE");
+  const feeRouting = rec.feeRouting === "ARBITER" ? "ARBITER" : "PROTOCOL";
+  const feeRoutingLabel = feeRouting === "ARBITER" ? "Arbiter 50 bps dispute fee" : "Protocol 50 bps fee";
   $("room-summary").textContent = [
     `Trade ID       : ${rec.tradeId}`,
     `Topology       : 2-of-3 (Pluggable Arbiter ${rec.arbiterId})`,
     `Protocol Fee   : 0.50% (${PROTOCOL_FEE_BPS_NUM} bps, taker pays, 0% maker)`,
+    `Fee Routing    : ${feeRouting} (single 50 bps output)`,
     `Deposit Needed : ${fmtXmr12(rec.split.depositRequiredPiconero)} XMR`,
     `Recipient Out  : ${fmtXmr12(rec.split.outputs[0].amount)} XMR`,
     `Protocol Fee   : ${fmtXmr12(rec.split.protocolFeePiconero)} XMR`
@@ -243,7 +247,8 @@ function renderRoom(rec) {
     $("room-payout").textContent = [
       "Pre-sign payout breakdown",
       sideRule,
-      `Protocol Fee   : ${fmtXmr12(feeOut.amount)} XMR (${PROTOCOL_FEE_BPS_NUM} bps, taker pays, 0% maker)`,
+      `Fee Routing    : ${feeRoutingLabel}`,
+      `Fee Amount     : ${fmtXmr12(feeOut.amount)} XMR (${PROTOCOL_FEE_BPS_NUM} bps, taker pays, 0% maker)`,
       `Fee Destination: ${feeOut.address}`,
       `Recipient Out  : ${fmtXmr12(payoutOut.amount)} XMR -> ${payoutOut.address}`,
       `Deposit Needed : ${fmtXmr12(rec.split.depositRequiredPiconero)} XMR`,
@@ -295,7 +300,7 @@ $("inp-dest").oninput = async () => {
 
 $("btn-start").onclick = async () => {
   try {
-    assertDisjointNodeSets([$("adv-node-a").value], [$("adv-node-b").value]);
+    assertDisjointNodeSets(parseNodeList($("adv-node-a").value), parseNodeList($("adv-node-b").value));
     const code = $("sel-currency").value;
     const meta = catalog.currencies[code];
     const rail = meta.rails.find((r) => r.id === $("sel-rail").value) || meta.rails[0];
@@ -337,6 +342,7 @@ $("btn-start").onclick = async () => {
       arbiterId,
       side,
       tipBps,
+      feeRouting: "PROTOCOL",
       split,
       jitter,
       // Fresh per-trade room key, separate from the persistent reputation key.
@@ -405,6 +411,25 @@ $("btn-release").onclick = async () => {
   }
   const liveTransports = [];
   try {
+    const payoutReview = async (p) => {
+      const label = p.feeRouting === "ARBITER" ? "ARBITER (50 bps dispute fee)" : "PROTOCOL (50 bps fee)";
+      const lines = [
+        "Pre-sign payout review — fee destination locked in txLockDigest v2",
+        `Trade ID       : ${p.tradeId}`,
+        `Signer Role    : ${p.role}`,
+        `Fee Routing    : ${label}`,
+        `Fee Amount     : ${fmtXmr12(p.feeAmount)} XMR (${p.feeBps} bps)`,
+        `Fee Destination: ${p.feeAddress}`,
+        `Recipient      : ${p.recipient}`,
+        `Principal      : ${fmtXmr12(p.principal)} XMR`,
+        `Miner Fee      : ${fmtXmr12(p.minerFee)} XMR`,
+        `txLockDigest   : ${p.txLockDigestHex}`
+      ].join("\n");
+      $("room-payout").textContent = lines;
+      if (typeof globalThis.confirm === "function" && !globalThis.confirm(lines)) {
+        throw new Error("PAYOUT_REVIEW_REJECTED");
+      }
+    };
     activeTrade.banner = "Running 2-of-3 DKG, address encoding, tx build + CLSAG over live Nostr relays (BUYER + SELLER; ARBITER offline)…";
     renderRoom(activeTrade);
     const t0 = Date.now();
@@ -419,7 +444,9 @@ $("btn-release").onclick = async () => {
       recipient,
       tipBps: PROTOCOL_FEE_BPS_NUM,
       tip: PROTOCOL_FEE_ADDRESS,
+      feeRouting: activeTrade.feeRouting || "PROTOCOL",
       inputSeed: Date.now(),
+      onPayoutReview: payoutReview,
       transportFactory: useLive
         ? () => {
             const t = new NostrRelayClient({ relays });
@@ -537,6 +564,9 @@ function enterApp() {
 $("btn-warn-continue").onclick = enterApp;
 
 (async () => {
+  const nodeSets = nodeSetsForHost(location.hostname);
+  $("adv-node-a").value = nodeSets.lookup.map((n) => n.url).join(", ");
+  $("adv-node-b").value = nodeSets.broadcast.map((n) => n.url).join(", ");
   $("adv-relays").value = relayDefaultsForHost(location.hostname).join("\n");
   const railsRes = await fetch("./data/rails.json");
   catalog = await railsRes.json();
