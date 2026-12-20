@@ -1,0 +1,327 @@
+// Minimal native WebSocket Nostr relay transport (zero NPM).
+// Supports REQ / EVENT / EOSE / OK / NOTICE, per-relay reconnect with
+// exponential backoff, event-id deduplication, and partial relay failure.
+//
+// Clearnet and Tor defaults are deliberately separate. No owner/homelab
+// endpoints are listed here.
+import { sha256, bytesToHex, utf8Bytes } from "./ed25519.mjs";
+
+export const OFFER_NAMESPACE = "monerosouk-v1";
+export const KIND_RESTING_OFFER = 30078;
+export const KIND_ARBITER_PROFILE = 30078;
+
+export const CLEARNET_RELAYS = [
+  "wss://relay.damus.io",
+  "wss://nos.lol",
+  "wss://nostr.mom",
+  "wss://relay.primal.net",
+  "wss://nostr.wine"
+];
+
+// Independent Tor onion-service relays (ws:// inside Tor Browser).
+export const TOR_RELAYS = [
+  "ws://oxtrdevav64z64yb7x6rjg4ntzqjhedm5b5zjqulugknhzr46ny2qbad.onion",
+  "ws://skzzn6cimfdv5e2phjc4yr5v7ikbxtn5f7dkwn5c7v47tduzlbosqmqd.onion",
+  "ws://2jsnlhfnelig5acq6iacydmzdbdmg7xwunm4xl6qwbvzacw4lwrjmlyd.onion",
+  "ws://bitcoinr6de5lkvx4tpwdmzrdfdpla5sya2afwpcabjup2xpi5dulbad.onion"
+];
+
+export function relayDefaultsForHost(hostname = "") {
+  return String(hostname).toLowerCase().endsWith(".onion") ? TOR_RELAYS : CLEARNET_RELAYS;
+}
+
+function randomHex32() {
+  const b = new Uint8Array(32);
+  globalThis.crypto.getRandomValues(b);
+  return bytesToHex(b);
+}
+
+export async function signNostrEvent({ event, skHex, signer }) {
+  if (!signer) throw new Error("NOSTR_SIGNER_REQUIRED");
+  if (!event || typeof event.kind !== "number" || typeof event.content !== "string") {
+    throw new Error("NOSTR_BAD_EVENT");
+  }
+  const tags = Array.isArray(event.tags) ? event.tags : [];
+  const created_at = Number.isInteger(event.created_at)
+    ? event.created_at
+    : Math.floor(Date.now() / 1000);
+  const pubkey = event.pubkey || (await signer("SECP_XONLY_PUB", { skHex })).pubHex;
+  const id = bytesToHex(
+    await sha256(utf8Bytes(JSON.stringify([0, pubkey, created_at, event.kind, tags, event.content])))
+  );
+  const sig = (await signer("BIP340_SIGN", {
+    skHex,
+    msgHex: id,
+    auxHex: randomHex32()
+  })).sigHex;
+  return { ...event, pubkey, created_at, tags, id, sig };
+}
+
+export function buildOfferEventTemplate({
+  offerId,
+  side,
+  currency,
+  rail,
+  amountMin,
+  amountMax,
+  arbiterPubHex,
+  fee = "0.50% taker / 0% maker"
+}) {
+  if (!offerId || !side || !currency) throw new Error("OFFER_MISSING_FIELDS");
+  return {
+    kind: KIND_RESTING_OFFER,
+    tags: [
+      ["d", `${OFFER_NAMESPACE}:offer:${offerId}`],
+      ["t", OFFER_NAMESPACE],
+      ["type", "offer"],
+      ["s", String(side)],
+      ["side", String(side)],
+      ["c", String(currency).toUpperCase()],
+      ["rail", String(rail || "")],
+      ["min", String(amountMin || "")],
+      ["max", String(amountMax || "")],
+      ["arbiter", String(arbiterPubHex || "")],
+      ["fee", fee]
+    ],
+    content: JSON.stringify({ offerId, side, currency, rail, amountMin, amountMax, arbiterPubHex, fee })
+  };
+}
+
+export function buildArbiterProfileTemplate({
+  arbiterId,
+  pubHex,
+  networks = ["stagenet"],
+  bondPolicy = "unspecified",
+  rails = ["*"]
+}) {
+  if (!arbiterId || !pubHex) throw new Error("ARBITER_PROFILE_MISSING_FIELDS");
+  return {
+    kind: KIND_ARBITER_PROFILE,
+    tags: [
+      ["d", `${OFFER_NAMESPACE}:arbiter:${arbiterId}`],
+      ["t", OFFER_NAMESPACE],
+      ["type", "arbiter-profile"],
+      ["p", pubHex],
+      ["net", networks.join(",")],
+      ["bond", bondPolicy]
+    ],
+    content: JSON.stringify({ arbiterId, pubHex, networks, bondPolicy, rails })
+  };
+}
+
+export class NostrRelayClient {
+  constructor({
+    relays = CLEARNET_RELAYS,
+    WebSocketImpl = globalThis.WebSocket,
+    reconnectBaseMs = 500,
+    reconnectMaxMs = 10000,
+    onNotice = null
+  } = {}) {
+    if (typeof WebSocketImpl !== "function") throw new Error("WEBSOCKET_UNAVAILABLE");
+    this.relays = [...new Set((relays || []).filter(Boolean))];
+    if (this.relays.length === 0) throw new Error("NO_RELAYS");
+    this.WebSocketImpl = WebSocketImpl;
+    this.reconnectBaseMs = reconnectBaseMs;
+    this.reconnectMaxMs = reconnectMaxMs;
+    this.onNotice = onNotice;
+    this.states = new Map();
+    this.subscriptions = new Map();
+    this.okStatus = new Map();
+    this.closed = false;
+    for (const url of this.relays) this._connect(url);
+  }
+
+  _connect(url) {
+    if (this.closed) return;
+    let state = this.states.get(url);
+    if (!state) {
+      state = {
+        url,
+        ws: null,
+        open: false,
+        attempt: 0,
+        timer: null,
+        openWaiters: []
+      };
+      this.states.set(url, state);
+    }
+    if (state.open) return;
+    let ws;
+    try {
+      ws = new this.WebSocketImpl(url);
+    } catch (_) {
+      this._scheduleReconnect(state);
+      return;
+    }
+    state.ws = ws;
+    ws.onopen = () => {
+      if (this.closed) return;
+      state.open = true;
+      state.attempt = 0;
+      const waiters = state.openWaiters;
+      state.openWaiters = [];
+      for (const resolve of waiters) resolve(true);
+      for (const sub of this.subscriptions.values()) {
+        this._sendRaw(state, ["REQ", sub.subId, sub.filter]);
+      }
+    };
+    ws.onmessage = (ev) => this._onMessage(state, ev && ev.data);
+    ws.onerror = () => {
+      // onclose handles reconnect; just release waiters.
+      this._releaseWaiters(state, false);
+    };
+    ws.onclose = () => {
+      state.open = false;
+      state.ws = null;
+      this._releaseWaiters(state, false);
+      this._scheduleReconnect(state);
+    };
+  }
+
+  _releaseWaiters(state, value) {
+    const waiters = state.openWaiters;
+    state.openWaiters = [];
+    for (const resolve of waiters) resolve(value);
+  }
+
+  _scheduleReconnect(state) {
+    if (this.closed || state.timer) return;
+    state.attempt = Math.min(state.attempt + 1, 12);
+    const delay = Math.min(
+      this.reconnectMaxMs,
+      this.reconnectBaseMs * Math.pow(2, Math.max(0, state.attempt - 1))
+    );
+    state.timer = setTimeout(() => {
+      state.timer = null;
+      if (!this.closed) this._connect(state.url);
+    }, delay);
+    if (state.timer && typeof state.timer.unref === "function") state.timer.unref();
+  }
+
+  _sendRaw(state, payload) {
+    try {
+      if (!state.ws || !state.open) return false;
+      state.ws.send(JSON.stringify(payload));
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  _onMessage(state, raw) {
+    let msg;
+    try {
+      msg = JSON.parse(String(raw));
+    } catch (_) {
+      return;
+    }
+    if (!Array.isArray(msg) || msg.length < 2) return;
+    const type = msg[0];
+    if (type === "EVENT" && msg[2] && msg[2].id) {
+      const sub = this.subscriptions.get(msg[1]);
+      if (!sub) return;
+      if (sub.seenIds.has(msg[2].id)) return;
+      sub.seenIds.add(msg[2].id);
+      if (sub.seenIds.size > 10000) {
+        const first = sub.seenIds.values().next().value;
+        sub.seenIds.delete(first);
+      }
+      Promise.resolve()
+        .then(() => sub.handler(msg[2]))
+        .catch(() => {});
+    } else if (type === "OK") {
+      // Relay acceptance acknowledgement: ["OK", eventId, true|false, message]
+      this.okStatus.set(msg[1], { accepted: msg[2] === true, message: msg[3] || "" });
+    } else if (type === "NOTICE") {
+      if (typeof this.onNotice === "function") {
+        try { this.onNotice(msg[1], state.url); } catch (_) {}
+      }
+    }
+  }
+
+  subscribe(pubHex, handler, { filter = null, subId = null } = {}) {
+    if (!pubHex || typeof handler !== "function") throw new Error("BAD_SUBSCRIPTION");
+    const id = subId || `xmr-sub-${Math.random().toString(36).slice(2, 10)}`;
+    const resolvedFilter = filter || {
+      kinds: [1059],
+      "#p": [String(pubHex)],
+      limit: 50
+    };
+    const sub = { subId: id, filter: resolvedFilter, handler, seenIds: new Set() };
+    this.subscriptions.set(id, sub);
+    for (const state of this.states.values()) {
+      if (state.open) this._sendRaw(state, ["REQ", id, resolvedFilter]);
+    }
+    return () => {
+      const cur = this.subscriptions.get(id);
+      if (!cur) return;
+      this.subscriptions.delete(id);
+      for (const state of this.states.values()) {
+        if (state.open) this._sendRaw(state, ["CLOSE", id]);
+      }
+    };
+  }
+
+  _waitForOpen(state, timeoutMs = 5000) {
+    if (state.open) return Promise.resolve(true);
+    return new Promise((resolve) => {
+      let settled = false;
+      const done = (v) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(v);
+      };
+      const waiter = (v) => done(v);
+      state.openWaiters.push(waiter);
+      const timer = setTimeout(() => done(false), timeoutMs);
+      if (timer && typeof timer.unref === "function") timer.unref();
+    });
+  }
+
+  async publish(event) {
+    if (!event || !event.id || !event.sig || !event.pubkey) {
+      throw new Error("NOSTR_EVENT_MUST_BE_SIGNED");
+    }
+    const states = [...this.states.values()];
+    const results = await Promise.all(
+      states.map(async (state) => {
+        const ok = await this._waitForOpen(state, 5000);
+        if (!ok) return false;
+        return this._sendRaw(state, ["EVENT", event]);
+      })
+    );
+    const count = results.filter(Boolean).length;
+    if (count === 0) throw new Error("NOSTR_PUBLISH_FAILED");
+    return { relaysSent: count, relaysTotal: states.length };
+  }
+
+  async queryOnce({ filter, timeoutMs = 3500 }) {
+    const events = new Map();
+    const subId = `xmr-query-${Math.random().toString(36).slice(2, 10)}`;
+    const unsub = this.subscribe(
+      "query",
+      (ev) => { if (ev && ev.id) events.set(ev.id, ev); },
+      { filter, subId }
+    );
+    await new Promise((resolve) => {
+      const timer = setTimeout(resolve, timeoutMs);
+      if (timer && typeof timer.unref === "function") timer.unref();
+    });
+    unsub();
+    return [...events.values()];
+  }
+
+  close() {
+    this.closed = true;
+    for (const state of this.states.values()) {
+      if (state.timer) clearTimeout(state.timer);
+      state.timer = null;
+      this._releaseWaiters(state, false);
+      try { if (state.ws) state.ws.close(); } catch (_) {}
+      state.ws = null;
+      state.open = false;
+    }
+    this.subscriptions.clear();
+  }
+}

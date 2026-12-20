@@ -12,11 +12,12 @@ import {
   Pluggable2of3Session,
   evaluateDelayedPrivacyNudges
 } from "./lib/protocol.mjs";
-import { DEFAULT_RELAYS, buildLowDataOfferFilter, fetchOffersOnceLowData, deriveTwoKeyIdentitySplit } from "./lib/nostr_client.mjs";
+import { buildLowDataOfferFilter, fetchOffersOnceLowData, deriveTwoKeyIdentitySplit } from "./lib/nostr_client.mjs";
+import { NostrRelayClient, relayDefaultsForHost } from "./lib/nostr_transport.mjs";
 import { assertDisjointNodeSets } from "./lib/rpc_guard.mjs";
 import { CrashSafeJournal } from "./lib/storage_idb.mjs";
 import {
-  runLocalThreePartyTxCeremony,
+  runThreePartyTxCeremony,
   ROLE_INDEX
 } from "./lib/trade_room.mjs";
 import { watermarkAndCompressReceiptImage } from "./lib/watermark.mjs";
@@ -402,20 +403,30 @@ $("btn-release").onclick = async () => {
   if (!check.ok) {
     return alert(`2-of-3 wasm signer unavailable: ${check.error || "self-test failed"}`);
   }
+  const liveTransports = [];
   try {
-    activeTrade.banner = "Running 2-of-3 DKG, address encoding, tx build + CLSAG (BUYER + SELLER; ARBITER offline) in the airgapped worker...";
+    activeTrade.banner = "Running 2-of-3 DKG, address encoding, tx build + CLSAG over live Nostr relays (BUYER + SELLER; ARBITER offline)…";
     renderRoom(activeTrade);
     const t0 = Date.now();
     const recipient = activeTrade.split.outputs.find((o) => o.role !== "PROTOCOL_FEE")?.address;
     if (!recipient) throw new Error("MISSING_RECIPIENT_ADDRESS");
-    const res = await runLocalThreePartyTxCeremony({
+    const relays = $("adv-relays").value.split(/\s+/).map((s) => s.trim()).filter(Boolean).slice(0, 5);
+    const useLive = relays.length > 0 && typeof WebSocket === "function";
+    const res = await runThreePartyTxCeremony({
       signer: ceremonySigner,
       tradeId: activeTrade.tradeId,
       coalition: [ROLE_INDEX.BUYER, ROLE_INDEX.SELLER],
       recipient,
       tipBps: PROTOCOL_FEE_BPS_NUM,
       tip: PROTOCOL_FEE_ADDRESS,
-      inputSeed: Date.now()
+      inputSeed: Date.now(),
+      transportFactory: useLive
+        ? () => {
+            const t = new NostrRelayClient({ relays });
+            liveTransports.push(t);
+            return t;
+          }
+        : null
     });
     if (!res.groupPubsAgree || !res.txidAgree || !res.depositAddressesAgree) {
       return alert("2-of-3 ceremony produced mismatched groups or txids");
@@ -430,7 +441,7 @@ $("btn-release").onclick = async () => {
       minerFee: res.minerFee,
       txKeyHex: (res.txKeys && res.txKeys[0]) || null,
       ms: Date.now() - t0,
-      note: `Local 3-party demo over synthetic ring (${Date.now() - t0} ms). Not broadcastable: needs chain get_outs + a local scan for live inputs.`
+      note: `Live Nostr 3-party demo over synthetic ring (${Date.now() - t0} ms). Not broadcastable: needs chain get_outs + a local scan for live inputs.`
     };
     activeTrade.state = "RELEASED_2_OF_3";
     activeTrade.banner = `2-of-3 signed tx assembled: ${res.txBytes} B, txid ${res.txidHex.slice(0, 16)}..., ${Date.now() - t0} ms. Real broadcast still needs chain-supplied inputs.`;
@@ -442,6 +453,8 @@ $("btn-release").onclick = async () => {
   } catch (err) {
     alert(`Ceremony failed: ${String(err && err.message ? err.message : err)}`);
     renderRoom(activeTrade);
+  } finally {
+    for (const t of liveTransports) t.close();
   }
 };
 
@@ -524,7 +537,7 @@ function enterApp() {
 $("btn-warn-continue").onclick = enterApp;
 
 (async () => {
-  $("adv-relays").value = DEFAULT_RELAYS.join("\n");
+  $("adv-relays").value = relayDefaultsForHost(location.hostname).join("\n");
   const railsRes = await fetch("./data/rails.json");
   catalog = await railsRes.json();
   await loadLocale("en");

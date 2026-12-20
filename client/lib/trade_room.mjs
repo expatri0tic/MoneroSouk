@@ -2,11 +2,13 @@
 // relay bus. Zero NPM. Browser worker and the Node integration test drive the
 // same signer ABI (client/lib/signer_abi.mjs).
 //
-// Envelope: kind 1059 gift-wrap shape, one ["p", peerRoomPub] tag, sealed
-// content (see room_seal.mjs). Inner rumor: kind 24200 JSON with tags
-// [["d", tradeId], ["round", round], ["from", roleIndex]] and a payload object.
-import { bytesToHex, hexToBytes, ed25519GetPublicKey } from "./ed25519.mjs";
-import { sealToPeer, openFromPeer } from "./room_seal.mjs";
+// Envelope: kind 1059 gift-wrap shape, one ["p", peerRoomPub] tag,
+// NIP-44 v2 content (ABI secp256k1 ECDH + conversation key). Inner rumor:
+// kind 24200 JSON with tags [["d", tradeId], ["round", round],
+// ["from", roleIndex]] and a payload object. R2 packets are sent one per
+// recipient, never as a concatenated shared-room blob.
+import { bytesToHex, hexToBytes, sha256, utf8Bytes } from "./ed25519.mjs";
+import { conversationKeyFromSigner, encrypt as nip44Encrypt, decrypt as nip44Decrypt } from "./nip44.mjs";
 import { PROTOCOL_FEE_BPS_NUM, STAGENET_FEE_ADDRESS } from "./protocol.mjs";
 
 export const KIND_ROOM_RUMOR = 24200;
@@ -94,7 +96,8 @@ export class TradeRoomCeremony {
 
   async initRoomKey() {
     this.roomSeedHex = randomHex32();
-    this.roomPubHex = bytesToHex(await ed25519GetPublicKey(hexToBytes(this.roomSeedHex)));
+    const p = await this.signer("SECP_XONLY_PUB", { skHex: this.roomSeedHex });
+    this.roomPubHex = p.pubHex;
     return this.roomPubHex;
   }
 
@@ -177,8 +180,7 @@ export class TradeRoomCeremony {
     return this.received.get(this._key(round, role, attempt));
   }
 
-  async _send(round, payload, attempt = "") {
-    this._put(round, this.roleIndex, payload, attempt);
+  async _publishToPeers(round, payload, attempt, peers) {
     const rumor = {
       kind: KIND_ROOM_RUMOR,
       trade_id: this.tradeId,
@@ -190,25 +192,65 @@ export class TradeRoomCeremony {
       payload
     };
     const plaintext = new TextEncoder().encode(JSON.stringify(rumor));
-    for (const peer of this.peers) {
+    for (const peer of peers) {
       if (peer.role === this.roleIndex) continue;
-      const content = await sealToPeer({
-        plaintext,
-        mySeed32: hexToBytes(this.roomSeedHex),
-        peerPub32: hexToBytes(peer.roomPubHex),
-        info: this._info()
+      const ck = await conversationKeyFromSigner({
+        skHex: this.roomSeedHex,
+        peerPubHex: peer.roomPubHex,
+        signer: this.signer
       });
-      const outerSeed = hexToBytes(randomHex32());
-      const outerPub = bytesToHex(await ed25519GetPublicKey(outerSeed));
-      await this.transport.publish({
+      const content = await nip44Encrypt(plaintext, ck);
+      const outerSeedHex = randomHex32();
+      const outerPub = (await this.signer("SECP_XONLY_PUB", { skHex: outerSeedHex })).pubHex;
+      const baseEvent = {
         kind: KIND_GIFT_WRAP,
         pubkey: outerPub,
         created_at: Math.floor(Date.now() / 1000),
         tags: [["p", peer.roomPubHex]],
         content
-      });
+      };
+      const id = bytesToHex(await sha256(utf8Bytes(JSON.stringify([
+        0,
+        baseEvent.pubkey,
+        baseEvent.created_at,
+        baseEvent.kind,
+        baseEvent.tags,
+        baseEvent.content
+      ]))));
+      const sig = (await this.signer("BIP340_SIGN", {
+        skHex: outerSeedHex,
+        msgHex: id,
+        auxHex: randomHex32()
+      })).sigHex;
+      await this.transport.publish({ ...baseEvent, id, sig });
     }
+  }
+
+  async _send(round, payload, attempt = "") {
+    this._put(round, this.roleIndex, payload, attempt);
+    await this._publishToPeers(round, payload, attempt, this.peers);
     await this._persist(`ROUND_${round}`);
+  }
+
+  /** R2 packets are 100 bytes: from u16le | to u16le | 96-byte body. */
+  async _sendDkgR2(r2Hex) {
+    if (typeof r2Hex !== "string" || r2Hex.length === 0 || r2Hex.length % 200 !== 0) {
+      throw new Error("DKG_R2_BAD_PACKETS");
+    }
+    // Keep only the local completion marker; outgoing packets are never broadcast as one blob.
+    this._put("DKG_R2", this.roleIndex, { r2Hex: "" }, "");
+    for (let off = 0; off < r2Hex.length; off += 200) {
+      const packetHex = r2Hex.slice(off, off + 200);
+      const head = hexToBytes(packetHex.slice(0, 8));
+      const from = head[0] | (head[1] << 8);
+      const to = head[2] | (head[3] << 8);
+      if (from !== this.roleIndex) throw new Error("DKG_R2_FROM_MISMATCH");
+      if (to === this.roleIndex) throw new Error("DKG_R2_SELF_PACKET");
+      const peer = this.peers.find((p) => p.role === to);
+      if (!peer) throw new Error("DKG_R2_UNKNOWN_TARGET");
+      await this._publishToPeers("DKG_R2", { r2Hex: packetHex }, "", [peer]);
+    }
+    await this._persist("ROUND_DKG_R2");
   }
 
   async _onEnvelope(env) {
@@ -216,17 +258,23 @@ export class TradeRoomCeremony {
     for (const peer of this.peers) {
       if (peer.role === this.roleIndex) continue;
       try {
-        const pt = await openFromPeer({
-          sealedB64: env.content,
-          mySeed32: hexToBytes(this.roomSeedHex),
-          peerPub32: hexToBytes(peer.roomPubHex),
-          info: this._info()
+        const ck = await conversationKeyFromSigner({
+          skHex: this.roomSeedHex,
+          peerPubHex: peer.roomPubHex,
+          signer: this.signer
         });
-        const rumor = JSON.parse(new TextDecoder().decode(pt));
+        const plain = await nip44Decrypt(env.content, ck);
+        const rumor = JSON.parse(plain);
         if (rumor.trade_id !== this.tradeId) return;
         if (rumor.role !== peer.role) return; // MS-02: bind inner role to authenticated sender key
         if (rumor.role === this.roleIndex) return;
-        this._put(rumor.round, rumor.role, rumor.payload, rumor.attempt || "");
+        const payload = rumor.round === "DKG_R2"
+          ? { ...rumor.payload, r2Hex: String(rumor.payload && rumor.payload.r2Hex || "") }
+          : rumor.payload;
+        if (rumor.round === "DKG_R2" && payload.r2Hex.length !== 200) {
+          throw new Error("DKG_R2_BAD_PACKET");
+        }
+        this._put(rumor.round, rumor.role, payload, rumor.attempt || "");
         return;
       } catch (_) {
         // wrong peer key or tampered: try the next peer
@@ -281,7 +329,7 @@ export class TradeRoomCeremony {
       r1Hex,
       pinsHex: this.pinsHex
     });
-    await this._send("DKG_R2", { r2Hex: r2.r2Hex });
+    await this._sendDkgR2(r2.r2Hex);
     await this._waitFor("DKG_R2", [1, 2, 3]);
     const r2Hex = [1, 2, 3].map((r) => this._rolePayload("DKG_R2", r).r2Hex).join("");
 
@@ -560,7 +608,7 @@ export async function runLocalThreePartyCeremony({ signer, tradeId, coalition = 
  * transaction build and a transaction-level 2-of-3 signature. The ring is the
  * deterministic TEST_INPUT fixture; live spends pass host-built inputsHex.
  */
-export async function runLocalThreePartyTxCeremony({
+export async function runThreePartyTxCeremony({
   signer,
   tradeId,
   coalition = [1, 2],
@@ -570,12 +618,17 @@ export async function runLocalThreePartyTxCeremony({
   inputSeed = 42,
   ovkHex = randomHex32(),
   journal = null,
-  onPayoutReview = null
+  onPayoutReview = null,
+  transportFactory = null
 }) {
-  const bus = new LocalRelayBus();
+  const sharedBus = transportFactory ? null : new LocalRelayBus();
   const parties = [];
   for (const role of [1, 2, 3]) {
-    const c = new TradeRoomCeremony({ tradeId, role, signer, transport: bus, journal, tipBps, onPayoutReview });
+    const transport = transportFactory ? transportFactory(role) : sharedBus;
+    if (!transport || typeof transport.publish !== "function" || typeof transport.subscribe !== "function") {
+      throw new Error("TRANSPORT_UNAVAILABLE");
+    }
+    const c = new TradeRoomCeremony({ tradeId, role, signer, transport, journal, tipBps, onPayoutReview });
     await c.initRoomKey();
     parties.push(c);
   }
@@ -615,4 +668,9 @@ export async function runLocalThreePartyTxCeremony({
     txLockDigestHex: first.txLockDigestHex,
     parties
   };
+}
+
+/** Back-compat wrapper: local in-memory relay bus unless called with transportFactory. */
+export async function runLocalThreePartyTxCeremony(opts) {
+  return runThreePartyTxCeremony(opts);
 }

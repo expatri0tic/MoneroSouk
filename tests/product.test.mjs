@@ -31,6 +31,7 @@ import {
 } from "../client/lib/protocol.mjs";
 import {
   buildLowDataOfferFilter,
+  buildArbiterProfileFilter,
   MakerOfferLockCoordinator,
   createZeroMetadataWakeupPing
 } from "../client/lib/nostr_client.mjs";
@@ -60,6 +61,15 @@ import {
   KIND_GIFT_WRAP,
   KIND_ROOM_RUMOR
 } from "../client/lib/trade_room.mjs";
+import {
+  NostrRelayClient,
+  buildOfferEventTemplate,
+  buildArbiterProfileTemplate,
+  OFFER_NAMESPACE,
+  KIND_RESTING_OFFER,
+  KIND_ARBITER_PROFILE
+} from "../client/lib/nostr_transport.mjs";
+import { startNostrRelayStub } from "./ws_relay_stub.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const CATALOG = JSON.parse(fs.readFileSync(path.join(ROOT, "client/data/rails.json"), "utf8"));
@@ -412,17 +422,21 @@ test("09: trade-room envelope seal (ed25519 ECDH + HKDF + ChaCha20 + HMAC) and R
   );
 
   // MS-02: seller cannot inject an inner rumor claiming arbiter role.
+  const wasmBytes = fs.readFileSync(path.join(ROOT, "client", "monero_2of3.wasm"));
+  const { instance } = await WebAssembly.instantiate(wasmBytes, {});
+  const abi = createSignerAbi(instance.exports);
+  const signer = async (op, payload) => abi.call(op, payload);
   const bus = new LocalRelayBus();
   const buyer = new TradeRoomCeremony({
     tradeId: "TRD-SPOOF",
     role: 1,
-    signer: async () => ({}),
+    signer,
     transport: bus
   });
   const seller = new TradeRoomCeremony({
     tradeId: "TRD-SPOOF",
     role: 2,
-    signer: async () => ({}),
+    signer,
     transport: bus
   });
   await buyer.initRoomKey();
@@ -443,20 +457,30 @@ test("09: trade-room envelope seal (ed25519 ECDH + HKDF + ChaCha20 + HMAC) and R
     tags: [["d", "TRD-SPOOF"], ["round", "ID_PUB"], ["from", "2"]],
     payload: { idPubHex: "00".repeat(32) }
   };
-  const spoofContent = await sealToPeer({
-    plaintext: utf8Bytes(JSON.stringify(spoofRumor)),
-    mySeed32: hexToBytes(seller.roomSeedHex),
-    peerPub32: hexToBytes(buyer.roomPubHex),
-    info: buyer._info()
+  const ck = await conversationKeyFromSigner({
+    skHex: seller.roomSeedHex,
+    peerPubHex: buyer.roomPubHex,
+    signer
   });
-  const outerSeed = Uint8Array.from({ length: 32 }, (_, i) => i + 201);
-  await bus.publish({
+  const spoofContent = await nip44Encrypt(utf8Bytes(JSON.stringify(spoofRumor)), ck);
+  const outerSeed = "cd".repeat(32);
+  const outerPub = (await signer("SECP_XONLY_PUB", { skHex: outerSeed })).pubHex;
+  const baseEvent = {
     kind: KIND_GIFT_WRAP,
-    pubkey: bytesToHex(await ed25519GetPublicKey(outerSeed)),
+    pubkey: outerPub,
     created_at: Math.floor(Date.now() / 1000),
     tags: [["p", buyer.roomPubHex]],
     content: spoofContent
-  });
+  };
+  const outerId = bytesToHex(await sha256(utf8Bytes(JSON.stringify([
+    0, baseEvent.pubkey, baseEvent.created_at, baseEvent.kind, baseEvent.tags, baseEvent.content
+  ]))));
+  const outerSig = (await signer("BIP340_SIGN", {
+    skHex: outerSeed,
+    msgHex: outerId,
+    auxHex: "ef".repeat(32)
+  })).sigHex;
+  await bus.publish({ ...baseEvent, id: outerId, sig: outerSig });
   assert.equal(buyer.received.size, 0, "role-spoofed rumor must be dropped");
 });
 
@@ -686,4 +710,144 @@ test("12: ABI v6 secp256k1 + NIP-44 v2 official vectors", async () => {
   await assert.rejects(() => nip44Encrypt(new Uint8Array(0), extCk, extNonce), /NIP44_BAD_PLAINTEXT_LENGTH/);
   const extOk = await nip44Encrypt("a".repeat(65536), extCk, extNonce);
   assert.equal(await nip44Decrypt(extOk, extCk), "a".repeat(65536));
+});
+
+test("13: live Nostr transport runs 3-party DKG + 2-of-3 signing over WebSocket and never leaks R2", async () => {
+  const wasm = fs.readFileSync(path.join(ROOT, "client", "monero_2of3.wasm"));
+  const { instance } = await WebAssembly.instantiate(wasm, {});
+  const abi = createSignerAbi(instance.exports);
+  const r2Outputs = [];
+  const signer = async (op, payload) => {
+    const out = await abi.call(op, payload);
+    if (op === "DKG_R2") r2Outputs.push(out.r2Hex);
+    return out;
+  };
+
+  const relay = await startNostrRelayStub();
+  const transports = [];
+  const parties = [];
+  try {
+    for (const role of [1, 2, 3]) {
+      const transport = new NostrRelayClient({
+        relays: [relay.url],
+        reconnectBaseMs: 25,
+        reconnectMaxMs: 150
+      });
+      transports.push(transport);
+      const c = new TradeRoomCeremony({
+        tradeId: "TRD-LIVE-13",
+        role,
+        signer,
+        transport
+      });
+      await c.initRoomKey();
+      parties.push(c);
+    }
+    const peerList = parties.map((c) => ({ role: c.roleIndex, roomPubHex: c.roomPubHex }));
+    for (const c of parties) c.setPeers(peerList);
+
+    const dkg = await Promise.all(parties.map((c) => c.runDkg()));
+    assert.equal(dkg.every((d) => d.groupPubHex === dkg[0].groupPubHex), true);
+    assert.equal(dkg.every((d) => d.viewScalarHex === dkg[0].viewScalarHex), true);
+    assert.equal(parties.every((c) => c.depositAddress === parties[0].depositAddress), true);
+    assert.match(parties[0].depositAddress, /^5[1-9A-HJ-NP-Za-km-z]{94}$/);
+
+    const sigs = await Promise.all(parties.slice(0, 2).map((c) => c.runSigning([1, 2])));
+    assert.equal(sigs[0].sigHex, sigs[1].sigHex, "both coalition signers agree");
+    assert.equal(sigs[0].sigHex.length, (16 * 32 + 32 + 32 + 32) * 2);
+
+    // Every R2 packet must be individually encrypted; no raw packet or JSON field
+    // may appear in any relay frame or stored event content.
+    assert.equal(r2Outputs.length, 3);
+    for (const r2Hex of r2Outputs) {
+      assert.equal(r2Hex.length % 200, 0);
+      for (let off = 0; off < r2Hex.length; off += 200) {
+        const packet = r2Hex.slice(off, off + 200);
+        assert.equal(relay.frames.some((f) => f.includes(packet)), false, "plaintext R2 packet leaked");
+      }
+    }
+    for (const event of relay.events.values()) {
+      assert.equal(String(event.content || "").includes("r2Hex"), false);
+      assert.equal(String(event.content || "").includes("DKG_R2"), false);
+    }
+    assert.equal(relay.frames.some((f) => f.includes("r2Hex") || f.includes("DKG_R2")), false);
+
+    // Mandatory R2 split: two 100-byte packets must become two separately
+    // encrypted, peer-addressed events; never one concatenated blob.
+    const splitEvents = [];
+    const splitTransport = { publish: async (ev) => { splitEvents.push(ev); } };
+    const splitParties = [];
+    for (const role of [1, 2, 3]) {
+      const c = new TradeRoomCeremony({
+        tradeId: "TRD-SPLIT-13",
+        role,
+        signer,
+        transport: splitTransport
+      });
+      await c.initRoomKey();
+      splitParties.push(c);
+    }
+    for (const c of splitParties) {
+      c.setPeers(splitParties.map((x) => ({ role: x.roleIndex, roomPubHex: x.roomPubHex })));
+    }
+    const p2 = "01000200" + "ab".repeat(96);
+    const p3 = "01000300" + "cd".repeat(96);
+    await splitParties[0]._sendDkgR2(p2 + p3);
+    assert.equal(splitEvents.length, 2, "one relay event per R2 target");
+    for (const ev of splitEvents) {
+      const targetPub = ev.tags.find(([t]) => t === "p")?.[1];
+      const target = splitParties.find((c) => c.roomPubHex === targetPub);
+      assert.ok(target, "R2 event must target a known peer");
+      const ck = await conversationKeyFromSigner({
+        skHex: target.roomSeedHex,
+        peerPubHex: splitParties[0].roomPubHex,
+        signer
+      });
+      const rumor = JSON.parse(await nip44Decrypt(ev.content, ck));
+      assert.equal(rumor.round, "DKG_R2");
+      assert.equal(rumor.payload.r2Hex.length, 200);
+      assert.ok(rumor.payload.r2Hex === p2 || rumor.payload.r2Hex === p3);
+    }
+  } finally {
+    for (const t of transports) t.close();
+    await relay.close();
+  }
+});
+
+test("14: kind 30078 order book + arbiter profile templates and namespace filters", () => {
+  const offer = buildOfferEventTemplate({
+    offerId: "offer-123",
+    side: "SELL_XMR",
+    currency: "thb",
+    rail: "promptpay",
+    amountMin: 100,
+    amountMax: 5000,
+    arbiterPubHex: "ab".repeat(32)
+  });
+  assert.equal(offer.kind, KIND_RESTING_OFFER);
+  assert.equal(offer.kind, 30078);
+  assert.ok(offer.tags.some(([t, v]) => t === "t" && v === OFFER_NAMESPACE));
+  assert.ok(offer.tags.some(([t, v]) => t === "d" && v === `${OFFER_NAMESPACE}:offer:offer-123`));
+  assert.ok(offer.tags.some(([t, v]) => t === "fee" && v === "0.50% taker / 0% maker"));
+  const offerFilter = buildLowDataOfferFilter({ currency: "thb", limit: 500 });
+  assert.deepEqual(offerFilter.kinds, [30078]);
+  assert.deepEqual(offerFilter["#t"], [OFFER_NAMESPACE]);
+  assert.deepEqual(offerFilter["#c"], ["THB"]);
+  assert.equal(offerFilter.limit, 50);
+
+  const profile = buildArbiterProfileTemplate({
+    arbiterId: "arbiter-1",
+    pubHex: "cd".repeat(32),
+    networks: ["stagenet"],
+    bondPolicy: "capped"
+  });
+  assert.equal(profile.kind, KIND_ARBITER_PROFILE);
+  assert.equal(profile.kind, 30078);
+  assert.ok(profile.tags.some(([t, v]) => t === "d" && v === `${OFFER_NAMESPACE}:arbiter:arbiter-1`));
+  assert.ok(profile.tags.some(([t, v]) => t === "p" && v === "cd".repeat(32)));
+  const profileFilter = buildArbiterProfileFilter({ limit: 100 });
+  assert.deepEqual(profileFilter.kinds, [30078]);
+  assert.deepEqual(profileFilter["#t"], [OFFER_NAMESPACE]);
+  assert.equal(profileFilter["#type"], undefined);
+  assert.equal(profileFilter.limit, 50);
 });

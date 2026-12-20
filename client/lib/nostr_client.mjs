@@ -5,8 +5,9 @@
 import { ed25519Sign, ed25519Verify, bytesToHex, hexToBytes } from "./ed25519.mjs";
 import { canonicalJsonBytes } from "./protocol.mjs";
 
-export const KIND_RESTING_OFFER = 38383;
-export const KIND_ARBITER_PROFILE = 38384;
+export const OFFER_NAMESPACE = "monerosouk-v1";
+export const KIND_RESTING_OFFER = 30078;
+export const KIND_ARBITER_PROFILE = 30078;
 export const KIND_TRADE_INTENT = 21059;
 export const KIND_MAKER_ACCEPT = 21060;
 export const KIND_TRADE_RECEIPT = 38385;
@@ -25,10 +26,19 @@ export function buildLowDataOfferFilter({ currency, side = null, limit = 50 }) {
   const filter = {
     kinds: [KIND_RESTING_OFFER],
     "#c": [String(currency).toUpperCase()],
+    "#t": [OFFER_NAMESPACE],
     limit: capped
   };
   if (side) filter["#s"] = [side];
   return filter;
+}
+
+export function buildArbiterProfileFilter({ limit = 50 } = {}) {
+  return {
+    kinds: [KIND_ARBITER_PROFILE],
+    "#t": [OFFER_NAMESPACE],
+    limit: Math.min(Math.max(1, Number(limit || 50)), 50)
+  };
 }
 
 export function buildTradeRoomFilter({ ephemeralRoomPubHex }) {
