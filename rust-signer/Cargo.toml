@@ -18,7 +18,7 @@ frost = { package = "modular-frost", version = "=0.11.1", default-features = fal
 curve25519-dalek = { version = "4", default-features = false, features = ["alloc", "zeroize"] }
 dalek-ff-group = { version = "0.5", default-features = false, features = ["std"] }
 ed25519-dalek = { version = "2.1", default-features = false, features = ["fast"] }
-rand_core = { version = "0.6", default-features = false, features = ["std"] }
+rand_core = { version = "0.9", default-features = false, features = ["std"] }
 rand_chacha = { version = "0.3", default-features = false, features = ["std"] }
 transcript = { package = "flexible-transcript", version = "0.3", default-features = false, features = ["recommended"] }
 zeroize = { version = "1.5", default-features = false, features = ["std"] }
