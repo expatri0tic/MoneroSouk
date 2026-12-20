@@ -1,5 +1,6 @@
 // Zero-NPM Client-Side Receipt Watermarker & 3G Low-Data Compressor
-// Stamps "MoneroSouk | <TRADE_ID> | <UTC_DATE>" diagonally so screenshots cannot be replayed in triangulation scams.
+// Stamps "MoneroSouk | <TRADE_ID> | <UTC_DATE>" diagonally as a per-trade marker.
+// It does not prove when the receipt was photographed or prevent reuse.
 
 export function formatWatermarkText(tradeId, isoDate = new Date().toISOString().slice(0, 19) + "Z") {
   return `MoneroSouk | ${tradeId} | ${isoDate}`;

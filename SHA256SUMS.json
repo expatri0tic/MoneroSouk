@@ -10,7 +10,7 @@
     "i18n/pt.json": "5d78ca35e97683d9190fa1c41e7aca00815443226483b740e72e935ba40937f2",
     "i18n/sw.json": "1f584caceedf45e5602660e4018d1507ca47cc3fdfca4e290a2b782d8ee45147",
     "i18n/th.json": "5e458356bef40a01d545f6b4730908477b0165c3f75b42e73e6d61db54e08d73",
-    "index.html": "961c57c049c4a4e8b899539b5cfcc0c9f859afb640f7cb24c4eb8ddf09182ce8",
+    "index.html": "d07e43c35db9e4f92e1f3c9056e08fdaf096dc1162246df65cfb3bf51b90ee78",
     "lib/ed25519.mjs": "410af96fcd56f5c3b96367c79068f53ed12637dcb3585f1fbb21fb3ce1394ff0",
     "lib/nip44.mjs": "948858860879c8d43aad9f183f9e5a6f897877e965a75b2d5d82d691acf38ec2",
     "lib/nostr_client.mjs": "f862c19c28b30b637680912a864e88d2dc6c0e236b29f455eb67a19419c12853",
@@ -20,11 +20,11 @@
     "lib/signer_abi.mjs": "aab99a96a2861b945892697ba9f46f196a2e3bd618c3f34fadd327b5588a191f",
     "lib/storage_idb.mjs": "8757e2674472ae769c119535100b309d9a3e8dc9c8d9cd34508a0d800872d7ee",
     "lib/trade_room.mjs": "7f63e8eaddbc757550eb399a5e105095b12000d72446dcd6471a85bc6caabc70",
-    "lib/watermark.mjs": "49ece6f9326fa8f920a599c06ce70cddd7dadd5bf020beabab9c2a330e59ca0f",
+    "lib/watermark.mjs": "3c458019fdd92829453a1ce0dfeaa2fa018983d8df126badb877b22f79483ec2",
     "manifest.webmanifest": "4e3bccc269a79fd2fe1693f28a3bdce35ebceda3ae1eea5f28bfe2a5e9053a48",
     "monero_2of3.wasm": "72d20ed38a068d0b04ff571649a0d0c37c206e077694a3415af79bc7719ec88a",
     "styles.css": "6209cb8f79bb22afb49ef0f52c647e0e111e3b5369d4881ace403fde5b05c808",
-    "sw.js": "53956c41c6a08c30a4da7c91eb84586b95a8422095c9d111f0fa67c7789ee591",
+    "sw.js": "4b91e4521aa70104b11b0d95485f0154059ff1bc6f63cdd24fa8ac1884cfdc7e",
     "vault-worker.js": "598b9d1c0fa5fbd11878797cf3d66954fad3b29b8aeca2e2bb4b3329502bbe71"
   }
 }
