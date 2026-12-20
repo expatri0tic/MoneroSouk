@@ -27,6 +27,10 @@ jobs:
           mkdir -p _site/app
           cp -R site/. _site/
           cp -R client/. _site/app/
+          cp -f SHA256SUMS.json _site/SHA256SUMS.json
+          if [ -f SHA256SUMS.json.asc ]; then
+            cp -f SHA256SUMS.json.asc _site/SHA256SUMS.json.asc
+          fi
           if [ "${{ github.repository }}" != "expatri0tic/MoneroSouk" ]; then
             rm -f _site/CNAME
           fi
