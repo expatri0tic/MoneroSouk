@@ -1,6 +1,7 @@
-// Zero-NPM Client-Side Receipt Watermarker & 3G Low-Data Compressor
-// Stamps "MoneroSouk | <TRADE_ID> | <UTC_DATE>" diagonally as a per-trade marker.
-// It does not prove when the receipt was photographed or prevent reuse.
+// Trade-reference receipt overlay for dispute evidence.
+// Stamps "MoneroSouk | <TRADE_ID> | <UTC_DATE>" as a trade marker; it does
+// not prove when the receipt was photographed or prevent reuse. For paper
+// receipts, use a receiver-chosen physical code.
 
 export function formatWatermarkText(tradeId, isoDate = new Date().toISOString().slice(0, 19) + "Z") {
   return `MoneroSouk | ${tradeId} | ${isoDate}`;

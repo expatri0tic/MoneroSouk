@@ -10,11 +10,6 @@ body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Ro
 .card { background: #161b22; border: 1px solid #30363d; border-radius: 16px; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
 .warn-card { gap: 14px; border-color: #9e6a03; }
 .warn-card h1 { font-size: 21px; line-height: 1.25; margin: 0; }
-.exposure { background: #0d1117; border: 1px solid #21262d; border-radius: 12px; padding: 2px 12px; }
-.exposure > div { display: flex; justify-content: space-between; gap: 12px; padding: 9px 0; border-block-end: 1px solid #21262d; font-size: 13px; }
-.exposure > div:last-child { border-block-end: 0; }
-.exposure span { color: #8b949e; flex-shrink: 0; }
-.exposure strong { text-align: end; word-break: break-word; }
 .tor-link { display: block; text-align: center; text-decoration: none; }
 .hidden { display: none !important; }
 .pill-switch { display: grid; grid-template-columns: 1fr 1fr; background: #0d1117; padding: 4px; border-radius: 12px; }

@@ -22,4 +22,5 @@ refs/
 refs/
 
 # Public verification material (never a private key)
+!SHA256SUMS.json.asc
 !docs/RELEASE_SIGNING_KEY.asc

@@ -479,30 +479,6 @@ $("btn-refresh-offers").onclick = async () => {
   }
 };
 
-async function loadNetworkExposure() {
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 6000);
-  try {
-    const res = await fetch("https://ipwho.is/?fields=success,ip,city,region,country_code,type", {
-      cache: "no-store",
-      signal: ctrl.signal
-    });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = await res.json();
-    if (!data || data.success === false) throw new Error("lookup failed");
-    $("warn-ip").textContent = data.ip || "unknown";
-    $("warn-city").textContent = data.city || "unknown";
-    $("warn-state").textContent = data.region || "unknown";
-  } catch {
-    $("warn-ip").textContent = "lookup failed";
-    $("warn-city").textContent = "unknown";
-    $("warn-state").textContent = "unknown";
-  } finally {
-    clearTimeout(timer);
-    $("btn-warn-continue").disabled = false;
-  }
-}
-
 let appBooted = false;
 
 async function bootApp() {
@@ -541,5 +517,4 @@ $("btn-warn-continue").onclick = enterApp;
     enterApp();
     return;
   }
-  await loadNetworkExposure();
 })();

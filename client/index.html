@@ -13,16 +13,11 @@
   <main class="app">
     <section id="view-warn" class="card warn-card" aria-labelledby="warn-title">
       <div class="brand"><span class="dot"></span><strong>MoneroSouk</strong></div>
-      <h1 id="warn-title">Check what this site can see</h1>
-      <div class="exposure">
-        <div><span>IP address</span><strong id="warn-ip" class="mono">checking...</strong></div>
-        <div><span>City</span><strong id="warn-city">checking...</strong></div>
-        <div><span>State / Region</span><strong id="warn-state">checking...</strong></div>
-      </div>
-      <p class="sub">This is what clearnet exposes. For better privacy, use a VPN before continuing. If your VPN is already active, or you accept the risk, continue.</p>
-      <button id="btn-warn-continue" class="btn-primary" type="button" disabled>Continue to MoneroSouk</button>
+      <h1 id="warn-title">Clearnet warning</h1>
+      <p class="sub">You are visiting over clearnet (<code>monerosouk.com</code>), not Tor. Your ISP, GitHub Pages, and relays can observe your IP address. Use a trusted VPN or switch to Tor Browser before real trades.</p>
+      <button id="btn-warn-continue" class="btn-primary" type="button">Continue to MoneroSouk</button>
       <a id="link-tor" class="btn-ghost tor-link" href="https://www.torproject.org/download/" target="_blank" rel="noopener noreferrer">Use Tor instead</a>
-      <p class="sub">Lookup by ipwho.is. Tor .onion mirror is not live yet; the button opens Tor Browser.</p>
+      <p class="sub">Tor .onion mirror is not live yet; the button opens Tor Browser.</p>
     </section>
 
     <div id="app-shell" class="hidden">
@@ -93,7 +88,7 @@
       <pre id="room-ceremony" class="summary mono"></pre>
       <div id="room-pay" class="paybox hidden"></div>
 
-      <label id="wrap-receipt" class="fld hidden">Watermark Receipt Photo (&lt;80 KB)
+      <label id="wrap-receipt" class="fld hidden">Trade-Reference Receipt Overlay (&lt;80 KB)
         <input id="inp-receipt" type="file" accept="image/*" />
         <small id="out-watermark" class="sub mono"></small>
       </label>
