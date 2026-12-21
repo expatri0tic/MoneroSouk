@@ -1816,13 +1816,18 @@ test("27: release pages and docs carry Mainnet Beta, onion-location and zero das
   const index = fs.readFileSync(path.join(ROOT, "site/index.html"), "utf8");
   assert.equal(index.includes("\u2013"), false);
   assert.equal(index.includes("\u2014"), false);
-  assert.ok(index.includes("MAINNET BETA"));
+  assert.ok(index.includes("BETA PREVIEW"));
   assert.ok(index.includes("1 XMR"));
-  assert.ok(index.includes('href="arbitrate.html"'));
-  assert.ok(index.includes('href="./app/#arbiter"'));
+  assert.ok(index.includes('href="/arbitrate.html"'));
+  assert.ok(index.includes('href="/app/#arbiter"'));
+  assert.ok(index.includes('href="/verify.html"'));
+  assert.ok(index.includes('href="/app/"'));
+  assert.ok(index.includes("Maker fee: 0%"));
+  assert.ok(index.includes("Taker fee: 0.50%"));
   assert.ok(index.includes("Tor mirror"));
   assert.ok(index.includes("available now"));
   assert.ok(index.includes(`${onion}app/`));
+  assert.equal(index.includes("expatri0tic serves as the temporary default arbiter"), false);
   assert.equal(index.includes("dispute controls are still being finished"), false);
   assert.equal(index.includes("Test network only"), false);
   for (const doc of ["README.md", "VERIFYING.md", "site/verify.html"]) {
