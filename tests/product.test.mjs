@@ -84,6 +84,7 @@ import {
   parseNodeList
 } from "../client/lib/node_pools.mjs";
 import {
+  buildLiveCandidateIndices,
   fetchDecoyRingFromLookupNodes,
   fetchGetOutsSingleShotFromNode,
   fetchTransactions,
@@ -163,7 +164,9 @@ import {
 } from "../client/lib/arbiter_portal.mjs";
 import { qrMatrix, qrPath } from "../client/lib/arbiter_qr.mjs";
 import { seedHexToMnemonic, mnemonicToSeedHex } from "../client/lib/seed_backup.mjs";
-import { buildTradeInvite } from "../client/lib/arbiter_desk.mjs";
+import {
+  verifyDisputeTicket,
+  sendDisputeTicket, buildTradeInvite } from "../client/lib/arbiter_desk.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const CATALOG = JSON.parse(fs.readFileSync(path.join(ROOT, "client/data/rails.json"), "utf8"));
@@ -1857,7 +1860,7 @@ test("28: clearnet single-primary broadcast happy path and failover without get_
   assert.equal(primarySendAttempts, 1);
   const backupSend = failSeen.find((x) => x.url === `${backup.url}/send_raw_transaction`);
   assert.ok(backupSend);
-  assert.equal(JSON.parse(backupSend.init.body).txs[0], txHex, "same signed raw tx relayed");
+  assert.equal(JSON.parse(backupSend.init.body).tx_as_hex, txHex, "same signed raw tx relayed");
   assert.equal(failSeen.some((x) => x.url.endsWith("/get_outs")), false, "zero get_outs retries");
   assert.equal(failSeen.some((x) => x.url.includes("/send_raw_transaction") && x.url.startsWith("https://mainnet.xmr.kernal.eu")), true);
 });
@@ -2066,4 +2069,76 @@ test("32: BIP-39 24-word backup, dual-signed TradeContract, and live deposit ver
     spendPubHex: fx.groupPubHex,
     ringHex: fx.ringHex
   }), /WASM_ABI_ERROR:-3/);
+});
+
+
+test("33: real output_indices, gamma candidates, authenticated dispute intake, and 26-locale 24-word labels", async () => {
+  const cands = buildLiveCandidateIndices(250000);
+  assert.equal(cands.length, 75);
+  assert.ok(cands.includes(250000));
+  for (let i = 1; i < cands.length; i++) assert.ok(cands[i] > cands[i - 1]);
+
+  for (const fname of fs.readdirSync(path.join(ROOT, "client/i18n")).filter((f) => f.endsWith(".json"))) {
+    const data = JSON.parse(fs.readFileSync(path.join(ROOT, "client/i18n", fname), "utf8"));
+    assert.equal(/12|۱۲/.test(data.backup_show || ""), false, `${fname} backup_show still mentions 12`);
+    assert.ok(/24|۲۴/.test(data.backup_show || ""), `${fname} backup_show must mention 24`);
+  }
+
+  const wasm = fs.readFileSync(path.join(ROOT, "client", "monero_2of3.wasm"));
+  const { instance } = await WebAssembly.instantiate(wasm, {});
+  const abi = createSignerAbi(instance.exports);
+  const signer = async (op, payload) => abi.call(op, payload);
+  const buyerSk = "11".repeat(32);
+  const sellerSk = "22".repeat(32);
+  const arbiterSk = "33".repeat(32);
+  const attackerSk = "44".repeat(32);
+  const buyerPub = (await signer("SECP_XONLY_PUB", { skHex: buyerSk })).pubHex;
+  const sellerPub = (await signer("SECP_XONLY_PUB", { skHex: sellerSk })).pubHex;
+  const arbiterPub = (await signer("SECP_XONLY_PUB", { skHex: arbiterSk })).pubHex;
+  const buyerRoomSeed = "55".repeat(32);
+  const buyerRoomPub = (await signer("SECP_XONLY_PUB", { skHex: buyerRoomSeed })).pubHex;
+  const contract = {
+    tradeId: "TRD-AUTH-33",
+    offerEventId: "ev-33",
+    buyerNostrPub: buyerPub,
+    sellerNostrPub: sellerPub,
+    arbiterNostrPub: arbiterPub,
+    buyerRoomPubHex: buyerRoomPub,
+    sellerRoomPubHex: "66".repeat(32),
+    buyerPayoutAddress: MAINNET_RECIPIENT,
+    sellerRefundAddress: MAINNET_FEE_ADDRESS,
+    amountAtomic: "500000000000",
+    feeBps: 50,
+    protocolFeeAddress: PROTOCOL_FEE_ADDRESS,
+    arbiterFeeAddress: MAINNET_FEE_ADDRESS,
+    paymentWindowSec: 5400
+  };
+  const b = await signTradeContract({ contract, role: "buyer", skHex: buyerSk, signer });
+  const s = await signTradeContract({ contract, role: "seller", skHex: sellerSk, signer });
+  const bus = new LocalRelayBus();
+  const sent = await sendDisputeTicket({
+    activeTrade: {
+      tradeId: contract.tradeId,
+      contract,
+      contractSignatures: { buyer: b.sigHex, seller: s.sigHex },
+      contractDigestHex: b.digestHex,
+      localRoomSeedHex: buyerRoomSeed,
+      depositTxid: "aa".repeat(32),
+      ceremony: { roleIndex: 1 }
+    },
+    signer,
+    transport: bus,
+    signDigest: async (msgHex) => (await signer("BIP340_SIGN", { skHex: buyerSk, msgHex, auxHex: "01".repeat(32) })).sigHex
+  });
+  const ok = await verifyDisputeTicket({ ticket: sent.ticket, trade: { contractDigestHex: b.digestHex }, signerCall: signer });
+  assert.equal(ok.disputedBy, buyerPub);
+
+  const spoofed = { ...sent.ticket, payoutRecipient: MAINNET_FEE_ADDRESS };
+  await assert.rejects(() => verifyDisputeTicket({ ticket: spoofed, trade: { contractDigestHex: b.digestHex }, signerCall: signer }), /BAD_DISPUTE_SIGNATURE/);
+
+  const attackerSigned = { ...sent.ticket };
+  delete attackerSigned.disputeDigestHex;
+  delete attackerSigned.disputeSignature;
+  attackerSigned.disputedByNostrPub = (await signer("SECP_XONLY_PUB", { skHex: attackerSk })).pubHex;
+  await assert.rejects(() => verifyDisputeTicket({ ticket: attackerSigned, trade: { contractDigestHex: b.digestHex }, signerCall: signer }), /DISPUTE_SIGNER_NOT_PARTY/);
 });

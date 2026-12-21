@@ -282,6 +282,23 @@ self.onmessage = async (e) => {
       return;
     }
 
+    if (op === "NOSTR_SIGN_DIGEST") {
+      if (!signerAbi || !nostrSkHex) {
+        self.postMessage({ id, ok: false, error: "WASM_NOT_READY" });
+        return;
+      }
+      const msgHex = String((payload && payload.msgHex) || "").toLowerCase();
+      if (!/^[0-9a-f]{64}$/.test(msgHex)) {
+        self.postMessage({ id, ok: false, error: "BAD_DIGEST_HEX" });
+        return;
+      }
+      const aux = new Uint8Array(32);
+      self.crypto.getRandomValues(aux);
+      const out = signerAbi.call("BIP340_SIGN", { skHex: nostrSkHex, msgHex, auxHex: bytesToHex(aux) });
+      self.postMessage({ id, ok: true, sigHex: out.sigHex });
+      return;
+    }
+
     if (op === "NOSTR_SIGN_EVENT") {
       if (!signerAbi || !nostrSkHex) {
         self.postMessage({ id, ok: false, error: "WASM_NOT_READY" });

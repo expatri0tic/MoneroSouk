@@ -58,7 +58,7 @@
   "adv_node_b": "Monero 노드 세트 B(브로드캐스트, 쉼표/줄바꿈)",
   "adv_clearnet": "클리어넷(기본값)",
   "adv_tor": "VPN / Tor SOCKS5 활성",
-  "backup_show": "12단어 복구 백업 표시",
+  "backup_show": "24단어 복구 백업 표시",
   "vault_fp": "격리 금고 지문",
   "arbiter_portal": "중재자 포털",
   "arbiter_handle_ph": "Public handle",

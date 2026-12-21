@@ -58,7 +58,7 @@
   "adv_node_b": "Monero ノードセット B（ブロードキャスト、カンマ/改行）",
   "adv_clearnet": "クリアネット（既定）",
   "adv_tor": "VPN / Tor SOCKS5 有効",
-  "backup_show": "12単語リカバリーバックアップを表示",
+  "backup_show": "24単語リカバリーバックアップを表示",
   "vault_fp": "隔離ボールトの指紋",
   "arbiter_portal": "仲裁者ポータル",
   "arbiter_handle_ph": "Public handle",

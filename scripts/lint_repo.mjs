@@ -16,7 +16,7 @@ for (const g of ["self.fetch = undefined;", "self.WebSocket = undefined;", "self
 }
 
 const swCode = fs.readFileSync(path.join(ROOT, "client/sw.js"), "utf8");
-const bannedClientPatterns = ["runLocalRelease", "TEST_INPUT", "TEST_RING", "WORDLIST_64", "Pluggable2of3Session"];
+const bannedClientPatterns = ["runLocalRelease", "TEST_INPUT", "TEST_RING", "WORDLIST_64", "Pluggable2of3Session", "buyerRoomSeedHex", "sellerRoomSeedHex"];
 for (const [full, text] of (function walk(dir, base = "") {
   const out = [];
   for (const name of fs.readdirSync(dir)) {

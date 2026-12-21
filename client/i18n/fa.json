@@ -58,7 +58,7 @@
   "adv_node_b": "مجموعه گره Monero B (پخش، کاما/خط جدید)",
   "adv_clearnet": "Clearnet (پیش‌فرض)",
   "adv_tor": "VPN / Tor SOCKS5 فعال",
-  "backup_show": "نمایش پشتیبان بازیابی ۱۲ کلمه‌ای",
+  "backup_show": "نمایش پشتیبان بازیابی ۲۴ کلمه‌ای",
   "vault_fp": "اثر انگشت گاوصندوق ایزوله",
   "arbiter_portal": "پورتال داور",
   "arbiter_handle_ph": "Public handle",
