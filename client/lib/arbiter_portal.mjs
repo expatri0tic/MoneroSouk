@@ -22,6 +22,7 @@ import {
   generateArbiterKeyfile,
   decodeNpub
 } from "./arbiter_auth.mjs";
+import { qrSvgElement } from "./arbiter_qr.mjs";
 
 export {
   BOOTSTRAP_OWNER_NPUB,
@@ -234,6 +235,12 @@ let portalState = null;
 let portalCtx = null;
 let portalRoot = null;
 
+function tr(key, fallback) {
+  const fn = portalCtx && portalCtx.t;
+  const v = typeof fn === "function" ? fn(key, "") : "";
+  return v || fallback || key;
+}
+
 function el(tag, attrs = {}, ...children) {
   const node = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs || {})) {
@@ -271,6 +278,7 @@ async function setSigner(ctx, signer) {
   portalState.ownerApps = [];
   portalState.activePubkeys = [];
   portalState.deskOpen = false;
+  portalState.notice = tr("arbiter_connected", "Connected");
   if (signer.pubkey === OWNER_PUBKEY) {
     void loadOwnerData(ctx);
   }
@@ -304,9 +312,9 @@ function profileForm(ctx) {
   const pgp = makeInput(p.pgpFingerprint || "", "PGP fingerprint", "arbiter-pgp");
   const pgpProof = makeInput(p.pgpProofUrl || "", "PGP proof URL", "arbiter-pgp-proof");
   const form = el("div", { class: "portal-form" },
-    el("h3", {}, "Publish Mainnet Arbiter Profile"),
-    field("Display handle", handle),
-    field("Mainnet Monero receive address", address),
+    el("h3", {}, tr("arbiter_profile", "Arbiter Profile")),
+    field(tr("arbiter_handle", "Display handle"), handle),
+    field(tr("arbiter_address", "Mainnet Monero receive address"), address),
     field("Spoken languages", languages),
     field("Timezone", timezone),
     field("Hours", hours),
@@ -354,7 +362,7 @@ function profileForm(ctx) {
           setNotice(`Profile publish failed: ${String(err && err.message ? err.message : err)}`);
         }
       }
-    }, "Publish Arbiter Profile"),
+    }, tr("arbiter_profile_publish", "Publish Mainnet Arbiter Profile")),
     el("div", { class: "sub mono", dir: "ltr", text: `Profile ID: ${portalState.profile?.id || "pending"}` })
   );
   return form;
@@ -440,7 +448,7 @@ function ownerPanel(ctx) {
             } finally { rc.close(); }
           } catch (err) { setNotice(`Approve failed: ${String(err && err.message ? err.message : err)}`); }
         }
-      }, approved ? "Approve Again" : "Approve"),
+      }, approved ? tr("arbiter_approve", "Approve") : tr("arbiter_approve", "Approve")),
       el("button", {
         class: "btn-ghost small", type: "button",
         onclick: async () => {
@@ -459,15 +467,15 @@ function ownerPanel(ctx) {
             } finally { rc.close(); }
           } catch (err) { setNotice(`Revoke failed: ${String(err && err.message ? err.message : err)}`); }
         }
-      }, "Revoke")
+      }, tr("arbiter_revoke", "Revoke"))
     );
   });
   return el("div", { class: "card" },
-    el("h3", {}, "Owner Vetting Panel"),
+    el("h3", {}, tr("arbiter_owner", "Owner Vetting Panel")),
     el("p", { class: "sub", text: "Incoming encrypted applications (kind 1059). Approve publishes kind 8 award and kind 30008 active arbiter list." }),
     el("div", { class: "sub mono", text: `Active arbiters: ${(portalState.activePubkeys || []).length}` }),
     el("div", {}, ...rows),
-    field("Paste Application Packet", paste),
+    field(tr("arbiter_paste_packet", "Paste Application Packet"), paste),
     el("button", {
       class: "btn-ghost", type: "button",
       onclick: () => {
@@ -478,16 +486,17 @@ function ownerPanel(ctx) {
           setNotice(`Application loaded: ${packet.handle}`);
         } catch (err) { setNotice(`Packet parse failed: ${String(err && err.message ? err.message : err)}`); }
       }
-    }, "Load Application Packet")
+    }, tr("arbiter_load_packet", "Load Application Packet"))
   );
 }
 
 function applyPanel(ctx) {
-  const saved = (typeof localStorage !== "undefined" && localStorage.getItem(APPLICATION_STORAGE_KEY)) || "";
+  let saved = "";
+  try { saved = (typeof localStorage !== "undefined" && localStorage.getItem(APPLICATION_STORAGE_KEY)) || ""; } catch (_) {}
   const textarea = el("textarea", { id: "arbiter-apply-packet", rows: 6, dir: "ltr", placeholder: "Application packet JSON" });
   textarea.value = saved;
   return el("div", { class: "card" },
-    el("h3", {}, "Send Encrypted Application"),
+    el("h3", {}, tr("arbiter_send_application", "Send Encrypted Application")),
     el("p", { class: "sub", text: "Dispatches the application as NIP-44 encrypted kind 1059 to expatri0tic's pubkey over Nostr relays." }),
     field("Application packet", textarea),
     el("button", {
@@ -502,12 +511,18 @@ function applyPanel(ctx) {
           } finally { rc.close(); }
         } catch (err) { setNotice(`Send failed: ${String(err && err.message ? err.message : err)}`); }
       }
-    }, "Send Encrypted Application")
+    }, tr("arbiter_send_application", "Send Encrypted Application"))
   );
 }
 
 function loginPanel(ctx) {
-  const out = [el("h3", {}, "Arbiter Login")];
+  const out = [el("h3", {}, tr("arbiter_login", "Arbiter Login"))];
+  if (portalState.pairStatus) {
+    const label = portalState.pairStatus === "connected" ? tr("arbiter_connected", "Connected")
+      : portalState.pairStatus === "fetching" ? tr("arbiter_fetching", "Fetching public key...")
+      : tr("arbiter_waiting", "Waiting for signer approval...");
+    out.push(el("div", { class: "nudge", text: label }));
+  }
   out.push(el("p", { class: "sub", text: "Choose one self-custody signer. No account, password, or database is stored on a server." }));
   out.push(el("button", {
     class: "btn-primary", type: "button",
@@ -517,7 +532,7 @@ function loginPanel(ctx) {
         await setSigner(ctx, signer);
       } catch (err) { setNotice(`NIP-07 login failed: ${String(err && err.message ? err.message : err)}`); }
     }
-  }, "Login with NIP-07 Extension"));
+  }, tr("arbiter_login_nip07", "Login with NIP-07 Extension")));
   const bunker = el("input", { id: "arbiter-bunker-uri", dir: "ltr", placeholder: "bunker://<64-hex-pubkey>?relay=wss://..." });
   out.push(field("Amber / NIP-46 Bunker URI", bunker));
   out.push(el("button", {
@@ -529,34 +544,71 @@ function loginPanel(ctx) {
         await setSigner(ctx, signer);
       } catch (err) { setNotice(`NIP-46 connect failed: ${String(err && err.message ? err.message : err)}`); }
     }
-  }, "Connect NIP-46 Bunker"));
+  }, tr("arbiter_connect_bunker", "Connect NIP-46 Bunker")));
   out.push(el("button", {
     class: "btn-ghost", type: "button",
     onclick: async () => {
       try {
         await ctx.ensureSigner();
-        const pair = await startNip46Pairing({ signer: ctx.signer, relays: ctx.relays() });
+        const pair = await startNip46Pairing({
+          signer: ctx.signer,
+          relays: ctx.relays(),
+          onStatus: (status) => {
+            portalState.pairStatus = status;
+            renderPortal();
+          }
+        });
         portalState.pairing = pair;
         portalState.pairUri = pair.uri;
-        pair.signerPromise.then((signer) => { portalState.pairUri = ""; void setSigner(ctx, signer); })
+        portalState.pairStatus = "waiting";
+        if (portalState.visHandler) document.removeEventListener("visibilitychange", portalState.visHandler);
+        portalState.visHandler = () => {
+          if (document.visibilityState === "visible" && portalState.pairing) {
+            portalState.pairing.checkConnection();
+            setNotice("Checking signer connection...");
+          }
+        };
+        document.addEventListener("visibilitychange", portalState.visHandler);
+        pair.signerPromise.then((signer) => {
+          portalState.pairUri = "";
+          portalState.pairStatus = "connected";
+          if (portalState.visHandler) {
+            document.removeEventListener("visibilitychange", portalState.visHandler);
+            portalState.visHandler = null;
+          }
+          void setSigner(ctx, signer);
+        })
           .catch((err) => setNotice(`NIP-46 pairing failed: ${String(err && err.message ? err.message : err)}`));
         renderPortal();
       } catch (err) { setNotice(`NIP-46 pairing failed: ${String(err && err.message ? err.message : err)}`); }
     }
-  }, "Generate nostrconnect:// URI"));
+  }, tr("arbiter_generate_uri", "Generate nostrconnect:// URI")));
   if (portalState.pairUri) {
     out.push(el("pre", { class: "summary mono", dir: "ltr", text: portalState.pairUri }));
-    out.push(el("button", {
-      class: "btn-ghost small", type: "button",
-      onclick: async () => {
-        try {
-          await navigator.clipboard.writeText(portalState.pairUri);
-          setNotice("nostrconnect URI copied");
-        } catch (_) {
-          setNotice("Clipboard unavailable; select and copy the URI above");
+    const qrWrap = el("div", { class: "qr-box", "aria-label": "nostrconnect QR code" });
+    try { qrWrap.append(qrSvgElement(portalState.pairUri, document)); } catch (_) {}
+    out.push(qrWrap);
+    out.push(el("div", { class: "actions" },
+      el("a", { class: "btn-primary", href: portalState.pairUri, rel: "noopener" }, tr("arbiter_open_signer", "Open in Signer App")),
+      el("button", {
+        class: "btn-ghost small", type: "button",
+        onclick: async () => {
+          try {
+            await navigator.clipboard.writeText(portalState.pairUri);
+            setNotice("nostrconnect URI copied");
+          } catch (_) {
+            setNotice("Clipboard unavailable; select and copy the URI above");
+          }
         }
-      }
-    }, "Copy nostrconnect URI"));
+      }, tr("arbiter_copy_uri", "Copy nostrconnect URI")),
+      el("button", {
+        class: "btn-ghost small", type: "button",
+        onclick: () => {
+          portalState.pairing?.checkConnection();
+          setNotice("Checking signer connection...");
+        }
+      }, tr("arbiter_check", "Check Connection"))
+    ));
   }
   const keyFile = el("input", { id: "arbiter-keyfile-file", type: "file", accept: "application/json" });
   const pass = el("input", { id: "arbiter-keyfile-pass", type: "password", dir: "ltr", placeholder: "Keyfile passphrase (min 8 chars)" });
@@ -579,7 +631,7 @@ function loginPanel(ctx) {
         await setSigner(ctx, signer);
       } catch (err) { setNotice(`Keyfile unlock failed: ${String(err && err.message ? err.message : err)}`); }
     }
-  }, "Unlock Encrypted Keyfile"));
+  }, tr("arbiter_unlock_keyfile", "Unlock Encrypted Keyfile")));
   out.push(el("button", {
     class: "btn-ghost small", type: "button",
     onclick: async () => {
@@ -600,7 +652,7 @@ function loginPanel(ctx) {
         setNotice(`New keyfile generated. Arbiter Pubkey: ${keyfile.pubkey}`);
       } catch (err) { setNotice(`Keyfile generation failed: ${String(err && err.message ? err.message : err)}`); }
     }
-  }, "Generate Encrypted Keyfile"));
+  }, tr("arbiter_generate_keyfile", "Generate Encrypted Keyfile")));
   out.push(applyPanel(ctx));
   return el("div", { class: "card" }, ...out);
 }
@@ -621,10 +673,10 @@ function renderPortal() {
     parts.push(el("button", {
       class: "btn-primary", type: "button",
       onclick: () => { portalState.deskOpen = !portalState.deskOpen; renderPortal(); }
-    }, portalState.deskOpen ? "Close Arbiter Desk" : "Open Arbiter Desk"));
+    }, portalState.deskOpen ? tr("arbiter_close_desk", "Close Arbiter Desk") : tr("arbiter_open_desk", "Open Arbiter Desk")));
     if (portalState.deskOpen) parts.push(el("div", { id: "arbiter-desk-host" }));
     parts.push(applyPanel(portalCtx));
-    parts.push(el("button", { class: "btn-ghost small", type: "button", onclick: () => { portalState.signer = null; portalState.notice = ""; renderPortal(); } }, "Sign Out"));
+    parts.push(el("button", { class: "btn-ghost small", type: "button", onclick: () => { portalState.signer = null; portalState.notice = ""; renderPortal(); } }, tr("arbiter_disconnect", "Disconnect")));
   } else {
     parts.push(loginPanel(portalCtx));
   }
@@ -638,6 +690,7 @@ function renderPortal() {
         authSigner: portalState.signer,
         signerCall: portalCtx.signer,
         relays,
+        t: (key, fallback) => tr(key, fallback),
         getArbiterFeeAddress: () => portalState.profile?.moneroAddress || portalState.profile?.feeAddress || ""
       })).catch((err) => {
         host.textContent = `Arbiter Desk unavailable: ${String(err && err.message ? err.message : err)}`;

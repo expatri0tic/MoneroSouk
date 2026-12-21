@@ -123,7 +123,8 @@ import {
   buildArbiterProfileTemplate,
   OFFER_NAMESPACE,
   KIND_RESTING_OFFER,
-  KIND_ARBITER_PROFILE
+  KIND_ARBITER_PROFILE,
+  TOR_RELAYS
 } from "../client/lib/nostr_transport.mjs";
 import { startNostrRelayStub } from "./ws_relay_stub.mjs";
 import {
@@ -143,7 +144,9 @@ import {
   createNip46Signer,
   parseBunkerUri,
   buildNostrConnectUri,
-  decodeNpub
+  decodeNpub,
+  startNip46Pairing,
+  NIP46_CONNECT_TIMEOUT
 } from "../client/lib/arbiter_auth.mjs";
 import {
   OWNER_NPUB,
@@ -156,6 +159,7 @@ import {
   revokeArbiter,
   parseApplicationPacket
 } from "../client/lib/arbiter_portal.mjs";
+import { qrMatrix, qrPath } from "../client/lib/arbiter_qr.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const CATALOG = JSON.parse(fs.readFileSync(path.join(ROOT, "client/data/rails.json"), "utf8"));
@@ -1362,8 +1366,8 @@ test("20: price oracle median, 5% band, single-feed, FX fallback, fail-open and 
   const ts = Date.UTC(2026, 11, 21, 12, 0, 0);
   const goodFetch = async (url) => {
     if (url === PRICE_ENDPOINTS.coingecko) return jsonResponse({ monero: { usd: 100 } });
-    if (url === PRICE_ENDPOINTS.kraken) return jsonResponse({ result: { XXMRZUSD: { c: ["102"] } } });
-    if (url === PRICE_ENDPOINTS.htx) return jsonResponse({ status: "ok", tick: { close: 104 } });
+    if (url === PRICE_ENDPOINTS.coinpaprika) return jsonResponse({ quotes: { USD: { price: 102 } } });
+    if (url === PRICE_ENDPOINTS.coinlore) return jsonResponse([{ symbol: "XMR", price_usd: "104" }]);
     if (url === PRICE_ENDPOINTS.fxPrimary) return jsonResponse({ date: "2026-12-21", usd: { thb: 35, eur: 0.5, btc: 0.00001 } });
     throw new Error(`unexpected fetch ${url}`);
   };
@@ -1371,7 +1375,7 @@ test("20: price oracle median, 5% band, single-feed, FX fallback, fail-open and 
   assert.equal(snap.ok, true);
   assert.equal(snap.xmrUsd, 102);
   assert.equal(snap.method, "median");
-  assert.deepEqual(snap.sources, ["coingecko", "kraken", "htx"]);
+  assert.deepEqual(snap.sources, ["coingecko", "coinpaprika", "coinlore"]);
   assert.equal(snap.fx.source, "jsdelivr");
   assert.equal(snap.timestamp, "2026-12-21T12:00:00.000Z");
   assert.equal(rateForCurrency(snap, "USD").rate, 102);
@@ -1391,8 +1395,8 @@ test("20: price oracle median, 5% band, single-feed, FX fallback, fail-open and 
   const fxFallback = await fetchPriceOracle({
     fetchImpl: async (url) => {
       if (url === PRICE_ENDPOINTS.coingecko) throw new Error("offline");
-      if (url === PRICE_ENDPOINTS.kraken) return jsonResponse({ result: { XXMRZUSD: { c: ["101"] } } });
-      if (url === PRICE_ENDPOINTS.htx) return jsonResponse({ status: "ok", tick: { close: null } });
+      if (url === PRICE_ENDPOINTS.coinpaprika) return jsonResponse({ quotes: { USD: { price: 101 } } });
+      if (url === PRICE_ENDPOINTS.coinlore) return jsonResponse([]);
       if (url === PRICE_ENDPOINTS.fxPrimary) throw new Error("down");
       if (url === PRICE_ENDPOINTS.fxFallback) return jsonResponse({ date: "2026-12-21", usd: { thb: 36 } });
       throw new Error(`unexpected fetch ${url}`);
@@ -1401,7 +1405,7 @@ test("20: price oracle median, 5% band, single-feed, FX fallback, fail-open and 
   });
   assert.equal(fxFallback.ok, true);
   assert.equal(fxFallback.xmrUsd, 101);
-  assert.deepEqual(fxFallback.sources, ["kraken"]);
+  assert.deepEqual(fxFallback.sources, ["coinpaprika"]);
   assert.equal(fxFallback.method, "single");
   assert.equal(fxFallback.fx.source, "pages.dev");
   assert.equal(rateForCurrency(fxFallback, "THB").rate, 101 * 36);
@@ -1477,8 +1481,8 @@ test("21: all 29 currencies, 26 locale files, RTL helper and warning-gate onion 
   const oracle = await fetchPriceOracle({
     fetchImpl: async (url) => {
       if (url === PRICE_ENDPOINTS.coingecko) return jsonResponse({ monero: { usd: 100 } });
-      if (url === PRICE_ENDPOINTS.kraken) return jsonResponse({ result: { XXMRZUSD: { c: ["101"] } } });
-      if (url === PRICE_ENDPOINTS.htx) return jsonResponse({ status: "ok", tick: { close: 102 } });
+      if (url === PRICE_ENDPOINTS.coinpaprika) return jsonResponse({ quotes: { USD: { price: 101 } } });
+      if (url === PRICE_ENDPOINTS.coinlore) return jsonResponse([{ symbol: "XMR", price_usd: "102" }]);
       if (url === PRICE_ENDPOINTS.fxPrimary) return jsonResponse({ date: "2026-12-21", usd: fxRates });
       throw new Error(`unexpected fetch ${url}`);
     },
@@ -1524,15 +1528,15 @@ test("21: all 29 currencies, 26 locale files, RTL helper and warning-gate onion 
   assert.equal(fakeDoc.documentElement.dir, "ltr");
 });
 
-test("22: service worker v2.0.15 lazy-loads non-English locales", () => {
+test("22: service worker v2.0.16 lazy-loads non-English locales", () => {
   const sw = fs.readFileSync(path.join(ROOT, "client/sw.js"), "utf8");
-  assert.ok(sw.includes('const CACHE = "monerosouk-v2.0.15";'));
+  assert.ok(sw.includes('const CACHE = "monerosouk-v2.0.16";'));
   assert.ok(sw.includes('"./i18n/en.json"'));
   assert.ok(sw.includes('"./lib/rtl.mjs"'));
   for (const locale of ["zh", "hi", "ar", "fr", "bn", "ur", "ru", "de", "ja", "pcm", "vi", "tl", "es", "pt", "id", "sw", "th"]) {
     assert.equal(sw.includes(`./i18n/${locale}.json`), false, `${locale} must be lazy-loaded`);
   }
-  for (const lazy of ["arbiter_auth.mjs", "arbiter_portal.mjs", "arbiter_desk.mjs"]) {
+  for (const lazy of ["arbiter_auth.mjs", "arbiter_portal.mjs", "arbiter_desk.mjs", "arbiter_qr.mjs"]) {
     assert.equal(sw.includes(`./lib/${lazy}`), false, `${lazy} must be lazy-loaded`);
   }
 });
@@ -1907,4 +1911,123 @@ test("28: clearnet single-primary broadcast happy path and failover without get_
   assert.equal(JSON.parse(backupSend.init.body).txs[0], txHex, "same signed raw tx relayed");
   assert.equal(failSeen.some((x) => x.url.endsWith("/get_outs")), false, "zero get_outs retries");
   assert.equal(failSeen.some((x) => x.url.includes("/send_raw_transaction") && x.url.startsWith("https://mainnet.xmr.kernal.eu")), true);
+});
+
+test("29: Amber nostrconnect uses separate remote signer pubkey and resumes visibility", async () => {
+  const wasmBytes = fs.readFileSync(path.join(ROOT, "client", "monero_2of3.wasm"));
+  const { instance } = await WebAssembly.instantiate(wasmBytes, {});
+  const abi = createSignerAbi(instance.exports);
+  const signer = async (op, payload) => abi.call(op, payload);
+  const remoteSecret = "22".repeat(32);
+  const userSecret = "33".repeat(32);
+  const remoteSignerPub = (await signer("SECP_XONLY_PUB", { skHex: remoteSecret })).pubHex;
+  const userPub = (await signer("SECP_XONLY_PUB", { skHex: userSecret })).pubHex;
+  assert.notEqual(remoteSignerPub, userPub);
+
+  let subCount = 0;
+  let lastFilter = null;
+  let lastHandler = null;
+  let activeClientPub = null;
+  const seenUri = [];
+  const mockRelay = {
+    subscribe(pub, handler, opts) {
+      subCount += 1;
+      activeClientPub = pub;
+      lastHandler = handler;
+      lastFilter = opts && opts.filter;
+      return () => {};
+    },
+    async publish(ev) {
+      seenUri.push(ev.id);
+      if (ev.kind !== 24133) return { relaysSent: 1, relaysTotal: 1 };
+      const ck = await conversationKeyFromSigner({ skHex: remoteSecret, peerPubHex: activeClientPub, signer });
+      const req = JSON.parse(await nip44Decrypt(ev.content, ck));
+      if (req.method === "get_public_key") {
+        const response = await nip44Encrypt(JSON.stringify({ id: req.id, result: userPub }), ck);
+        queueMicrotask(() => lastHandler({
+          kind: 24133,
+          pubkey: remoteSignerPub,
+          tags: [["p", activeClientPub]],
+          content: response
+        }));
+      }
+      return { relaysSent: 1, relaysTotal: 1 };
+    }
+  };
+  const statuses = [];
+  const pair = await startNip46Pairing({
+    signer,
+    relays: ["wss://relay.example"],
+    relayClient: mockRelay,
+    timeoutMs: 2000,
+    onStatus: (status) => statuses.push(status)
+  });
+  const uri = new URL(pair.uri);
+  assert.equal(uri.protocol, "nostrconnect:");
+  assert.equal(uri.hostname, pair.clientPubHex);
+  assert.equal(activeClientPub, pair.clientPubHex);
+  const secret = uri.searchParams.get("secret");
+  assert.ok(secret);
+  assert.ok(lastFilter && lastFilter.since <= Math.floor(Date.now() / 1000) - 299);
+  assert.equal(NIP46_CONNECT_TIMEOUT, 180000);
+
+  pair.checkConnection();
+  assert.ok(subCount >= 2, "visibility check re-subscribes");
+
+  const ck = await conversationKeyFromSigner({ skHex: remoteSecret, peerPubHex: pair.clientPubHex, signer });
+  const amberContent = await nip44Encrypt(JSON.stringify({ id: "amber-connect", result: secret }), ck);
+  lastHandler({
+    kind: 24133,
+    pubkey: remoteSignerPub,
+    tags: [["p", pair.clientPubHex]],
+    content: amberContent
+  });
+  const adapter = await pair.signerPromise;
+  assert.equal(adapter.pubkey, userPub);
+  assert.notEqual(adapter.pubkey, remoteSignerPub);
+  assert.equal(adapter.remotePubkey, remoteSignerPub);
+  assert.ok(statuses.includes("waiting"));
+  assert.ok(statuses.includes("fetching"));
+  assert.ok(statuses.includes("connected"));
+  assert.ok(seenUri.length >= 1);
+  await adapter.close();
+});
+
+test("30: lazy QR matrix and RTL 2-of-3 directional isolation", () => {
+  const uri = "nostrconnect://" + "ab".repeat(32) + "?relay=wss%3A%2F%2Frelay.example&secret=abc&perms=get_public_key%2Csign_event";
+  const m = qrMatrix(uri);
+  assert.equal(m.length % 4, 1);
+  assert.ok(m.length >= 21);
+  for (let x = 0; x < 7; x++) assert.equal(m[0][x], true);
+  for (let x = 0; x < 7; x++) assert.equal(m[1][x], x === 0 || x === 6);
+  const qrD = qrPath(m);
+  assert.ok(qrD.includes("M4,4h1v1h-1z"));
+  for (const lang of ["ar", "ur", "fa"]) {
+    const data = JSON.parse(fs.readFileSync(path.join(ROOT, "client/i18n", `${lang}.json`), "utf8"));
+    for (const key of ["btn_start", "btn_release"]) {
+      assert.ok(data[key].includes("\u20662-of-3\u2069"), `${lang}.${key} LTR isolation`);
+    }
+  }
+});
+
+test("31: Tor defaults, onion mode sync, favicon and early-boot guards", () => {
+  assert.deepEqual(TOR_RELAYS, [
+    "wss://relay.damus.io",
+    "wss://nos.lol",
+    "wss://relay.primal.net",
+    "wss://nostr.mom"
+  ]);
+  const index = fs.readFileSync(path.join(ROOT, "client/index.html"), "utf8");
+  assert.ok(index.includes('rel="icon" type="image/svg+xml" href="./favicon.svg"'));
+  assert.equal(index.includes('style="word-break'), false);
+  assert.ok(index.includes('class="break-all"'));
+  const app = fs.readFileSync(path.join(ROOT, "client/app.js"), "utf8");
+  assert.ok(app.includes('$("adv-net").value = isOnionHost ? "tor_vpn" : "clearnet"'));
+  assert.ok(app.includes("WebAssembly is disabled"));
+  assert.ok(app.includes("function lsGet("));
+  assert.ok(app.includes("function lsSet("));
+  for (const page of ["site/index.html", "site/arbitrate.html", "site/verify.html"]) {
+    const html = fs.readFileSync(path.join(ROOT, page), "utf8");
+    assert.ok(html.includes('rel="icon" type="image/svg+xml" href="assets/favicon.svg"'), `${page} favicon`);
+  }
 });

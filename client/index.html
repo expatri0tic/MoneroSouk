@@ -7,6 +7,7 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self' wss: ws: https: http:; img-src 'self' data: blob:; object-src 'none'; base-uri 'none';" />
   <title>MoneroSouk</title>
   <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
@@ -194,30 +195,30 @@
         <button id="btn-gear-close" class="btn-ghost small" type="button">Close</button>
       </div>
 
-      <label class="fld">Network Privacy Mode
+      <label class="fld"><span id="t-adv-privacy">Network Privacy Mode</span>
         <select id="adv-net">
-          <option value="clearnet">Clearnet (Default)</option>
-          <option value="tor_vpn">VPN / Tor SOCKS5 Active</option>
+          <option id="opt-clearnet" value="clearnet">Clearnet (Default)</option>
+          <option id="opt-tor" value="tor_vpn">VPN / Tor SOCKS5 Active</option>
         </select>
       </label>
 
-      <label class="fld">Relay Pool (Swappable Transport Endpoints)
+      <label class="fld"><span id="t-adv-relays">Relay Pool (Swappable Transport Endpoints)</span>
         <textarea id="adv-relays" rows="3" dir="ltr" spellcheck="false"></textarea>
       </label>
 
       <div class="row2">
-        <label class="fld">Monero Node Set A (Lookup, comma/newline)
+        <label class="fld"><span id="t-adv-node-a">Monero Node Set A (Lookup, comma/newline)</span>
           <input id="adv-node-a" type="text" dir="ltr" value="" placeholder="https://mainnet.xmr.kernal.eu:18089, https://node.sethforprivacy.com:443" spellcheck="false" />
         </label>
-        <label class="fld">Monero Node Set B (Broadcast, comma/newline)
+        <label class="fld"><span id="t-adv-node-b">Monero Node Set B (Broadcast, comma/newline)</span>
           <input id="adv-node-b" type="text" dir="ltr" value="" placeholder="https://node.monerodevs.org:18089, https://xmr-node.cakewallet.com:18081" spellcheck="false" />
         </label>
       </div>
 
       <div class="summary mono">
         <div><span>Protocol Fee (taker pays, 0% maker)</span><strong>0.50% (50 bps)</strong></div>
-        <div><span>Mainnet Fee Address</span><strong style="word-break:break-all" dir="ltr">85EV6M5kTmkBpaSctZuGVcZ429VcJvgvAYsMaVchp4PLZTSxPF8VXir1QjcuwPWp8Y74vVtQH9h4bLQUWef2dQJsCXxLM4f</strong></div>
-        <div><span>Nostr Identity (persistent)</span><strong id="out-identity" dir="ltr" style="word-break:break-all">loading...</strong></div>
+        <div><span>Mainnet Fee Address</span><strong class="break-all" dir="ltr">85EV6M5kTmkBpaSctZuGVcZ429VcJvgvAYsMaVchp4PLZTSxPF8VXir1QjcuwPWp8Y74vVtQH9h4bLQUWef2dQJsCXxLM4f</strong></div>
+        <div><span>Nostr Identity (persistent)</span><strong id="out-identity" class="break-all" dir="ltr">loading...</strong></div>
         <div><span>Payment Proof Verifier</span><strong dir="ltr">https://localmonero.co/blocks</strong></div>
         <div><span>Signer (monero_2of3.wasm)</span><strong id="out-wasm">loading...</strong></div>
       </div>
@@ -229,7 +230,7 @@
     <!-- ARBITER PORTAL: LAZY-LOADED ON #arbiter -->
     <section id="view-arbiter" class="card hidden">
       <div class="gear-head">
-        <strong>Arbiter Portal</strong>
+        <strong id="t-arbiter-title">Arbiter Portal</strong>
         <button id="btn-arbiter-close" class="btn-ghost small" type="button">Close</button>
       </div>
       <div id="arbiter-root"></div>

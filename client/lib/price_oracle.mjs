@@ -3,8 +3,8 @@ export const ORACLE_CACHE_MS = 120_000;
 export const PRICE_BAND_BPS = 500;
 export const PRICE_ENDPOINTS = Object.freeze({
   coingecko: "https://api.coingecko.com/api/v3/simple/price?ids=monero&vs_currencies=usd",
-  kraken: "https://api.kraken.com/0/public/Ticker?pair=XMRUSD",
-  htx: "https://api.htx.com/market/detail/merged?symbol=xmrusdt",
+  coinpaprika: "https://api.coinpaprika.com/v1/tickers/xmr-monero?quotes=USD",
+  coinlore: "https://api.coinlore.net/api/ticker/?id=28",
   fxPrimary: "https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/usd.min.json",
   fxFallback: "https://latest.currency-api.pages.dev/v1/currencies/usd.min.json"
 });
@@ -18,17 +18,13 @@ export function parseCoinGecko(data) {
   return validPrice(data && data.monero ? data.monero.usd : null);
 }
 
-export function parseKraken(data) {
-  const result = data && data.result && typeof data.result === "object" ? data.result : {};
-  for (const row of Object.values(result)) {
-    const price = validPrice(row && Array.isArray(row.c) ? row.c[0] : null);
-    if (price) return price;
-  }
-  return null;
+export function parseCoinPaprika(data) {
+  return validPrice(data && data.quotes && data.quotes.USD ? data.quotes.USD.price : null);
 }
 
-export function parseHtx(data) {
-  return validPrice(data && data.tick ? data.tick.close : null);
+export function parseCoinLore(data) {
+  const row = Array.isArray(data) ? data.find((x) => x && String(x.symbol || "").toUpperCase() === "XMR") || data[0] : data;
+  return validPrice(row ? row.price_usd : null);
 }
 
 export function medianPrice(values = []) {
@@ -79,8 +75,8 @@ async function fetchJson(fetchImpl, url) {
 export async function fetchPriceFeeds(fetchImpl = globalThis.fetch) {
   const feeds = [
     ["coingecko", PRICE_ENDPOINTS.coingecko, parseCoinGecko],
-    ["kraken", PRICE_ENDPOINTS.kraken, parseKraken],
-    ["htx", PRICE_ENDPOINTS.htx, parseHtx]
+    ["coinpaprika", PRICE_ENDPOINTS.coinpaprika, parseCoinPaprika],
+    ["coinlore", PRICE_ENDPOINTS.coinlore, parseCoinLore]
   ];
   return Promise.all(feeds.map(async ([source, url, parse]) => {
     try {
