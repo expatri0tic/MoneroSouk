@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MoneroSouk — non-custodial fiat ↔ XMR swaps in your browser</title>
-<meta name="description" content="MoneroSouk: direct, non-custodial fiat to Monero swaps in your browser. 2-of-3 FROST threshold escrow in WASM over Nostr relays. Mandatory 0.50% taker-pays protocol fee (0% maker). Beta / stagenet preview.">
+<meta name="description" content="MoneroSouk: direct, non-custodial fiat to Monero swaps in your browser. 2-of-3 FROST threshold escrow in WASM over Nostr relays. Makers pay 0%. Takers pay a flat 50 bps (0.50%) on settlement: normal trades fund the protocol, and disputed trades route that 0.50% to the arbiter (supported in the ABI/trade-room; dispute UI wiring in Milestone 3). Beta / stagenet preview.">
 <meta name="color-scheme" content="dark">
 <meta property="og:type" content="website">
 <meta property="og:title" content="MoneroSouk">
@@ -72,8 +72,8 @@
         <p>Total client bundle is about <strong>243 KB gzipped</strong> including the WASM signer, which is fetched at boot today; lazy-loading the signer to cut first paint is on the roadmap. Crash-safe local trade checkpoints keep a killed mobile tab from derailing a swap.</p>
       </div>
       <div class="card">
-        <h3>0.50% taker-pays protocol fee</h3>
-        <p>A flat, mandatory 50 bps protocol fee is paid by the taker on every matched settlement; maker fee is 0%.</p>
+        <h3>0.50% taker-pays fee</h3>
+        <p>Makers pay 0%. Takers pay a flat 50 bps (0.50%) on settlement: normal trades fund the protocol, and disputed trades route that 0.50% to the arbiter (supported in the ABI/trade-room; dispute UI wiring in Milestone 3).</p>
       </div>
     </div>
   </section>
