@@ -1,4 +1,3 @@
-// Airgapped crypto worker: network globals stripped before keys or wasm memory.
 self.fetch = undefined;
 self.WebSocket = undefined;
 self.XMLHttpRequest = undefined;
@@ -7,25 +6,14 @@ self.BroadcastChannel = undefined;
 
 import { sha256, bytesToHex, utf8Bytes, ed25519GetPublicKey, ed25519Sign } from "./lib/ed25519.mjs";
 import { createSignerAbi } from "./lib/signer_abi.mjs";
+import { setSignerAbi } from "./lib/wasm_signer_runtime.mjs";
 import { deriveNostrSecretHex } from "./lib/identity.mjs";
 import { generateFiatVerificationCode } from "./lib/receipt.mjs";
 import { signNostrEvent } from "./lib/nostr_transport.mjs";
 
-const WORDLIST_64 = [
-  "anchor","atlas","amber","anvil","breeze","basalt","beacon","birch",
-  "canyon","cedar","cobalt","comet","coral","crane","cipher","delta",
-  "dune","ember","epoch","falcon","fjord","flint","forge","frost",
-  "granite","grove","harbor","haven","helix","horizon","ivory","jasper",
-  "kelp","lantern","latch","linen","lotus","lunar","marble","meadow",
-  "mesa","mint","nebula","nickel","nomad","obsidian","olive","onyx",
-  "orbit","osprey","pebble","pine","prism","quartz","raven","reef",
-  "ridge","river","saffron","slate","solstice","spruce","summit","timber"
-];
-
 let signerAbi = null;
 let repSeed32 = null;
 let repPubHex = null;
-let recoveryWords12 = null;
 let nostrSkHex = null;
 
 const IDENTITY_DB = "xmr_counter_identity_v1";
@@ -86,8 +74,6 @@ async function persistSeedHex(seedHex) {
   });
 }
 
-// monero_2of3.wasm: raw C-ABI exports; bytes arrive from main thread.
-// fetch is deleted above; no network code runs in this worker.
 const wasmState = {
   instance: null,
   ready: false,
@@ -149,6 +135,7 @@ async function initWasm(rawBytes) {
     const e = instance.exports;
     wasmState.instance = instance;
     signerAbi = createSignerAbi(e);
+    setSignerAbi(signerAbi);
     wasmState.rawBytes = bytes.byteLength;
     wasmState.abiVersion = e.xmr_abi_version();
     wasmState.threshold = e.xmr_threshold_t();
@@ -156,7 +143,6 @@ async function initWasm(rawBytes) {
     wasmState.feeBps = e.xmr_protocol_fee_bps();
 
     const t0 = Date.now();
-    // Real monero-oxide path: 3-party authenticated DKG + 2-of-3 CLSAG sign (BUYER+SELLER).
     wasmState.signSelfTest = e.probe_2of3_sign_path(randomSeedU64());
     wasmState.selfTestMs = Date.now() - t0;
     wasmState.decoyBatchLen = e.probe_decoy_batch(7n, 500n);
@@ -190,8 +176,18 @@ async function ensureIdentity(seedHexOpt) {
   repSeed32 = new Uint8Array(32);
   for (let i = 0; i < 32; i++) repSeed32[i] = parseInt(seedHex.slice(i * 2, i * 2 + 2), 16);
   repPubHex = bytesToHex(await ed25519GetPublicKey(repSeed32));
-  recoveryWords12 = Array.from(repSeed32.subarray(0, 12), (b) => WORDLIST_64[b % WORDLIST_64.length]).join(" ");
   nostrSkHex = await deriveNostrSecretHex(seedHex);
+}
+
+async function replaceIdentity(seedHex) {
+  if (!/^[0-9a-f]{64}$/i.test(String(seedHex || ""))) throw new Error("BAD_RESTORE_SEED");
+  const normalized = String(seedHex).toLowerCase();
+  repSeed32 = null;
+  repPubHex = null;
+  nostrSkHex = null;
+  await persistSeedHex(normalized);
+  await ensureIdentity(normalized);
+  return { repPubHex, seedHex: normalized };
 }
 
 self.onmessage = async (e) => {
@@ -252,9 +248,20 @@ self.onmessage = async (e) => {
       self.postMessage({
         id,
         ok: true,
-        recoveryWords12,
         repPubHex,
         seedHex: bytesToHex(repSeed32)
+      });
+      return;
+    }
+
+    if (op === "RESTORE_SEED") {
+      const restored = await replaceIdentity(payload && payload.seedHex);
+      self.postMessage({
+        id,
+        ok: true,
+        repPubHex: restored.repPubHex,
+        seedHex: restored.seedHex,
+        vaultFingerprint: bytesToHex(await sha256(utf8Bytes(restored.seedHex))).slice(0, 16)
       });
       return;
     }
@@ -272,6 +279,23 @@ self.onmessage = async (e) => {
       }
       const pub = signerAbi.call("SECP_XONLY_PUB", { skHex: nostrSkHex });
       self.postMessage({ id, ok: true, pubHex: pub.pubHex });
+      return;
+    }
+
+    if (op === "NOSTR_SIGN_DIGEST") {
+      if (!signerAbi || !nostrSkHex) {
+        self.postMessage({ id, ok: false, error: "WASM_NOT_READY" });
+        return;
+      }
+      const msgHex = String((payload && payload.msgHex) || "").toLowerCase();
+      if (!/^[0-9a-f]{64}$/.test(msgHex)) {
+        self.postMessage({ id, ok: false, error: "BAD_DIGEST_HEX" });
+        return;
+      }
+      const aux = new Uint8Array(32);
+      self.crypto.getRandomValues(aux);
+      const out = signerAbi.call("BIP340_SIGN", { skHex: nostrSkHex, msgHex, auxHex: bytesToHex(aux) });
+      self.postMessage({ id, ok: true, sigHex: out.sigHex });
       return;
     }
 

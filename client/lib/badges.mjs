@@ -1,4 +1,3 @@
-// NIP-58 badge templates for beta-era arbiters; issuer signs kind 8/30009/30008.
 
 export const KIND_BADGE_DEFINITION = 30009;
 export const KIND_BADGE_AWARD = 8;

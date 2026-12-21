@@ -1,12 +1,4 @@
-// Universal 2-of-3 Protocol Logic (0.50% Taker-Pays Mandatory Protocol Fee, Pluggable Arbiters, Global Rails, Cancel-Lock)
-import {
-  sha256,
-  bytesToHex,
-  hexToBytes,
-  utf8Bytes,
-  ed25519Sign,
-  ed25519Verify
-} from "./ed25519.mjs";
+import { sha256, bytesToHex, hexToBytes, utf8Bytes, ed25519Sign, ed25519Verify } from "./ed25519.mjs";
 
 export const PICONERO = 1_000_000_000_000n;
 export const DEFAULT_MINER_FEE_PICONERO = 30_360_000n; // Matched to live Stagenet 2-of-3 tx 2273101
@@ -33,19 +25,6 @@ export function enforceBetaTradeCap({ principalPiconero, maxXmr = MAX_BETA_TRADE
     throw new Error(`BETA_TRADE_CAP_EXCEEDED: max ${maxXmr} XMR per trade.`);
   }
   return true;
-}
-
-const P_FIELD = (1n << 255n) - 19n;
-const modField = (n) => ((n % P_FIELD) + P_FIELD) % P_FIELD;
-
-function modInvField(a) {
-  let [res, b, e] = [1n, modField(a), P_FIELD - 2n];
-  while (e > 0n) {
-    if (e & 1n) res = modField(res * b);
-    b = modField(b * b);
-    e >>= 1n;
-  }
-  return res;
 }
 
 export function fmtXmr12(piconero) {
@@ -113,7 +92,6 @@ function buildFeeSplit({
   throw new Error(`UNKNOWN_SIDE: ${side}`);
 }
 
-// Mandatory 0.50% taker-pays split; fee destination fixed to PROTOCOL_FEE_ADDRESS.
 export function computeProtocolSplit({
   side,
   principalPiconero,
@@ -133,7 +111,6 @@ export function computeProtocolSplit({
   });
 }
 
-// Disputed release: same 50 bps output, routed to the chosen arbiter fee address.
 export function computeArbiterDisputeSplit({
   side,
   principalPiconero,
@@ -155,7 +132,6 @@ export function computeArbiterDisputeSplit({
   });
 }
 
-// Floating spot, USDT street FX, fixed rate, and crash-guard floors/ceilings.
 export function computeProtectedRate({
   side,
   pricingMode = "FLOATING_SPOT",
@@ -185,7 +161,6 @@ export function computeProtectedRate({
   return { effectiveRate: rawRate, floatingRate: rawRate, boundTriggered: null };
 }
 
-// New-npub starter cap; larger sizes need settled trade receipts.
 export function enforceNpubStarterLimit({
   amount,
   currencyMeta,
@@ -204,7 +179,6 @@ export function enforceNpubStarterLimit({
   return true;
 }
 
-// Currency-aware anti-triangulation jitter across 2-dp, 0-dp, 8-dp, and memo-less rails.
 export async function computeCurrencyJitter({ tradeId, baseAmount, currencyMeta, railMeta }) {
   const digest = await sha256(utf8Bytes(`JITTER_V2|${tradeId}`));
   const word = ((digest[0] << 24) | (digest[1] << 16) | (digest[2] << 8) | digest[3]) >>> 0;
@@ -245,7 +219,6 @@ export async function computeCurrencyJitter({ tradeId, baseAmount, currencyMeta,
   };
 }
 
-// Tiered payment window and FIAT_MARKED_SENT cancel-lock state machine.
 export function activatePaymentWindow(tradeRecord, nowUnixSec, windowMinutes = 90) {
   if (tradeRecord.state !== "AWAITING_ONCHAIN_DEPOSIT") {
     throw new Error(`INVALID_TRANSITION: Cannot confirm deposit from [${tradeRecord.state}].`);
@@ -289,7 +262,6 @@ export function cancelExpiredUnpaidTrade(tradeRecord, nowUnixSec) {
   return tradeRecord;
 }
 
-// Pluggable Slot #3 arbiter announcement authentication (RFC 8032 Ed25519).
 export function canonicalJsonBytes(obj) {
   const keys = Object.keys(obj).sort();
   const normalized = {};
@@ -330,71 +302,6 @@ export async function verifyPluggableArbiter({
   return true;
 }
 
-// Pure 2-of-3 session model (BUYER=1, SELLER=2, CHOSEN_ARBITER=3, T=2).
-export class Pluggable2of3Session {
-  constructor(tradeId, chosenArbiterNpub) {
-    this.tradeId = tradeId;
-    this.chosenArbiterNpub = chosenArbiterNpub;
-    this.threshold = 2;
-    this.total = 3;
-    this.burnedNonces = new Set();
-
-    const rndA = new Uint8Array(31);
-    const rndB = new Uint8Array(31);
-    globalThis.crypto.getRandomValues(rndA);
-    globalThis.crypto.getRandomValues(rndB);
-    this.secret = BigInt("0x" + bytesToHex(rndA));
-    const slope = BigInt("0x" + bytesToHex(rndB));
-
-    const evalAt = (x) => modField(this.secret + modField(slope * BigInt(x)));
-    this.shares = {
-      BUYER: { x: 1n, y: evalAt(1) },
-      SELLER: { x: 2n, y: evalAt(2) },
-      CHOSEN_ARBITER: { x: 3n, y: evalAt(3) }
-    };
-  }
-
-  newNonce(role) {
-    const b = new Uint8Array(8);
-    globalThis.crypto.getRandomValues(b);
-    return { id: `${this.tradeId}:${role}:${bytesToHex(b)}`, burned: false };
-  }
-
-  signShare({ role, nonce, txHash }) {
-    if (!this.shares[role]) throw new Error(`UNKNOWN_ROLE: ${role}`);
-    if (nonce.burned || this.burnedNonces.has(nonce.id)) {
-      throw new Error("ROS_NONCE_ALREADY_BURNED");
-    }
-    nonce.burned = true;
-    this.burnedNonces.add(nonce.id);
-    return { role, txHash, point: this.shares[role] };
-  }
-
-  combine(bundles) {
-    const uniq = new Map();
-    for (const b of bundles) uniq.set(b.point.x.toString(), b.point);
-    const pts = [...uniq.values()];
-    let rec = 0n;
-    for (let i = 0; i < pts.length; i++) {
-      let [num, den] = [1n, 1n];
-      for (let j = 0; j < pts.length; j++) {
-        if (i === j) continue;
-        num = modField(num * modField(-pts[j].x));
-        den = modField(den * modField(pts[i].x - pts[j].x));
-      }
-      rec = modField(rec + modField(pts[i].y * modField(num * modInvField(den))));
-    }
-    return {
-      valid: rec === this.secret,
-      signers: pts.length,
-      threshold: 2,
-      total: 3,
-      arbiterInvolved: bundles.some((b) => b.role === "CHOSEN_ARBITER")
-    };
-  }
-}
-
-// Progressive non-day-1 privacy warnings.
 export function evaluateDelayedPrivacyNudges({
   accountAgeHours = 0,
   completedTrades = 0,
@@ -418,4 +325,80 @@ export function evaluateDelayedPrivacyNudges({
     nudges.push("WARN_MEMO_DELAYED");
   }
   return nudges;
+}
+
+
+export const TRADE_CONTRACT_FORMAT = "monerosouk-trade-contract-v1";
+export const TRADE_CONTRACT_FIELDS = [
+  "tradeId",
+  "offerEventId",
+  "buyerNostrPub",
+  "sellerNostrPub",
+  "arbiterNostrPub",
+  "buyerRoomPubHex",
+  "sellerRoomPubHex",
+  "buyerPayoutAddress",
+  "sellerRefundAddress",
+  "amountAtomic",
+  "feeBps",
+  "protocolFeeAddress",
+  "arbiterFeeAddress",
+  "paymentWindowSec"
+];
+
+function canonicalContract(input) {
+  if (!input || typeof input !== "object") throw new Error("BAD_TRADE_CONTRACT");
+  const out = {};
+  for (const k of TRADE_CONTRACT_FIELDS) {
+    if (!(k in input)) throw new Error(`MISSING_CONTRACT_FIELD:${k}`);
+    out[k] = k === "feeBps" || k === "paymentWindowSec" ? Number(input[k]) : String(input[k]);
+  }
+  if (!out.tradeId || !out.offerEventId) throw new Error("BAD_TRADE_CONTRACT_ID");
+  for (const k of ["buyerNostrPub", "sellerNostrPub", "arbiterNostrPub", "buyerRoomPubHex", "sellerRoomPubHex"]) {
+    if (!/^[0-9a-f]{64}$/i.test(out[k])) throw new Error(`BAD_CONTRACT_KEY:${k}`);
+    out[k] = out[k].toLowerCase();
+  }
+  if (!isMainnetAddress(out.buyerPayoutAddress)) throw new Error("BAD_MAINNET_ADDRESS");
+  if (!isMainnetAddress(out.sellerRefundAddress)) throw new Error("BAD_MAINNET_ADDRESS");
+  if (!isMainnetAddress(out.protocolFeeAddress)) throw new Error("BAD_MAINNET_ADDRESS");
+  if (!isMainnetAddress(out.arbiterFeeAddress)) throw new Error("BAD_MAINNET_ADDRESS");
+  if (out.protocolFeeAddress !== MAINNET_FEE_ADDRESS) throw new Error("BAD_PROTOCOL_FEE_ADDRESS");
+  if (out.feeBps !== PROTOCOL_FEE_BPS_NUM) throw new Error("BAD_FEE_BPS");
+  if (!/^\d+$/.test(out.amountAtomic) || BigInt(out.amountAtomic) <= 0n) throw new Error("BAD_AMOUNT_ATOMIC");
+  enforceBetaTradeCap({ principalPiconero: BigInt(out.amountAtomic) });
+  if (!Number.isInteger(out.paymentWindowSec) || out.paymentWindowSec <= 0) throw new Error("BAD_PAYMENT_WINDOW");
+  return out;
+}
+
+export function canonicalTradeContract(input) {
+  return canonicalContract(input);
+}
+
+export async function tradeContractDigestHex(input) {
+  const c = canonicalContract(input);
+  return bytesToHex(await sha256(utf8Bytes(JSON.stringify(c))));
+}
+
+export async function signTradeContract({ contract, role, skHex, signer, auxHex = null }) {
+  if (role !== "buyer" && role !== "seller") throw new Error("BAD_CONTRACT_SIGNER_ROLE");
+  if (!/^[0-9a-f]{64}$/i.test(String(skHex || ""))) throw new Error("BAD_CONTRACT_SIGNER_KEY");
+  const digestHex = await tradeContractDigestHex(contract);
+  let aux = auxHex;
+  if (!aux) { aux = new Uint8Array(32); globalThis.crypto.getRandomValues(aux); aux = bytesToHex(aux); }
+  const out = await signer("BIP340_SIGN", { skHex, msgHex: digestHex, auxHex: aux });
+  return { digestHex, sigHex: out.sigHex };
+}
+
+export async function verifyTradeContract({ contract, signatures, signer }) {
+  const c = canonicalContract(contract);
+  const digestHex = await tradeContractDigestHex(c);
+  const buyerSig = signatures && (signatures.buyer || signatures.buyerSignature);
+  const sellerSig = signatures && (signatures.seller || signatures.sellerSignature);
+  if (!/^[0-9a-f]{128}$/i.test(String(buyerSig || ""))) throw new Error("MISSING_BUYER_CONTRACT_SIGNATURE");
+  if (!/^[0-9a-f]{128}$/i.test(String(sellerSig || ""))) throw new Error("MISSING_SELLER_CONTRACT_SIGNATURE");
+  const b = await signer("BIP340_VERIFY", { pubHex: c.buyerNostrPub, msgHex: digestHex, sigHex: buyerSig });
+  if (!b.valid) throw new Error("BAD_BUYER_CONTRACT_SIGNATURE");
+  const s = await signer("BIP340_VERIFY", { pubHex: c.sellerNostrPub, msgHex: digestHex, sigHex: sellerSig });
+  if (!s.valid) throw new Error("BAD_SELLER_CONTRACT_SIGNATURE");
+  return { contract: c, digestHex };
 }

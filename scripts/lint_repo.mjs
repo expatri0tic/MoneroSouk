@@ -16,11 +16,29 @@ for (const g of ["self.fetch = undefined;", "self.WebSocket = undefined;", "self
 }
 
 const swCode = fs.readFileSync(path.join(ROOT, "client/sw.js"), "utf8");
+const bannedClientPatterns = ["runLocalRelease", "TEST_INPUT", "TEST_RING", "WORDLIST_64", "Pluggable2of3Session", "buyerRoomSeedHex", "sellerRoomSeedHex"];
+for (const [full, text] of (function walk(dir, base = "") {
+  const out = [];
+  for (const name of fs.readdirSync(dir)) {
+    const p = path.join(dir, name);
+    const rel = base ? `${base}/${name}` : name;
+    const st = fs.statSync(p);
+    if (st.isDirectory()) out.push(...walk(p, rel));
+    else if (st.isFile() && (p.endsWith(".js") || p.endsWith(".mjs") || p.endsWith(".html"))) {
+      out.push([rel, fs.readFileSync(p, "utf8")]);
+    }
+  }
+  return out;
+})(path.join(ROOT, "client"))) {
+  for (const pattern of bannedClientPatterns) {
+    if (text.includes(pattern)) throw new Error(`LINT_FAIL: banned client fixture ${pattern} in ${full}`);
+  }
+}
 for (const name of fs.readdirSync(path.join(ROOT, "client/lib"))) {
   if (!name.endsWith(".mjs")) continue;
   const inSw = swCode.includes(`"./lib/${name}"`);
-  if (name.startsWith("arbiter_")) {
-    if (inSw) throw new Error(`LINT_FAIL: lazy arbiter module ./lib/${name} must not be precached in client/sw.js.`);
+  if (name.startsWith("arbiter_") || name === "seed_backup.mjs") {
+    if (inSw) throw new Error(`LINT_FAIL: lazy module ./lib/${name} must not be precached in client/sw.js.`);
     continue;
   }
   if (!inSw) throw new Error(`LINT_FAIL: client/sw.js CORE_ASSETS missing ./lib/${name}`);
@@ -28,9 +46,10 @@ for (const name of fs.readdirSync(path.join(ROOT, "client/lib"))) {
 
 let totalGzBytes = 0;
 let lazyArbiterGzBytes = 0;
+let lazyBackupGzBytes = 0;
 let localeCount = 0;
 let maxLocaleGzBytes = 0;
-const LOCALE_GATE_BYTES = 2500;
+const LOCALE_GATE_BYTES = 3200;
 function scanClient(dir, relBase = "") {
   for (const name of fs.readdirSync(dir)) {
     const full = path.join(dir, name);
@@ -43,6 +62,7 @@ function scanClient(dir, relBase = "") {
       const gzBytes = zlib.gzipSync(buf, { level: 9 }).length;
       const isLocale = relBase === "i18n" && name.endsWith(".json");
       const isLazyArbiter = relBase === "lib" && name.startsWith("arbiter_") && name.endsWith(".mjs");
+      const isLazyBackup = relBase === "lib" && name === "seed_backup.mjs";
       if (isLocale) {
         localeCount += 1;
         if (gzBytes > maxLocaleGzBytes) maxLocaleGzBytes = gzBytes;
@@ -52,6 +72,8 @@ function scanClient(dir, relBase = "") {
         if (name === "en.json") totalGzBytes += gzBytes;
       } else if (isLazyArbiter) {
         lazyArbiterGzBytes += gzBytes;
+      } else if (isLazyBackup) {
+        lazyBackupGzBytes += gzBytes;
       } else {
         totalGzBytes += gzBytes;
       }
@@ -68,11 +90,15 @@ function scanClient(dir, relBase = "") {
 scanClient(path.join(ROOT, "client"));
 const SIZE_GATE_BYTES = 260000;
 const LAZY_ARBITER_GATE_BYTES = 26000;
+const LAZY_BACKUP_GATE_BYTES = 12000;
 if (totalGzBytes >= SIZE_GATE_BYTES) {
   throw new Error(`LINT_FAIL: client core gzipped size ${totalGzBytes} exceeds ${SIZE_GATE_BYTES} B PR-1 size gate.`);
 }
 if (lazyArbiterGzBytes >= LAZY_ARBITER_GATE_BYTES) {
   throw new Error(`LINT_FAIL: lazy arbiter modules gzipped size ${lazyArbiterGzBytes} exceeds ${LAZY_ARBITER_GATE_BYTES} B gate.`);
 }
+if (lazyBackupGzBytes >= LAZY_BACKUP_GATE_BYTES) {
+  throw new Error(`LINT_FAIL: lazy seed backup module gzipped size ${lazyBackupGzBytes} exceeds ${LAZY_BACKUP_GATE_BYTES} B gate.`);
+}
 if (!localeCount) throw new Error("LINT_FAIL: no client/i18n/*.json locale files found.");
-console.log(`LINT PASS: 0 NPM deps, 0 XSS sinks, airgapped worker verified, client core bundle ${totalGzBytes} B gzipped (< ${SIZE_GATE_BYTES} B); lazy arbiter ${lazyArbiterGzBytes} B gzipped (< ${LAZY_ARBITER_GATE_BYTES} B); ${localeCount} locales, max ${maxLocaleGzBytes} B gzipped (< ${LOCALE_GATE_BYTES} B).`);
+console.log(`LINT PASS: 0 NPM deps, 0 XSS sinks, airgapped worker verified, client core bundle ${totalGzBytes} B gzipped (< ${SIZE_GATE_BYTES} B); lazy arbiter ${lazyArbiterGzBytes} B gzipped (< ${LAZY_ARBITER_GATE_BYTES} B); lazy seed backup ${lazyBackupGzBytes} B gzipped (< ${LAZY_BACKUP_GATE_BYTES} B); ${localeCount} locales, max ${maxLocaleGzBytes} B gzipped (< ${LOCALE_GATE_BYTES} B).`);

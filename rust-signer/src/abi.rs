@@ -54,6 +54,8 @@ use crate::{
   commit_poly, ctx_msg, eval_poly, make_pok, p, scalar_bytes, shared_view_scalar, verify_id_sig,
   verify_pok, verify_share, IdSig, IdentityKey, Pok,
 };
+use crate::crypto;
+use crate::live_input;
 
 pub const ABI_VERSION: u32 = 6;
 
@@ -1408,88 +1410,6 @@ pub extern "C" fn xmr_view_scalar(pub_ptr: u32, pub_len: u32, out_ptr: u32, out_
 }
 
 #[no_mangle]
-pub extern "C" fn xmr_sign_preprocess(
-  keys_ptr: u32,
-  keys_len: u32,
-  ring_ptr: u32,
-  ring_len: u32,
-  real_index: u32,
-  mask_ptr: u32,
-  mask_len: u32,
-  amount: u64,
-  pseudo_ptr: u32,
-  pseudo_len: u32,
-  msg_ptr: u32,
-  msg_len: u32,
-  seed_ptr: u32,
-  seed_len: u32,
-  out_ptr: u32,
-  out_len: u32,
-) -> i32 {
-  emit(
-    sign_preprocess(
-      slice(keys_ptr, keys_len),
-      slice(ring_ptr, ring_len),
-      real_index,
-      slice(mask_ptr, mask_len),
-      amount,
-      slice(pseudo_ptr, pseudo_len),
-      slice(msg_ptr, msg_len),
-      slice(seed_ptr, seed_len),
-    ),
-    out_ptr,
-    out_len,
-  )
-}
-
-#[no_mangle]
-pub extern "C" fn xmr_sign_share(
-  handle: u32,
-  others_ptr: u32,
-  others_len: u32,
-  msg_ptr: u32,
-  msg_len: u32,
-  out_ptr: u32,
-  out_len: u32,
-) -> i32 {
-  emit(
-    sign_share(handle, slice(others_ptr, others_len), slice(msg_ptr, msg_len)),
-    out_ptr,
-    out_len,
-  )
-}
-
-/// Synthetic signing inputs for the local trade-room integration test and the
-/// in-browser demo: a valid 16-member ring around `group_pub` at `RING_INDEX`,
-/// plus the matching input mask, pseudo-out point and message hash.
-///
-/// Output: `u32 count | count*(u64 pos | key 32 | commitment 32) | mask 32
-///          | pseudo 32 | msg 32`.
-///
-/// Test/demo only. A real spend must take ring members from chain `get_outs`.
-#[no_mangle]
-pub extern "C" fn xmr_test_ring(
-  group_ptr: u32,
-  group_len: u32,
-  seed: u64,
-  out_ptr: u32,
-  out_len: u32,
-) -> i32 {
-  emit(test_ring(slice(group_ptr, group_len), seed), out_ptr, out_len)
-}
-
-#[no_mangle]
-pub extern "C" fn xmr_sign_complete(
-  handle: u32,
-  shares_ptr: u32,
-  shares_len: u32,
-  out_ptr: u32,
-  out_len: u32,
-) -> i32 {
-  emit(sign_complete(handle, slice(shares_ptr, shares_len)), out_ptr, out_len)
-}
-
-#[no_mangle]
 pub extern "C" fn xmr_encode_address(
   net: u32,
   spend_ptr: u32,
@@ -1543,17 +1463,6 @@ pub extern "C" fn xmr_build_tx(
     out_ptr,
     out_len,
   )
-}
-
-#[no_mangle]
-pub extern "C" fn xmr_test_input(
-  group_ptr: u32,
-  group_len: u32,
-  seed: u64,
-  out_ptr: u32,
-  out_len: u32,
-) -> i32 {
-  emit(test_input(slice(group_ptr, group_len), seed), out_ptr, out_len)
 }
 
 #[no_mangle]
@@ -1657,5 +1566,70 @@ pub extern "C" fn xmr_secp_ecdh(
     out_ptr,
     out_len,
   )
+}
+
+// ---------------------------------------------------------------------------
+// Rust crypto bridge + live deposit input
+// ---------------------------------------------------------------------------
+
+#[no_mangle]
+pub extern "C" fn xmr_ed25519_pub(seed_ptr: u32, seed_len: u32, out: u32, cap: u32) -> i32 {
+  emit(crypto::ed25519_pub(slice(seed_ptr, seed_len)).map(|v| v.to_vec()), out, cap)
+}
+#[no_mangle]
+pub extern "C" fn xmr_ed25519_sign(seed_ptr: u32, seed_len: u32, msg_ptr: u32, msg_len: u32, out: u32, cap: u32) -> i32 {
+  emit(crypto::ed25519_sign(slice(seed_ptr, seed_len), slice(msg_ptr, msg_len)).map(|v| v.to_vec()), out, cap)
+}
+#[no_mangle]
+pub extern "C" fn xmr_ed25519_verify(pub_ptr: u32, pub_len: u32, msg_ptr: u32, msg_len: u32, sig_ptr: u32, sig_len: u32) -> i32 {
+  match crypto::ed25519_verify(slice(pub_ptr, pub_len), slice(msg_ptr, msg_len), slice(sig_ptr, sig_len)) {
+    Ok(true) => 1,
+    Ok(false) => 0,
+    Err(e) => e,
+  }
+}
+#[no_mangle]
+pub extern "C" fn xmr_ed25519_scalar_to_point(s_ptr: u32, s_len: u32, out: u32, cap: u32) -> i32 {
+  emit(crypto::ed25519_scalar_to_point(slice(s_ptr, s_len)).map(|v| v.to_vec()), out, cap)
+}
+#[no_mangle]
+pub extern "C" fn xmr_ed25519_scalar_reduce(s_ptr: u32, s_len: u32, out: u32, cap: u32) -> i32 {
+  emit(crypto::ed25519_scalar_reduce(slice(s_ptr, s_len)).map(|v| v.to_vec()), out, cap)
+}
+#[no_mangle]
+pub extern "C" fn xmr_ed25519_point_scalar_mul(p_ptr: u32, p_len: u32, s_ptr: u32, s_len: u32, out: u32, cap: u32) -> i32 {
+  emit(crypto::ed25519_point_scalar_mul(slice(p_ptr, p_len), slice(s_ptr, s_len)).map(|v| v.to_vec()), out, cap)
+}
+#[no_mangle]
+pub extern "C" fn xmr_ed25519_point_add(a_ptr: u32, a_len: u32, b_ptr: u32, b_len: u32, out: u32, cap: u32) -> i32 {
+  emit(crypto::ed25519_point_add(slice(a_ptr, a_len), slice(b_ptr, b_len)).map(|v| v.to_vec()), out, cap)
+}
+#[no_mangle]
+pub extern "C" fn xmr_keccak256(in_ptr: u32, in_len: u32, out: u32, cap: u32) -> i32 {
+  emit(Ok(crypto::keccak256(slice(in_ptr, in_len)).to_vec()), out, cap)
+}
+#[no_mangle]
+pub extern "C" fn xmr_nip44_conversation_key(shared_ptr: u32, shared_len: u32, out: u32, cap: u32) -> i32 {
+  emit(crypto::nip44_conversation_key(slice(shared_ptr, shared_len)).map(|v| v.to_vec()), out, cap)
+}
+#[no_mangle]
+pub extern "C" fn xmr_nip44_message_keys(ck_ptr: u32, ck_len: u32, nonce_ptr: u32, nonce_len: u32, out: u32, cap: u32) -> i32 {
+  emit(crypto::nip44_message_keys(slice(ck_ptr, ck_len), slice(nonce_ptr, nonce_len)), out, cap)
+}
+#[no_mangle]
+pub extern "C" fn xmr_nip44_encrypt(pt_ptr: u32, pt_len: u32, ck_ptr: u32, ck_len: u32, nonce_ptr: u32, nonce_len: u32, out: u32, cap: u32) -> i32 {
+  emit(crypto::nip44_encrypt(slice(pt_ptr, pt_len), slice(ck_ptr, ck_len), slice(nonce_ptr, nonce_len)), out, cap)
+}
+#[no_mangle]
+pub extern "C" fn xmr_nip44_decrypt(payload_ptr: u32, payload_len: u32, ck_ptr: u32, ck_len: u32, out: u32, cap: u32) -> i32 {
+  emit(crypto::nip44_decrypt(slice(payload_ptr, payload_len), slice(ck_ptr, ck_len)), out, cap)
+}
+#[no_mangle]
+pub extern "C" fn xmr_monero_derive_output_key(tx_pub_ptr: u32, tx_pub_len: u32, view_ptr: u32, view_len: u32, spend_ptr: u32, spend_len: u32, output_index: u32, out: u32, cap: u32) -> i32 {
+  emit(crypto::derive_output_key(slice(tx_pub_ptr, tx_pub_len), slice(view_ptr, view_len), slice(spend_ptr, spend_len), output_index).map(|v| v.to_vec()), out, cap)
+}
+#[no_mangle]
+pub extern "C" fn xmr_build_live_input(tx_ptr: u32, tx_len: u32, view_ptr: u32, view_len: u32, spend_ptr: u32, spend_len: u32, ring_ptr: u32, ring_len: u32, out: u32, cap: u32) -> i32 {
+  emit(live_input::build_live_input(slice(tx_ptr, tx_len), slice(view_ptr, view_len), slice(spend_ptr, spend_len), slice(ring_ptr, ring_len)), out, cap)
 }
 

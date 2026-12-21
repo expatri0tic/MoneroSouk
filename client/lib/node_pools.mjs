@@ -1,6 +1,3 @@
-// Curated community mainnet node pools.
-// Zero owner/homelab nodes. Lookup Set A and Broadcast Set B are separate
-// hosts/operators and must stay disjoint.
 import { assertDisjointNodeSets } from "./rpc_guard.mjs";
 
 export const CLEARNET_NODE_SETS = Object.freeze({
@@ -41,7 +38,6 @@ export const CLEARNET_NODE_SETS = Object.freeze({
 });
 
 export const TOR_NODE_SETS = Object.freeze({
-  // No verified mainnet .onion nodes yet; Tor Browser uses the clearnet pools over Tor.
   lookup: CLEARNET_NODE_SETS.lookup,
   broadcast: CLEARNET_NODE_SETS.broadcast
 });

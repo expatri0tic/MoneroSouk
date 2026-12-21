@@ -1,23 +1,21 @@
 # MoneroSouk fee addresses
 
-Protocol fee: **50 bps (0.50%)**, taker pays, 0% maker; mandatory on every matched trade.
+Protocol fee: **50 bps (0.50%)**, taker pays, 0% maker; mandatory on every matched trade. Disputed trades route that same full 50 bps directly to the arbiter fee address.
 
-## Active beta (stagenet, net=1)
-
-```
-54SYHiF6rYd6ZxrxBFzobgXRVWeMvwCXvdPREvGNb6X5N5LrYdBM2mSJhzPo9SR2VzXPJPRv1wBsu8AbZFAfc8wQNqC78Et
-```
-
-Source of truth: `client/lib/protocol.mjs` → `STAGENET_FEE_ADDRESS`,
-`PROTOCOL_FEE_ADDRESS`.
-
-## Reserved for mainnet go-live (net=0)
+## Active Mainnet Beta (v0.2.0-beta.3+, net=0)
 
 ```
 85EV6M5kTmkBpaSctZuGVcZ429VcJvgvAYsMaVchp4PLZTSxPF8VXir1QjcuwPWp8Y74vVtQH9h4bLQUWef2dQJsCXxLM4f
 ```
 
-Source of truth: `client/lib/protocol.mjs` → `MAINNET_FEE_ADDRESS`.
+Source of truth: `client/lib/protocol.mjs` → `MAINNET_FEE_ADDRESS`,
+`PROTOCOL_FEE_ADDRESS` (`PROTOCOL_FEE_ADDRESS = MAINNET_FEE_ADDRESS`).
 
-Mainnet switch requires: change `PROTOCOL_FEE_ADDRESS` to `MAINNET_FEE_ADDRESS`,
-switch app network/build to mainnet, rebuild wasm, and reopen audit.
+## Historical: Stagenet fee address (v0.1.0-beta.1, net=1)
+
+```
+54SYHiF6rYd6ZxrxBFzobgXRVWeMvwCXvdPREvGNb6X5N5LrYdBM2mSJhzPo9SR2VzXPJPRv1wBsu8AbZFAfc8wQNqC78Et
+```
+
+Kept in `client/lib/protocol.mjs` as `STAGENET_FEE_ADDRESS` only for legacy tests and
+historical reference. It is not active for Mainnet Beta.

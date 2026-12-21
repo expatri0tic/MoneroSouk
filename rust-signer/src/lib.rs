@@ -7,7 +7,9 @@
 //! returns UNSUPPORTED; WebCrypto seeds are injected by vault-worker.js.
 
 pub mod abi;
+pub mod crypto;
 pub mod decoys;
+pub mod live_input;
 
 use std::collections::HashMap;
 

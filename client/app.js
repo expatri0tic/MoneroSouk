@@ -1,4 +1,3 @@
-// Zero-dependency mobile controller: strict textContent, IndexedDB-resumable.
 import {
   PICONERO,
   fmtXmr12,
@@ -34,6 +33,7 @@ import { evaluateArbiterOnboarding } from "./lib/badges.mjs";
 import { formatFiatVerificationCode } from "./lib/receipt.mjs";
 import { getPriceOracle, rateForCurrency } from "./lib/price_oracle.mjs";
 import { assertDisjointNodeSets } from "./lib/rpc_guard.mjs";
+import { prepareLiveDepositInput, broadcastSignedTx } from "./lib/chain_sync.mjs";
 import { nodeSetsForHost, parseNodeList } from "./lib/node_pools.mjs";
 import { CrashSafeJournal } from "./lib/storage_idb.mjs";
 import {
@@ -41,6 +41,7 @@ import {
 } from "./lib/trade_room.mjs";
 import { watermarkAndCompressReceiptImage } from "./lib/watermark.mjs";
 import { bytesToHex } from "./lib/ed25519.mjs";
+import { ensureSignerAbi } from "./lib/wasm_signer_runtime.mjs";
 import { applyDocumentDirection } from "./lib/rtl.mjs";
 
 try {
@@ -211,7 +212,6 @@ function renderWasmStatus(st) {
   }
 }
 
-// Main thread fetches wasm bytes; worker has fetch deleted and runs self-test.
 async function initSignerWasm() {
   if (typeof WebAssembly === "undefined") {
     $("out-wasm").textContent = "WebAssembly is disabled. Enable it (or use Standard Tor Browser security) to use the signer.";
@@ -499,10 +499,19 @@ function renderRoom(rec) {
     }
   }
 
+  const dkgDone = Boolean(rec.ceremony && rec.ceremony.depositReady && rec.ceremony.depositAddress);
+  const awaitDeposit = rec.state === "AWAITING_ONCHAIN_DEPOSIT";
   const canReceipt = ["DEPOSIT_LOCKED_10_CONFS", "FIAT_MARKED_SENT", "DISPUTED"].includes(rec.state);
   const canRelease = rec.state === "FIAT_MARKED_SENT" || rec.state === "DISPUTED";
   const isReceiver = rec.side === "MAKER_BUYS_XMR";
-  $("btn-conf").classList.toggle("hidden", rec.state !== "AWAITING_ONCHAIN_DEPOSIT");
+  if ($("room-handshake")) {
+    $("room-handshake").classList.toggle("hidden", dkgDone || !awaitDeposit);
+    if ($("out-handshake") && rec.outboundPacket) {
+      $("out-handshake").textContent = JSON.stringify(rec.outboundPacket, null, 2);
+    }
+  }
+  if ($("wrap-deposit-txid")) $("wrap-deposit-txid").classList.toggle("hidden", !dkgDone || !awaitDeposit);
+  $("btn-conf").classList.toggle("hidden", !dkgDone || !awaitDeposit);
   $("btn-paid").classList.toggle("hidden", rec.state !== "DEPOSIT_LOCKED_10_CONFS");
   $("wrap-receipt").classList.toggle("hidden", !canReceipt);
   $("btn-receipt-code").classList.toggle("hidden", !(isReceiver && canReceipt));
@@ -596,6 +605,7 @@ $("btn-start").onclick = async () => {
       winMins: catalog.tiers[rail.tier].defaultWindowMinutes,
       arbiterId: arbiter.id,
       arbiterPubHex: arbiter.pubHex,
+      arbiterFeeAddress: arbiter.feeAddress || PROTOCOL_FEE_ADDRESS,
       side,
       tipBps,
       principalPiconero: piconero,
@@ -607,25 +617,25 @@ $("btn-start").onclick = async () => {
       receiveAddress,
       buyerAddress: localRole === ROLE_INDEX.BUYER ? receiveAddress : "",
       sellerAddress: localRole === ROLE_INDEX.SELLER ? receiveAddress : "",
-      // Fresh per-trade room key, separate from the persistent reputation key.
-      ephemeralRoomSeedHex: deriveTwoKeyIdentitySplit().ephemeralTradeRoomSeedHex,
+      localRoomSeedHex: deriveTwoKeyIdentitySplit().ephemeralTradeRoomSeedHex,
       state: "AWAITING_ONCHAIN_DEPOSIT",
       banner: null
     };
 
-    // First pass: tab is one role; peer room keys arrive after OFFER_ACCEPTED.
     activeTrade.ceremony = {
       role: side === "MAKER_SELLS_XMR" ? "BUYER" : "SELLER",
       roleIndex: localRole,
       state: "OFFER_ACCEPTED",
+      depositReady: false,
       peers: []
     };
 
     try {
       const desk = await import("./lib/arbiter_desk.mjs");
-      await desk.prepareTradeRoom({ activeTrade, signer: ceremonySigner, relays: relayList() });
+      await desk.buildContractProposal({ activeTrade, nostrPubHex: nostrIdentityPubHex, signer: ceremonySigner });
+      activeTrade.banner = "Share your handshake packet with your counterparty. Deposit address unlocks after dual-signed contract + 3-party DKG.";
     } catch (err) {
-      activeTrade.banner = `Arbiter invite not sent: ${String(err && err.message ? err.message : err)}`;
+      activeTrade.banner = `Handshake setup failed: ${String(err && err.message ? err.message : err)}`;
     }
 
     await journal.saveCheckpoint(tradeId, activeTrade.state, activeTrade);
@@ -636,14 +646,79 @@ $("btn-start").onclick = async () => {
   }
 };
 
+async function signWorkerDigest(msgHex) {
+  const r = await callWorker("NOSTR_SIGN_DIGEST", { msgHex });
+  if (!r || !r.ok || !r.sigHex) throw new Error((r && r.error) || "NOSTR_SIGN_DIGEST_FAILED");
+  return r.sigHex;
+}
+
+if ($("btn-apply-packet")) {
+  $("btn-apply-packet").onclick = async () => {
+    try {
+      if (!activeTrade) throw new Error("NO_ACTIVE_TRADE");
+      const raw = ($("inp-peer-packet").value || "").trim();
+      if (!raw) throw new Error("PASTE_PEER_PACKET_REQUIRED");
+      const packet = JSON.parse(raw);
+      activeTrade.banner = "Co-signing contract and running 3-party DKG over live Nostr relays...";
+      renderRoom(activeTrade);
+      const desk = await import("./lib/arbiter_desk.mjs");
+      const res = await desk.completeAndRunLiveDkg({
+        activeTrade,
+        packet,
+        nostrPubHex: nostrIdentityPubHex,
+        signDigest: signWorkerDigest,
+        signer: ceremonySigner,
+        relays: relayList()
+      });
+      if (res.status === "AWAITING_COUNTERPARTY_COSIGN") {
+        activeTrade.banner = "Contract half-signed. Send the updated JSON above back to your counterparty to finish co-signing and start DKG.";
+      } else {
+        activeTrade.banner = `3-party DKG finalized. Fund mainnet deposit address: ${res.ceremony.depositAddress}`;
+      }
+      $("inp-peer-packet").value = "";
+      await journal.saveCheckpoint(activeTrade.tradeId, activeTrade.state, activeTrade);
+      renderRoom(activeTrade);
+    } catch (err) {
+      alert(`Contract / DKG failed: ${String(err && err.message ? err.message : err)}`);
+      renderRoom(activeTrade);
+    }
+  };
+}
+
 $("btn-conf").onclick = async () => {
-  activatePaymentWindow(activeTrade, Math.floor(Date.now() / 1000), activeTrade.winMins);
-  const memoPart = activeTrade.jitter.memoCode
-    ? `Reference Code: [${activeTrade.jitter.memoCode}]`
-    : "No memo needed (verify via native receipt ID)";
-  activeTrade.banner = `Send EXACT ${activeTrade.jitter.exactAmountToSend} ${activeTrade.code} via ${activeTrade.rail.name} | ${memoPart}`;
-  await journal.saveCheckpoint(activeTrade.tradeId, activeTrade.state, activeTrade);
-  renderRoom(activeTrade);
+  try {
+    if (!activeTrade || !activeTrade.ceremony || !activeTrade.ceremony.depositReady) {
+      throw new Error("DKG_NOT_FINALIZED");
+    }
+    const txid = ($("inp-deposit-txid") ? $("inp-deposit-txid").value : "").trim().toLowerCase();
+    if (!/^[0-9a-f]{64}$/.test(txid)) throw new Error("ENTER_64_HEX_DEPOSIT_TXID");
+    activeTrade.banner = "Verifying 10/10 mainnet confirmations and building 16-member RingCT input via Lookup Set A...";
+    renderRoom(activeTrade);
+    const live = await prepareLiveDepositInput({
+      txid,
+      viewScalarHex: activeTrade.ceremony.viewScalarHex,
+      spendPubHex: activeTrade.ceremony.groupPubHex,
+      groupPubHex: activeTrade.ceremony.groupPubHex,
+      lookupNodes: parseNodeList($("adv-node-a").value),
+      requiredAtomic: activeTrade.split.depositRequiredPiconero,
+      minConfirmations: 10,
+      signer: ceremonySigner
+    });
+    activeTrade.depositTxid = live.txid;
+    activeTrade.depositInputsHex = live.inputsHex;
+    activeTrade.depositAmountAtomic = live.amountAtomic;
+    activeTrade.depositConfirmations = live.confirmations;
+    activatePaymentWindow(activeTrade, Math.floor(Date.now() / 1000), activeTrade.winMins);
+    const memoPart = activeTrade.jitter.memoCode
+      ? `Reference Code: [${activeTrade.jitter.memoCode}]`
+      : "No memo needed (verify via native receipt ID)";
+    activeTrade.banner = `Deposit verified (${live.confirmations} confs, ${fmtXmr12(BigInt(live.amountAtomic))} XMR). Send EXACT ${activeTrade.jitter.exactAmountToSend} ${activeTrade.code} via ${activeTrade.rail.name} | ${memoPart}`;
+    await journal.saveCheckpoint(activeTrade.tradeId, activeTrade.state, activeTrade);
+    renderRoom(activeTrade);
+  } catch (err) {
+    alert(`Deposit verification failed: ${String(err && err.message ? err.message : err)}`);
+    renderRoom(activeTrade);
+  }
 };
 
 $("inp-receipt").onchange = async (ev) => {
@@ -706,15 +781,22 @@ $("btn-release").onclick = async () => {
     renderRoom(activeTrade);
     const t0 = Date.now();
     const desk = await import("./lib/arbiter_desk.mjs");
-    const res = await desk.runLocalRelease({
+    const res = await desk.runRelease({
       activeTrade,
       signer: ceremonySigner,
       relays: relayList(),
       onPayoutReview: payoutReview
     });
-    if (!res.groupPubsAgree || !res.txidAgree || !res.depositAddressesAgree) {
-      return alert("2-of-3 ceremony produced mismatched groups or txids");
+    if (!res || !res.txidHex || !res.txHex) {
+      return alert("2-of-3 ceremony did not produce a signed transaction");
     }
+    const bc = await broadcastSignedTx({
+      txHex: res.txHex,
+      txid: res.txidHex,
+      broadcastNodes: parseNodeList($("adv-node-b").value),
+      verifyNodes: parseNodeList($("adv-node-a").value),
+      isOnion: isOnionHost
+    });
     activeTrade.ceremony = {
       ...(activeTrade.ceremony || {}),
       state: "TX_SIGNED",
@@ -725,10 +807,10 @@ $("btn-release").onclick = async () => {
       minerFee: res.minerFee,
       txKeyHex: (res.txKeys && res.txKeys[0]) || null,
       ms: Date.now() - t0,
-      note: `Remote Slot #3 ceremony over synthetic ring (${Date.now() - t0} ms). Not broadcastable: needs chain get_outs + a local scan for live inputs.`
+      note: `Broadcast via ${bc.broadcastNode} (${bc.mode}, ${Date.now() - t0} ms).`
     };
     activeTrade.state = "RELEASED_2_OF_3";
-    activeTrade.banner = `2-of-3 signed tx assembled: ${res.txBytes} B, txid ${res.txidHex.slice(0, 16)}..., ${Date.now() - t0} ms. Real broadcast still needs chain-supplied inputs.`;
+    activeTrade.banner = `2-of-3 tx broadcast (${bc.mode}): ${res.txBytes} B, txid ${res.txidHex.slice(0, 16)}... via ${bc.broadcastNode}.`;
     settledTradesCount += 1;
     lsSet("xmr_settled_count", String(settledTradesCount));
     await journal.saveCheckpoint(activeTrade.tradeId, "CLOSED", activeTrade);
@@ -805,7 +887,6 @@ $("btn-dispute").onclick = async () => {
     const payoutOut = activeTrade.split.outputs.find((o) => o.role === "BUYER_RECIPIENT" || o.role === "MAKER_RECIPIENT");
     if (!payoutOut) throw new Error("MISSING_RECIPIENT_ADDRESS");
     const arb = findArbiter(activeTrade.arbiterId);
-    // Beta protocol fee uses the reserved mainnet fee address.
     const arbiterFeeAddress = (arb && arb.feeAddress) || PROTOCOL_FEE_ADDRESS;
     activeTrade.split = computeArbiterDisputeSplit({
       side: activeTrade.side,
@@ -820,7 +901,7 @@ $("btn-dispute").onclick = async () => {
     await journal.saveCheckpoint(activeTrade.tradeId, activeTrade.state, activeTrade);
     try {
       const desk = await import("./lib/arbiter_desk.mjs");
-      await desk.sendDisputeTicket({ activeTrade, signer: ceremonySigner, relays: relayList() });
+      await desk.sendDisputeTicket({ activeTrade, signer: ceremonySigner, relays: relayList(), signDigest: signWorkerDigest });
     } catch (err) {
       activeTrade.banner += ` Ticket send failed: ${String(err && err.message ? err.message : err)}`;
     }
@@ -894,9 +975,27 @@ $("btn-arbiter-profile").onclick = async () => {
 $("btn-reveal-words").onclick = async () => {
   const res = await callWorker("EXPORT_BACKUP");
   if (res.ok) {
+    const { seedHexToMnemonic } = await import("./lib/seed_backup.mjs");
+    const mnemonic = await seedHexToMnemonic(res.seedHex);
     lsSet("xmr_seed_backed_up", "1");
-    $("box-words").textContent = `12 Words: ${res.recoveryWords12}\nPublic ID: ${res.repPubHex}`;
+    $("box-words").textContent = `24 Words: ${mnemonic}\nPublic ID: ${res.repPubHex}`;
     $("box-words").classList.toggle("hidden");
+  }
+};
+
+$("btn-restore-seed").onclick = async () => {
+  try {
+    const { mnemonicToSeedHex } = await import("./lib/seed_backup.mjs");
+    const seedHex = await mnemonicToSeedHex($("inp-restore-words").value);
+    const res = await callWorker("RESTORE_SEED", { seedHex });
+    if (!res.ok) throw new Error(res.error || "RESTORE_FAILED");
+    await loadNostrIdentity();
+    $("box-words").textContent = `Restored Vault: ${res.repPubHex}\nVault Fingerprint: ${res.vaultFingerprint}`;
+    $("box-words").classList.remove("hidden");
+    $("inp-restore-words").value = "";
+  } catch (err) {
+    $("box-words").textContent = `Restore failed: ${String(err && err.message ? err.message : err)}`;
+    $("box-words").classList.remove("hidden");
   }
 };
 
@@ -945,7 +1044,6 @@ async function loadArbiterDirectory() {
     arbiterDirectory = profiles;
     syncTakeCurrency();
   } catch (_) {
-    // keep the temporary default arbiter when relays are unreachable
   } finally {
     client.close();
   }
@@ -969,6 +1067,28 @@ async function openArbiterRoute() {
     },
     relays: relayList,
     t: (key, fallback) => strings[key] || fallback || key,
+    verifyDeposit: async ({ trade, contract, ticket }) => {
+      const txid = String(ticket.depositTxid || "").trim().toLowerCase();
+      if (!/^[0-9a-f]{64}$/.test(txid)) throw new Error("DISPUTE_DEPOSIT_TXID_REQUIRED");
+      const live = await prepareLiveDepositInput({
+        txid,
+        viewScalarHex: trade.ceremony.viewScalarHex,
+        spendPubHex: trade.ceremony.groupPubHex,
+        groupPubHex: trade.ceremony.groupPubHex,
+        lookupNodes: parseNodeList($("adv-node-a").value),
+        requiredAtomic: BigInt(contract.amountAtomic),
+        minConfirmations: 10,
+        signer: ceremonySigner
+      });
+      return { ...live, contractDigestHex: trade.contractDigestHex };
+    },
+    broadcastTx: ({ txHex, txid }) => broadcastSignedTx({
+      txHex,
+      txid,
+      broadcastNodes: parseNodeList($("adv-node-b").value),
+      verifyNodes: parseNodeList($("adv-node-a").value),
+      isOnion: isOnionHost
+    }),
     onPublished: () => { void loadArbiterDirectory(); }
   });
 }
@@ -976,6 +1096,7 @@ async function openArbiterRoute() {
 async function bootApp() {
   if (appBooted) return;
   appBooted = true;
+  await ensureSignerAbi();
   await initSignerWasm();
   await loadNostrIdentity();
   void loadArbiterDirectory();

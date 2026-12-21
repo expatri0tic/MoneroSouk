@@ -9,6 +9,11 @@ cargo build --release --target wasm32-unknown-unknown
 
 WASM_OUT="target/wasm32-unknown-unknown/release/xmr_counter_wasm_signer.wasm"
 
+if command -v wasm-opt >/dev/null 2>&1; then
+  wasm-opt --all-features -Oz --strip-debug --strip-producers "$WASM_OUT" -o "$WASM_OUT.opt"
+  mv "$WASM_OUT.opt" "$WASM_OUT"
+fi
+
 if strings "$WASM_OUT" | grep -iE "home/|users/|hermes|ct102" >/dev/null; then
   echo "ERROR: Local path leak detected in compiled WASM binary!" >&2
   exit 1

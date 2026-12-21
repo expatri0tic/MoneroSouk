@@ -7,7 +7,9 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self' wss: ws: https: http:; img-src 'self' data: blob:; object-src 'none'; base-uri 'none';" />
   <title>MoneroSouk</title>
   <link rel="manifest" href="./manifest.webmanifest" />
-  <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+  <link rel="icon" type="image/png" sizes="32x32" href="../assets/favicon.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="../assets/emblem-192.png" />
+  <link rel="apple-touch-icon" href="../assets/emblem-192.png" />
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
@@ -126,7 +128,16 @@
       </label>
       <button id="btn-receipt-code" class="btn-ghost small hidden" type="button">Generate Receiver Fiat Code</button>
 
-      <button id="btn-conf" class="btn-primary" type="button">1. Verify 10/10 Deposit Confs</button>
+      <div id="room-handshake" class="fld hidden">
+        <strong>Step 0: Dual-Signed Trade Contract &amp; 3-Party DKG</strong>
+        <pre id="out-handshake" class="summary mono break-all" dir="ltr"></pre>
+        <textarea id="inp-peer-packet" rows="4" dir="ltr" placeholder="Paste counterparty contract proposal or dual-signed contract JSON" spellcheck="false"></textarea>
+        <button id="btn-apply-packet" class="btn-primary" type="button">Co-Sign Contract &amp; Run 3-Party DKG</button>
+      </div>
+      <label id="wrap-deposit-txid" class="fld hidden">Mainnet Deposit TXID (10+ confirmations)
+        <input id="inp-deposit-txid" type="text" dir="ltr" placeholder="64-hex mainnet deposit txid" spellcheck="false" />
+      </label>
+      <button id="btn-conf" class="btn-primary hidden" type="button">1. Verify 10/10 Deposit Confs</button>
       <button id="btn-paid" class="btn-primary hidden" type="button">2. I Have Paid (Lock Cancel)</button>
       <button id="btn-dispute" class="btn-ghost hidden" type="button">Open Dispute (Arbiter 0.50%)</button>
       <button id="btn-release" class="btn-primary hidden" type="button">3. Co-Sign 2-of-3 Release</button>
@@ -223,8 +234,12 @@
         <div><span>Signer (monero_2of3.wasm)</span><strong id="out-wasm">loading...</strong></div>
       </div>
 
-      <button id="btn-reveal-words" class="btn-ghost" type="button">Show 12-Word Recovery Backup</button>
+      <button id="btn-reveal-words" class="btn-ghost" type="button">Show 24-Word Recovery Backup</button>
       <pre id="box-words" class="summary mono hidden" dir="ltr"></pre>
+      <label class="fld"><span id="t-restore-seed">Restore Vault Seed (24-word BIP-39 phrase)</span>
+        <textarea id="inp-restore-words" rows="2" dir="ltr" spellcheck="false" placeholder="word1 word2 ... word24"></textarea>
+      </label>
+      <button id="btn-restore-seed" class="btn-ghost" type="button">Restore Vault Seed</button>
     </section>
 
     <!-- ARBITER PORTAL: LAZY-LOADED ON #arbiter -->

@@ -1,4 +1,3 @@
-// Zero-dependency market oracle: XMR/USD median from 3 feeds + USD/FX fallback.
 export const ORACLE_CACHE_MS = 120_000;
 export const PRICE_BAND_BPS = 500;
 export const PRICE_ENDPOINTS = Object.freeze({

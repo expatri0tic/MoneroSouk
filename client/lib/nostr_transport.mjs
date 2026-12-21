@@ -1,9 +1,3 @@
-// Minimal native WebSocket Nostr relay transport (zero NPM).
-// Supports REQ / EVENT / EOSE / OK / NOTICE, per-relay reconnect with
-// exponential backoff, event-id deduplication, and partial relay failure.
-//
-// Clearnet and Tor defaults are deliberately separate. No owner/homelab
-// endpoints are listed here.
 import { sha256, bytesToHex, utf8Bytes } from "./ed25519.mjs";
 
 export const OFFER_NAMESPACE = "monerosouk-v1";
@@ -15,15 +9,18 @@ export const CLEARNET_RELAYS = [
   "wss://nos.lol",
   "wss://nostr.mom",
   "wss://relay.primal.net",
-  "wss://nostr.wine"
+  "wss://nostr.wine",
+  "wss://nostr.bitcoiner.social",
+  "wss://relay.snort.social"
 ];
 
-// Clearnet relays shared with Tor Browser (WSS over Tor circuits). Custom onion ws:// entries stay supported in the relay textarea.
 export const TOR_RELAYS = [
   "wss://relay.damus.io",
   "wss://nos.lol",
   "wss://relay.primal.net",
-  "wss://nostr.mom"
+  "wss://nostr.mom",
+  "wss://nostr.bitcoiner.social",
+  "wss://relay.snort.social"
 ];
 
 export function relayDefaultsForHost(hostname = "") {
@@ -170,7 +167,6 @@ export class NostrRelayClient {
     };
     ws.onmessage = (ev) => this._onMessage(state, ev && ev.data);
     ws.onerror = () => {
-      // onclose handles reconnect; just release waiters.
       this._releaseWaiters(state, false);
     };
     ws.onclose = () => {
@@ -233,7 +229,6 @@ export class NostrRelayClient {
         .then(() => sub.handler(msg[2]))
         .catch(() => {});
     } else if (type === "OK") {
-      // Relay acceptance acknowledgement: ["OK", eventId, true|false, message]
       this.okStatus.set(msg[1], { accepted: msg[2] === true, message: msg[3] || "" });
     } else if (type === "NOTICE") {
       if (typeof this.onNotice === "function") {

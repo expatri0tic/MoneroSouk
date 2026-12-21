@@ -1,4 +1,3 @@
-// Crash-Proof Local Trade State Journal (IndexedDB in Browser + Map Fallback in Node Tests)
 const DB_NAME = "xmr_counter_v2_db";
 const STORE = "active_trades";
 

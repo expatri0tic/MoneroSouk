@@ -6,6 +6,7 @@ export const KEYFILE_FORMAT = "monerosouk-arbiter-keyfile-v1";
 export const KEYFILE_FILENAME = "monerosouk-arbiter-keyfile.json";
 export const DEFAULT_ITERATIONS = 210000;
 export const NIP46_CONNECT_TIMEOUT = 180000;
+export const NIP46_SESSION_STORAGE_KEY = "monerosouk_nip46_session_v1";
 
 const BECH32_CHARSET = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
 const BECH32_GENERATORS = [0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3];
@@ -467,6 +468,7 @@ export async function connectNip46Bunker({
       }
     });
     adapter.remotePubkey = parsed.remotePubkey;
+    adapter.clientPrivkey = session.clientSecretHex;
     return adapter;
   } catch (err) {
     session.close();
@@ -505,12 +507,14 @@ export async function startNip46Pairing({
       }
     });
     adapter.remotePubkey = remoteSignerPubkey;
+    adapter.clientPrivkey = clientSecretHex;
     if (typeof onStatus === "function") onStatus("connected", { pubkey, remoteSignerPubkey });
     return adapter;
   })();
   return {
     uri,
     clientPubHex,
+    clientPrivkey: clientSecretHex,
     signerPromise,
     checkConnection() { session.resume(); },
     close() {
@@ -518,4 +522,59 @@ export async function startNip46Pairing({
       if (!relayClient && rc.close) rc.close();
     }
   };
+}
+
+export function saveNip46Session(session) {
+  if (!session || !/^[0-9a-f]{64}$/i.test(String(session.clientPrivkey || ""))) return false;
+  if (!/^[0-9a-f]{64}$/i.test(String(session.remoteSignerPubkey || ""))) return false;
+  if (!/^[0-9a-f]{64}$/i.test(String(session.userPubkey || ""))) return false;
+  const data = {
+    clientPrivkey: String(session.clientPrivkey).toLowerCase(),
+    remoteSignerPubkey: String(session.remoteSignerPubkey).toLowerCase(),
+    userPubkey: String(session.userPubkey).toLowerCase(),
+    relays: Array.isArray(session.relays) ? session.relays.map(String) : []
+  };
+  try { globalThis.localStorage?.setItem(NIP46_SESSION_STORAGE_KEY, JSON.stringify(data)); } catch (_) {}
+  return true;
+}
+
+export function loadNip46Session() {
+  try {
+    const raw = globalThis.localStorage?.getItem(NIP46_SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    const data = JSON.parse(raw);
+    if (!/^[0-9a-f]{64}$/i.test(String(data.clientPrivkey || ""))) return null;
+    if (!/^[0-9a-f]{64}$/i.test(String(data.remoteSignerPubkey || ""))) return null;
+    if (!/^[0-9a-f]{64}$/i.test(String(data.userPubkey || ""))) return null;
+    return { ...data, relays: Array.isArray(data.relays) ? data.relays.map(String) : [] };
+  } catch (_) { return null; }
+}
+
+export function clearNip46Session() {
+  try { globalThis.localStorage?.removeItem(NIP46_SESSION_STORAGE_KEY); } catch (_) {}
+}
+
+export async function restoreNip46Signer({ session, signer, relayClient = null, WebSocketImpl = globalThis.WebSocket }) {
+  if (!session || !/^[0-9a-f]{64}$/i.test(String(session.clientPrivkey || ""))) throw new Error("BAD_NIP46_SESSION");
+  const relays = Array.isArray(session.relays) ? session.relays : [];
+  const rc = relayClient || new NostrRelayClient({ relays, WebSocketImpl });
+  const s = new Nip46Session({
+    signer,
+    clientSecretHex: session.clientPrivkey,
+    relayClient: rc,
+    remotePubkey: session.remoteSignerPubkey,
+    timeoutMs: NIP46_CONNECT_TIMEOUT
+  });
+  await s.init();
+  const adapter = createNip46Signer({
+    rpc: (method, params) => s.request(method, params),
+    pubkey: session.userPubkey,
+    close: () => {
+      s.close();
+      if (!relayClient && rc.close) rc.close();
+    }
+  });
+  adapter.remotePubkey = String(session.remoteSignerPubkey).toLowerCase();
+  adapter.clientPrivkey = String(session.clientPrivkey).toLowerCase();
+  return adapter;
 }

@@ -1,4 +1,3 @@
-// Low-data Nostr relay transport: bounded filters, two-key split, atomic Maker ACCEPT.
 import { ed25519Sign, ed25519Verify, bytesToHex, hexToBytes } from "./ed25519.mjs";
 import { canonicalJsonBytes, isMainnetAddress } from "./protocol.mjs";
 
@@ -13,7 +12,6 @@ export const BOOTSTRAP_OWNER_PUBKEY = "89ccea93718c9cfd21fc56f3037f6892b30467030
 export const ACTIVE_ARBITER_LIST_D = `${OFFER_NAMESPACE}:active-arbiters`;
 export const ARBITER_VOUCH_BADGE = "arbiter-vouch";
 
-// Geographically diverse default relays (non-single-ASN)
 export const DEFAULT_RELAYS = [
   "wss://relay.damus.io",
   "wss://nos.lol",
@@ -42,7 +40,6 @@ export function buildArbiterProfileFilter({ limit = 50 } = {}) {
   };
 }
 
-// Parse kind 30078 offer; signature verification is left to the caller (WASM BIP-340).
 export function parseOfferEvent(ev) {
   if (!ev || ev.kind !== KIND_RESTING_OFFER || !Array.isArray(ev.tags)) return null;
   if (typeof ev.content !== "string" || !ev.content) return null;
@@ -106,7 +103,7 @@ export function parseArbiterProfileEvent(ev) {
     timezone: String(body.timezone ?? tag("tz") ?? ""),
     hours: String(body.hours ?? tag("hours") ?? ""),
     proofLinks: {
-      stackerNews: String(proofLinks.stackerNews ?? tag("stacker_news") ?? ""),
+      stasherNews: String(proofLinks.stasherNews || proofLinks.stackerNews || tag("stasher_news") || tag("stacker_news") || ""),
       moneroResearchLab: String(proofLinks.moneroResearchLab ?? tag("mrl_lounge") ?? ""),
       github: String(proofLinks.github ?? tag("github") ?? ""),
       site: String(proofLinks.site ?? tag("site") ?? "")
@@ -174,7 +171,6 @@ export async function filterVouchedArbiters({
   return [...byPub.values()].sort((a, b) => b.createdAt - a.createdAt);
 }
 
-// Deduplicate relay copies by offerId+maker, keeping newest; cap at limit (max 50).
 export function mergeOfferBook(events, limit = 50) {
   const byKey = new Map();
   for (const ev of events || []) {
@@ -244,7 +240,6 @@ export function createZeroMetadataWakeupPing(offerId) {
   };
 }
 
-// Low-data multi-relay query helper; closes on EOSE.
 export async function fetchOffersOnceLowData({ relays = DEFAULT_RELAYS, filter, timeoutMs = 3500 }) {
   if (typeof globalThis.WebSocket === "undefined") return [];
   const subId = "xmr-" + Math.random().toString(36).slice(2, 8);

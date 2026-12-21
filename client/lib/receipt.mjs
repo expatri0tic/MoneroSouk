@@ -1,7 +1,5 @@
-// Receiver-generated per-trade fiat handshake marker; not payment proof.
 import { sha256, utf8Bytes } from "./ed25519.mjs";
 
-// Vowel-free 32-symbol alphabet; one byte maps uniformly onto 5 bits.
 export const RECEIPT_CODE_ALPHABET = "23456789BCDFGHJKLMNPQRSTVWXYZ";
 
 export async function generateFiatVerificationCode({ tradeId, receiverSeedHex }) {
