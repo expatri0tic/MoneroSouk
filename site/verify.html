@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Verify MoneroSouk releases — GPG verification guide</title>
+<title>Verify MoneroSouk releases: GPG verification guide</title>
 <meta name="description" content="How to verify MoneroSouk release manifests, WASM signer, Android APKs, and signed git tags with GPG.">
 <meta name="color-scheme" content="dark">
 <meta property="og:title" content="Verify MoneroSouk releases">
@@ -35,7 +35,7 @@
 <main class="wrap prose">
   <h1>Verifying MoneroSouk releases</h1>
   <p>Never run a downloaded wallet or escrow client on trust alone. A compromised web host, CDN, or mirror can swap JavaScript, WebAssembly (<code>monero_2of3.wasm</code>), or APK binaries silently.</p>
-  <p>Every official MoneroSouk release tag, client manifest (<code>SHA256SUMS.json</code>), and Android APK is signed with the maintainer's PGP key.</p>
+  <p>Every official MoneroSouk release tag, client manifest (<code>SHA256SUMS.json</code>), and Android APK is signed with the MoneroSouk release signing key.</p>
 
   <h2>1. Confirm the release signing key out of band</h2>
   <p>Before importing the key, check that the fingerprint matches across at least two independent places (<code>monerosouk.com</code>, <code>github.com/expatri0tic/MoneroSouk</code>, <code>expatriotic.me</code>, <code>keys.openpgp.org</code>):</p>
