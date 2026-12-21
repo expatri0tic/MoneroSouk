@@ -5,6 +5,7 @@ import { conversationKeyFromSigner, encrypt as nip44Encrypt, decrypt as nip44Dec
 export const KEYFILE_FORMAT = "monerosouk-arbiter-keyfile-v1";
 export const KEYFILE_FILENAME = "monerosouk-arbiter-keyfile.json";
 export const DEFAULT_ITERATIONS = 210000;
+export const NIP46_CONNECT_TIMEOUT = 180000;
 
 const BECH32_CHARSET = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
 const BECH32_GENERATORS = [0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3];
@@ -34,6 +35,21 @@ function randomBytes(n) {
 
 function randomHex(n = 32) {
   return bytesToHex(randomBytes(n));
+}
+
+function base64ToBytes(b64) {
+  const bin = globalThis.atob(String(b64 || ""));
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+async function nip04Decrypt(content, sharedHex) {
+  const [ctB64, ivB64] = String(content || "").split("?iv=");
+  if (!ctB64 || !ivB64) throw new Error("BAD_NIP04");
+  const key = await globalThis.crypto.subtle.importKey("raw", hexToBytes(sharedHex), { name: "AES-CBC" }, false, ["decrypt"]);
+  const clear = await globalThis.crypto.subtle.decrypt({ name: "AES-CBC", iv: base64ToBytes(ivB64) }, key, base64ToBytes(ctB64));
+  return td.decode(new Uint8Array(clear));
 }
 
 function bech32Polymod(values) {
@@ -308,16 +324,43 @@ export class Nip46Session {
 
   async init() {
     this.clientPubHex = String((await this.signer("SECP_XONLY_PUB", { skHex: this.clientSecretHex })).pubHex).toLowerCase();
+    this._subscribe();
+    return this.clientPubHex;
+  }
+
+  _subscribe() {
+    if (this.unsubscribe) {
+      try { this.unsubscribe(); } catch (_) {}
+      this.unsubscribe = null;
+    }
+    const since = Math.floor(Date.now() / 1000) - 300;
     this.unsubscribe = this.relayClient.subscribe(
       this.clientPubHex,
       (ev) => { void this._onEvent(ev); },
-      { filter: { kinds: [24133], "#p": [this.clientPubHex], limit: 20 }, subId: `nip46-${this.clientPubHex.slice(0, 10)}` }
+      { filter: { kinds: [24133], "#p": [this.clientPubHex], since, limit: 20 }, subId: `nip46-${this.clientPubHex.slice(0, 10)}` }
     );
-    return this.clientPubHex;
+  }
+
+  resume() {
+    if (this.clientPubHex) this._subscribe();
   }
 
   async _conversationKey(peerPubHex) {
     return conversationKeyFromSigner({ skHex: this.clientSecretHex, peerPubHex, signer: this.signer });
+  }
+
+  async _decryptEvent(ev, peerPubHex) {
+    try {
+      const ck = await this._conversationKey(peerPubHex);
+      return await nip44Decrypt(ev.content, ck);
+    } catch (err44) {
+      try {
+        const sharedHex = (await this.signer("SECP_ECDH", { skHex: this.clientSecretHex, peerPubHex })).sharedHex;
+        return await nip04Decrypt(ev.content, sharedHex);
+      } catch (_) {
+        throw err44;
+      }
+    }
   }
 
   async _onEvent(ev) {
@@ -326,10 +369,12 @@ export class Nip46Session {
     const candidate = String(ev.pubkey || "").toLowerCase();
     if (!/^[0-9a-f]{64}$/.test(candidate)) return;
     try {
-      const ck = await this._conversationKey(candidate);
-      const msg = JSON.parse(await nip44Decrypt(ev.content, ck));
+      const decoded = await this._decryptEvent(ev, candidate);
+      const msg = JSON.parse(decoded);
       if (!this.remotePubkey) {
-        const secretOk = !this.secret || msg.secret === this.secret || msg.params === this.secret ||
+        const resultStr = typeof msg.result === "string" ? msg.result : "";
+        const secretOk = !this.secret || resultStr === this.secret || resultStr === "ack" ||
+          msg.secret === this.secret || msg.params === this.secret ||
           (Array.isArray(msg.params) && msg.params.includes(this.secret));
         if (msg.method === "connect" || secretOk) {
           this.remotePubkey = candidate;
@@ -353,7 +398,7 @@ export class Nip46Session {
     }
   }
 
-  waitForRemote(timeoutMs = 120000) {
+  waitForRemote(timeoutMs = NIP46_CONNECT_TIMEOUT) {
     if (this.remotePubkey) return Promise.resolve(this.remotePubkey);
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -403,7 +448,7 @@ export async function connectNip46Bunker({
   relays = [],
   relayClient = null,
   WebSocketImpl = globalThis.WebSocket,
-  timeoutMs = 8000
+  timeoutMs = NIP46_CONNECT_TIMEOUT
 }) {
   const parsed = parseBunkerUri(uri);
   const rc = relayClient || new NostrRelayClient({ relays: relays.length ? relays : parsed.relays, WebSocketImpl });
@@ -436,7 +481,8 @@ export async function startNip46Pairing({
   perms = ["get_public_key", "sign_event", "nip44_encrypt", "nip44_decrypt"],
   relayClient = null,
   WebSocketImpl = globalThis.WebSocket,
-  timeoutMs = 120000
+  timeoutMs = NIP46_CONNECT_TIMEOUT,
+  onStatus = null
 }) {
   const clientSecretHex = randomHex(32);
   const rc = relayClient || new NostrRelayClient({ relays, WebSocketImpl });
@@ -445,9 +491,11 @@ export async function startNip46Pairing({
   const clientPubHex = await session.init();
   const uri = buildNostrConnectUri({ clientPubkey: clientPubHex, relays, secret, perms });
   const signerPromise = (async () => {
-    const remotePubkey = await session.waitForRemote(timeoutMs);
-    session.remotePubkey = remotePubkey;
-    const pubkey = String(await session.request("get_public_key", [], Math.min(timeoutMs, 10000)));
+    if (typeof onStatus === "function") onStatus("waiting");
+    const remoteSignerPubkey = await session.waitForRemote(timeoutMs);
+    session.remotePubkey = remoteSignerPubkey;
+    if (typeof onStatus === "function") onStatus("fetching");
+    const pubkey = String(await session.request("get_public_key", [], Math.max(timeoutMs, 30000)));
     const adapter = createNip46Signer({
       rpc: (method, params) => session.request(method, params),
       pubkey,
@@ -456,13 +504,15 @@ export async function startNip46Pairing({
         if (!relayClient && rc.close) rc.close();
       }
     });
-    adapter.remotePubkey = remotePubkey;
+    adapter.remotePubkey = remoteSignerPubkey;
+    if (typeof onStatus === "function") onStatus("connected", { pubkey, remoteSignerPubkey });
     return adapter;
   })();
   return {
     uri,
     clientPubHex,
     signerPromise,
+    checkConnection() { session.resume(); },
     close() {
       session.close();
       if (!relayClient && rc.close) rc.close();

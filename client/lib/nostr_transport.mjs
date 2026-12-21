@@ -18,12 +18,12 @@ export const CLEARNET_RELAYS = [
   "wss://nostr.wine"
 ];
 
-// Independent Tor onion-service relays (ws:// inside Tor Browser).
+// Clearnet relays shared with Tor Browser (WSS over Tor circuits). Custom onion ws:// entries stay supported in the relay textarea.
 export const TOR_RELAYS = [
-  "ws://oxtrdevav64z64yb7x6rjg4ntzqjhedm5b5zjqulugknhzr46ny2qbad.onion",
-  "ws://skzzn6cimfdv5e2phjc4yr5v7ikbxtn5f7dkwn5c7v47tduzlbosqmqd.onion",
-  "ws://2jsnlhfnelig5acq6iacydmzdbdmg7xwunm4xl6qwbvzacw4lwrjmlyd.onion",
-  "ws://bitcoinr6de5lkvx4tpwdmzrdfdpla5sya2afwpcabjup2xpi5dulbad.onion"
+  "wss://relay.damus.io",
+  "wss://nos.lol",
+  "wss://relay.primal.net",
+  "wss://nostr.mom"
 ];
 
 export function relayDefaultsForHost(hostname = "") {

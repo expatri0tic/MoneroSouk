@@ -318,13 +318,15 @@ function downloadJson(filename, obj) {
 }
 
 let activeDesk = null;
+let deskTr = (key, fallback) => fallback || key;
 
-export async function mountArbiterDesk({ root, authSigner, signerCall, relays = [], getArbiterFeeAddress = null }) {
+export async function mountArbiterDesk({ root, authSigner, signerCall, relays = [], t = null, getArbiterFeeAddress = null }) {
   if (activeDesk && activeDesk.close) activeDesk.close();
   if (!root) throw new Error("DESK_ROOT_REQUIRED");
   if (!authSigner || typeof authSigner.nip44Decrypt !== "function") throw new Error("ARBITER_SIGNER_REQUIRED");
   if (!signerCall) throw new Error("SIGNER_CALL_REQUIRED");
   if (!relays.length) throw new Error("NO_RELAYS_CONFIGURED");
+  if (typeof t === "function") deskTr = t;
   const client = new NostrRelayClient({ relays });
   const desk = {
     trades: new Map(),
@@ -354,14 +356,14 @@ export async function mountArbiterDesk({ root, authSigner, signerCall, relays = 
             render();
           } catch (err) { desk.status = `Backup failed: ${String(err?.message || err)}`; render(); }
         }
-      }, "Export Encrypted Backup")
+      }, deskTr("arbiter_export_backup", "Export Encrypted Backup"))
     ));
     const tradeRows = [...desk.trades.values()].map((t) => el("div", { class: "portal-app" },
       el("strong", { text: `Trade ${t.tradeId}` }),
       el("span", { class: "sub mono", dir: "ltr", text: t.depositAddress || t.status }),
       el("span", { class: "sub", text: t.keysHex ? "Slot #3 share stored encrypted in IndexedDB" : "DKG in progress" })
     ));
-    if (tradeRows.length) root.append(el("div", {}, el("h4", {}, "Arbiter Trades"), ...tradeRows));
+    if (tradeRows.length) root.append(el("div", {}, el("h4", {}, deskTr("arbiter_trades", "Arbiter Trades")), ...tradeRows));
     const ticketRows = [...desk.tickets.values()].map((ticket) => el("div", { class: "portal-app" },
       el("strong", { text: `Dispute ${ticket.trade_id}` }),
       el("span", { class: "sub", text: `Opened by role ${ticket.disputedByRole || "?"}` }),
@@ -370,14 +372,14 @@ export async function mountArbiterDesk({ root, authSigner, signerCall, relays = 
         el("button", {
           class: "btn-primary small", type: "button",
           onclick: () => { void resolveTicket(ticket, "buyer"); }
-        }, "Release to Buyer"),
+        }, deskTr("arbiter_release_buyer", "Release to Buyer")),
         el("button", {
           class: "btn-ghost small", type: "button",
           onclick: () => { void resolveTicket(ticket, "seller"); }
-        }, "Refund to Seller")
+        }, deskTr("arbiter_refund_seller", "Refund to Seller"))
       )
     ));
-    if (ticketRows.length) root.append(el("div", {}, el("h4", {}, "Active Dispute Tickets"), ...ticketRows));
+    if (ticketRows.length) root.append(el("div", {}, el("h4", {}, deskTr("arbiter_disputes", "Active Dispute Tickets")), ...ticketRows));
   }
 
   async function resolveTicket(ticket, side) {

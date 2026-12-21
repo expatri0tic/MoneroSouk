@@ -43,9 +43,9 @@ import { watermarkAndCompressReceiptImage } from "./lib/watermark.mjs";
 import { bytesToHex } from "./lib/ed25519.mjs";
 import { applyDocumentDirection } from "./lib/rtl.mjs";
 
-if ("serviceWorker" in navigator) {
-  navigator.serviceWorker.register("./sw.js").catch(() => {});
-}
+try {
+  if ("serviceWorker" in navigator) navigator.serviceWorker.register("./sw.js").catch(() => {});
+} catch (_) {}
 
 const worker = new Worker("./vault-worker.js", { type: "module" });
 const journal = new CrashSafeJournal();
@@ -57,7 +57,15 @@ let strings = {};
 let side = "MAKER_SELLS_XMR";
 let activeTrade = null;
 let nostrIdentityPubHex = null;
-let settledTradesCount = Number(localStorage.getItem("xmr_settled_count") || 0);
+const memStore = new Map();
+function lsGet(k, d = "") {
+  try { const v = globalThis.localStorage?.getItem(k); return v ?? memStore.get(k) ?? d; } catch (_) { return memStore.get(k) ?? d; }
+}
+function lsSet(k, v) {
+  memStore.set(k, String(v));
+  try { globalThis.localStorage?.setItem(k, String(v)); } catch (_) {}
+}
+let settledTradesCount = Number(lsGet("xmr_settled_count") || 0);
 let gateDismissed = false;
 let priceOracle = null;
 let recalcSeq = 0;
@@ -125,8 +133,8 @@ async function loadNostrIdentity() {
 }
 
 function onboardingState() {
-  const vouches = Number(localStorage.getItem("xmr_vouch_count") || 0);
-  const wot = Number(localStorage.getItem("xmr_wot_score") || 0);
+  const vouches = Number(lsGet("xmr_vouch_count") || 0);
+  const wot = Number(lsGet("xmr_wot_score") || 0);
   const state = evaluateArbiterOnboarding({
     hasPersistentIdentity: Boolean(nostrIdentityPubHex),
     settledTrades: settledTradesCount,
@@ -205,6 +213,10 @@ function renderWasmStatus(st) {
 
 // Main thread fetches wasm bytes; worker has fetch deleted and runs self-test.
 async function initSignerWasm() {
+  if (typeof WebAssembly === "undefined") {
+    $("out-wasm").textContent = "WebAssembly is disabled. Enable it (or use Standard Tor Browser security) to use the signer.";
+    return;
+  }
   try {
     const res = await fetch("./monero_2of3.wasm");
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -255,6 +267,10 @@ async function loadLocale(lang) {
   strings = await res.json();
   applyDocumentDirection(document, lang);
   const bind = [
+    ["btn-arbiter-login", "arbiter_login"], ["btn-gear-close", "close_label"], ["btn-arbiter-close", "close_label"],
+    ["btn-reveal-words", "backup_show"], ["t-arbiter-title", "arbiter_portal"],
+    ["t-adv-privacy", "adv_privacy"], ["t-adv-relays", "adv_relays"], ["t-adv-node-a", "adv_node_a"], ["t-adv-node-b", "adv_node_b"],
+    ["opt-clearnet", "adv_clearnet"], ["opt-tor", "adv_tor"],
     ["tab-take", "tab_take"], ["tab-make", "tab_make"],
     ["btn-side-buy", "side_buy"], ["btn-side-sell", "side_sell"],
     ["t-currency", "lbl_currency"], ["t-rail", "lbl_rail"], ["t-arbiter", "lbl_arbiter"],
@@ -279,7 +295,7 @@ function refreshNudgeBanner() {
     tradeAmount: Number($("inp-amount").value || 0),
     starterLimit: meta ? meta.starterLimit : 9000,
     isTorOrVpn: $("adv-net").value === "tor_vpn",
-    hasBackedUpSeed: localStorage.getItem("xmr_seed_backed_up") === "1"
+    hasBackedUpSeed: lsGet("xmr_seed_backed_up") === "1"
   });
   if (nudges.includes("WARN_CLEARNET_DELAYED")) {
     $("nudge-bar").textContent = strings.warn_clearnet || "";
@@ -530,7 +546,7 @@ $("btn-side-sell").onclick = () => {
 
 $("inp-dest").oninput = async () => {
   const r = await callWorker("FINGERPRINT_ADDR", { address: $("inp-dest").value.trim() });
-  if (r.ok) $("out-vault").textContent = `Airgapped Vault Fingerprint: ${r.fingerprint}`;
+  if (r.ok) $("out-vault").textContent = `${strings.vault_fp || "Airgapped Vault Fingerprint"}: ${r.fingerprint}`;
 };
 
 $("btn-start").onclick = async () => {
@@ -714,7 +730,7 @@ $("btn-release").onclick = async () => {
     activeTrade.state = "RELEASED_2_OF_3";
     activeTrade.banner = `2-of-3 signed tx assembled: ${res.txBytes} B, txid ${res.txidHex.slice(0, 16)}..., ${Date.now() - t0} ms. Real broadcast still needs chain-supplied inputs.`;
     settledTradesCount += 1;
-    localStorage.setItem("xmr_settled_count", String(settledTradesCount));
+    lsSet("xmr_settled_count", String(settledTradesCount));
     await journal.saveCheckpoint(activeTrade.tradeId, "CLOSED", activeTrade);
     renderRoom(activeTrade);
     refreshNudgeBanner();
@@ -878,7 +894,7 @@ $("btn-arbiter-profile").onclick = async () => {
 $("btn-reveal-words").onclick = async () => {
   const res = await callWorker("EXPORT_BACKUP");
   if (res.ok) {
-    localStorage.setItem("xmr_seed_backed_up", "1");
+    lsSet("xmr_seed_backed_up", "1");
     $("box-words").textContent = `12 Words: ${res.recoveryWords12}\nPublic ID: ${res.repPubHex}`;
     $("box-words").classList.toggle("hidden");
   }
@@ -952,6 +968,7 @@ async function openArbiterRoute() {
       return wasmInfo;
     },
     relays: relayList,
+    t: (key, fallback) => strings[key] || fallback || key,
     onPublished: () => { void loadArbiterDirectory(); }
   });
 }
@@ -964,7 +981,7 @@ async function bootApp() {
   void loadArbiterDirectory();
 
   const fp = await callWorker("FINGERPRINT_ADDR", { address: $("inp-dest").value.trim() });
-  if (fp.ok) $("out-vault").textContent = `Airgapped Vault Fingerprint: ${fp.fingerprint}`;
+  if (fp.ok) $("out-vault").textContent = `${strings.vault_fp || "Airgapped Vault Fingerprint"}: ${fp.fingerprint}`;
 
   const recoverable = await journal.listActiveTrades();
   if (recoverable.length > 0) {
@@ -998,10 +1015,15 @@ window.addEventListener("hashchange", () => {
 });
 
 (async () => {
+  if (isOnionHost) {
+    $("view-warn").classList.add("hidden");
+    $("app-shell").classList.remove("hidden");
+  }
   const nodeSets = nodeSetsForHost(location.hostname);
   $("adv-node-a").value = nodeSets.lookup.map((n) => n.url).join(", ");
   $("adv-node-b").value = nodeSets.broadcast.map((n) => n.url).join(", ");
   $("adv-relays").value = relayDefaultsForHost(location.hostname).join("\n");
+  $("adv-net").value = isOnionHost ? "tor_vpn" : "clearnet";
   const railsRes = await fetch("./data/rails.json");
   catalog = await railsRes.json();
   await loadLocale("en");

@@ -1,5 +1,5 @@
 // Offline-First 3G Service Worker
-const CACHE = "monerosouk-v2.0.14";
+const CACHE = "monerosouk-v2.0.16";
 const CORE_ASSETS = [
   "./",
   "./index.html",
@@ -32,20 +32,33 @@ const CORE_ASSETS = [
 ];
 
 self.addEventListener("install", (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(CORE_ASSETS)));
+  e.waitUntil((async () => {
+    try {
+      const cache = await caches.open(CACHE);
+      await cache.addAll(CORE_ASSETS);
+    } catch (_) {}
+  })());
   self.skipWaiting();
 });
 
 self.addEventListener("activate", (e) => {
-  e.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)))
-    )
-  );
+  e.waitUntil((async () => {
+    try {
+      const keys = await caches.keys();
+      await Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)));
+    } catch (_) {}
+  })());
   self.clients.claim();
 });
 
 self.addEventListener("fetch", (e) => {
   if (e.request.method !== "GET") return;
-  e.respondWith(caches.match(e.request).then((cached) => cached || fetch(e.request)));
+  e.respondWith((async () => {
+    try {
+      const cached = await caches.match(e.request);
+      return cached || fetch(e.request);
+    } catch (_) {
+      return fetch(e.request);
+    }
+  })());
 });

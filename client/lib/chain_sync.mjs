@@ -199,31 +199,72 @@ export async function verifyBroadcastTx({
   return checks[0];
 }
 
-// Broadcast strictly on Set B; verify on Set A (no retry loop).
+// Clearnet: primary Set A send + propagation; fail over to Set B on failure.
+// Tor: separate Set B broadcast/failover + Set A propagation verification.
 export async function broadcastSignedTx({
   txHex,
   txid,
   broadcastNodes,
   verifyNodes,
+  primaryNode = null,
+  isOnion = undefined,
   fetchImpl = globalThis.fetch,
   timeoutMs = DEFAULT_TIMEOUT_MS
 }) {
   if (!/^[0-9a-fA-F]+$/.test(txHex || "") || txHex.length % 2 !== 0) throw new Error("BAD_TX_HEX");
   const bnodes = normalizeNodes(broadcastNodes);
   if (!bnodes.length) throw new Error("EMPTY_BROADCAST_SET");
-  const node = bnodes[0];
-  const res = await postRpc({
-    url: node.url,
-    path: "/send_raw_transaction",
-    rawBody: JSON.stringify({ txs: [txHex] }),
-    noCors: Boolean(node.noCorsBroadcast || node.cors === false),
-    fetchImpl,
-    timeoutMs
-  });
-  if (!res.opaque && res.status && res.status !== "OK") throw new Error("BROADCAST_REJECTED");
-  // The node's reply is not trusted: acceptance is proven by get_transactions.
-  const verified = await verifyBroadcastTx({ txid, verifyNodes, fetchImpl, timeoutMs });
-  return { broadcastNode: node.url, verified };
+  const vnodes = normalizeNodes(verifyNodes);
+  const onion = isOnion !== undefined ? Boolean(isOnion) : Boolean(globalThis.location?.hostname?.endsWith(".onion"));
+  const send = async (node) => {
+    const res = await postRpc({
+      url: node.url,
+      path: "/send_raw_transaction",
+      rawBody: JSON.stringify({ txs: [txHex] }),
+      noCors: Boolean(node.noCorsBroadcast || node.cors === false),
+      fetchImpl,
+      timeoutMs
+    });
+    if (!res.opaque && res.status && res.status !== "OK") throw new Error("BROADCAST_REJECTED");
+    return res;
+  };
+  let lastErr = null;
+  if (!onion) {
+    const primary = normalizeNodes(primaryNode ? [primaryNode] : vnodes)[0];
+    if (!primary) throw new Error("EMPTY_PRIMARY_NODE");
+    try {
+      await send(primary);
+      const verified = await verifyBroadcastTx({ txid, verifyNodes: [primary], fetchImpl, timeoutMs });
+      return { broadcastNode: primary.url, primaryNode: primary.url, verified, mode: "clearnet" };
+    } catch (err) {
+      lastErr = err;
+    }
+    for (const node of bnodes) {
+      try {
+        await send(node);
+        let verified;
+        try {
+          verified = await verifyBroadcastTx({ txid, verifyNodes: [primary], fetchImpl, timeoutMs });
+        } catch (_) {
+          verified = await verifyBroadcastTx({ txid, verifyNodes: [node], fetchImpl, timeoutMs });
+        }
+        return { broadcastNode: node.url, primaryNode: primary.url, verified, failover: true, mode: "clearnet" };
+      } catch (err) {
+        lastErr = err;
+      }
+    }
+    throw lastErr || new Error("CLEARNET_BROADCAST_FAILED");
+  }
+  for (const node of bnodes) {
+    try {
+      await send(node);
+      const verified = await verifyBroadcastTx({ txid, verifyNodes: vnodes, fetchImpl, timeoutMs });
+      return { broadcastNode: node.url, verified, mode: "tor" };
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw lastErr || new Error("TOR_BROADCAST_FAILED");
 }
 
 // Scan a decoded tx for group outputs; return 0/10 .. 10/10 confirmation stage.
