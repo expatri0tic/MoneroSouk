@@ -1,15 +1,10 @@
-// Trade-room ceremony engine: per-party 2-of-3 DKG + CLSAG over a sealed
-// relay bus. Zero NPM. Browser worker and the Node integration test drive the
-// same signer ABI (client/lib/signer_abi.mjs).
-//
-// Envelope: kind 1059 gift-wrap shape, one ["p", peerRoomPub] tag,
-// NIP-44 v2 content (ABI secp256k1 ECDH + conversation key). Inner rumor:
-// kind 24200 JSON with tags [["d", tradeId], ["round", round],
-// ["from", roleIndex]] and a payload object. R2 packets are sent one per
-// recipient, never as a concatenated shared-room blob.
+// Trade-room engine: per-party 2-of-3 DKG + CLSAG over sealed relay bus.
+// Envelope: kind 1059 gift-wrap shape, one ["p", peerRoomPub] tag, NIP-44 v2.
+// Inner rumor: kind 24200 JSON with d/round/from tags and a payload object.
+// R2 packets are sent one per recipient, never as a shared-room blob.
 import { bytesToHex, hexToBytes, sha256, utf8Bytes } from "./ed25519.mjs";
 import { conversationKeyFromSigner, encrypt as nip44Encrypt, decrypt as nip44Decrypt } from "./nip44.mjs";
-import { PROTOCOL_FEE_BPS_NUM, STAGENET_FEE_ADDRESS } from "./protocol.mjs";
+import { PROTOCOL_FEE_BPS_NUM, PROTOCOL_FEE_ADDRESS } from "./protocol.mjs";
 
 export const KIND_ROOM_RUMOR = 24200;
 export const KIND_GIFT_WRAP = 1059;
@@ -103,7 +98,7 @@ export class TradeRoomCeremony {
     return this.roomPubHex;
   }
 
-  /** Registration of the three room pubkeys (from the Maker ACCEPT envelope). */
+  // Three room pubkeys from Maker ACCEPT.
   setPeers(peerList) {
     this.peers = peerList.map((p) => ({ role: p.role, roomPubHex: p.roomPubHex }));
     const self = this.peers.find((p) => p.role === this.roleIndex);
@@ -234,7 +229,7 @@ export class TradeRoomCeremony {
     await this._persist(`ROUND_${round}`);
   }
 
-  /** R2 packets are 100 bytes: from u16le | to u16le | 96-byte body. */
+  // R2 packet: from u16le | to u16le | 96-byte body.
   async _sendDkgR2(r2Hex) {
     if (typeof r2Hex !== "string" || r2Hex.length === 0 || r2Hex.length % 200 !== 0) {
       throw new Error("DKG_R2_BAD_PACKETS");
@@ -345,7 +340,7 @@ export class TradeRoomCeremony {
     this.groupPubHex = fin.groupPubHex;
     this.viewScalarHex = fin.viewScalarHex;
     const addr = await this.signer("ENCODE_ADDRESS", {
-      net: 1,
+      net: 0,
       spendPubHex: this.groupPubHex,
       viewScalarHex: this.viewScalarHex
     });
@@ -371,11 +366,7 @@ export class TradeRoomCeremony {
     return true;
   }
 
-  /**
-   * 2-of-3 signing round. `coalition` is the sorted role index list,
-   * e.g. [1, 2] for BUYER + SELLER, [1, 3] or [2, 3] on dispute.
-   * The lowest role in the coalition proposes the unsigned tx.
-   */
+  // 2-of-3 signing; lowest role in coalition proposes. Dispute: [1,3] or [2,3].
   async runSigning(coalitionInput) {
     const coalition = [...coalitionInput].sort((a, b) => a - b);
     if (!coalition.includes(this.roleIndex)) throw new Error("NOT_IN_COALITION");
@@ -452,23 +443,14 @@ export class TradeRoomCeremony {
     return { sigHex: done.sigHex, coalition };
   }
 
-  /**
-   * Transaction-level 2-of-3 signing: the coalition proposer builds a real
-   * `SignableTransaction` (xmr_build_tx) from an input blob, then every
-   * coalition member runs TX_PREPROCESS / TX_SHARE / TX_COMPLETE over the sealed
-   * bus and each assembles the signed transaction. All signers must derive the
-   * same txid.
-   *
-   * `inputsHex` comes from the host (live: scanned output + get_outs ring).
-   * The local demo/test passes the deterministic `TEST_INPUT` fixture.
-   */
+  // Transaction-level 2-of-3 signing; host supplies inputsHex, demo uses TEST_INPUT.
   async runTxCeremony({
     coalition: coalitionInput,
     recipient,
-    tip = STAGENET_FEE_ADDRESS,
+    tip = PROTOCOL_FEE_ADDRESS,
     tipBps = this.tipBps,
     hf = 16,
-    net = 1,
+    net = 0,
     inputsHex,
     ovkHex,
     feePerWeight = 20000,
@@ -478,7 +460,7 @@ export class TradeRoomCeremony {
     if (!coalition.includes(this.roleIndex)) throw new Error("NOT_IN_COALITION");
     if (coalition.length < 2) throw new Error("SIGNING_BELOW_THRESHOLD");
     if (!this.keysHex || !this.depositAddress) throw new Error("DKG_NOT_FINALIZED");
-    if (this.feeRouting === "PROTOCOL" && tip !== STAGENET_FEE_ADDRESS) {
+    if (this.feeRouting === "PROTOCOL" && tip !== PROTOCOL_FEE_ADDRESS) {
       throw new Error("PROTOCOL_FEE_ADDRESS_MISMATCH");
     }
     if (!/^[0-9a-f]{64}$/i.test(ovkHex || "")) throw new Error("BAD_OVK");
@@ -572,11 +554,7 @@ export class TradeRoomCeremony {
   }
 }
 
-/**
- * Full 3-party ceremony on one device: real per-party DKG (all 3 parties) and
- * a 2-of-3 CLSAG signature (happy path [1,2] or dispute [1,3]/[2,3]).
- * Used by the browser demo button and the Node integration test.
- */
+// Full 3-party DKG and 2-of-3 CLSAG on one device; demo and Node test.
 export async function runLocalThreePartyCeremony({ signer, tradeId, coalition = [1, 2], journal = null, log = null }) {
   const bus = new LocalRelayBus();
   const roles = [1, 2, 3];
@@ -611,17 +589,13 @@ export async function runLocalThreePartyCeremony({ signer, tradeId, coalition = 
   };
 }
 
-/**
- * Full local trade-room run: real 3-party wasm DKG, deposit address encoding,
- * transaction build and a transaction-level 2-of-3 signature. The ring is the
- * deterministic TEST_INPUT fixture; live spends pass host-built inputsHex.
- */
+// Full local trade-room run; TEST_INPUT fixture unless host supplies inputsHex.
 export async function runThreePartyTxCeremony({
   signer,
   tradeId,
   coalition = [1, 2],
   recipient,
-  tip = STAGENET_FEE_ADDRESS,
+  tip = PROTOCOL_FEE_ADDRESS,
   tipBps = PROTOCOL_FEE_BPS_NUM,
   feeRouting = "PROTOCOL",
   inputSeed = 42,

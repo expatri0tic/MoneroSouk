@@ -1,5 +1,4 @@
-// Pure-JS Monero output scanner: Keccak-256 + ed25519 view/spend key derivation.
-// No network, no DOM. Used to turn a live stagenet tx into owned deposit outputs.
+// Pure-JS Monero output scanner: Keccak-256 + view/spend key derivation.
 import {
   hexToBytes,
   bytesToHex,
@@ -76,7 +75,7 @@ function putU64le(bytes, off, value) {
   }
 }
 
-/** Ethereum/Monero Keccak-256 (domain 0x01), not NIST SHA3-256. */
+// Ethereum/Monero Keccak-256 (domain 0x01), not NIST SHA3-256.
 export function keccak256(input) {
   const data = input instanceof Uint8Array ? input : hexToBytes(input);
   const rate = 136;
@@ -116,7 +115,7 @@ function concat(a, b) {
   return out;
 }
 
-/** First 0x01-tagged 32-byte tx public key in the Monero extra field. */
+// First 0x01-tagged 32-byte tx public key in extra.
 export function extractTxPublicKey(extra) {
   const bytes = extra instanceof Uint8Array ? extra : Uint8Array.from(extra || []);
   let i = 0;
@@ -169,7 +168,7 @@ export function deriveOneTimeOutputKey({ txPubKey, viewScalarHex, spendPubHex, o
   return ed25519PointAdd(base, spend);
 }
 
-/** Find all outputs in one decoded tx that belong to the 2-of-3 group. */
+// Find all outputs in one decoded tx belonging to the 2-of-3 group.
 export function scanTransactionOutputs({ tx, viewScalarHex, spendPubHex }) {
   const extra = tx.extra;
   const txPub = extractTxPublicKey(extra);

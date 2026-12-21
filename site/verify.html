@@ -6,6 +6,7 @@
 <title>Verify MoneroSouk releases: GPG verification guide</title>
 <meta name="description" content="How to verify MoneroSouk release manifests, WASM signer, Android APKs, and signed git tags with GPG.">
 <meta name="color-scheme" content="dark">
+<meta http-equiv="onion-location" content="http://kkfytyloksrf77iewwwyiwhcnbybvo5uezu5r3wdxtxk5wnnd2cpofad.onion/" />
 <meta property="og:title" content="Verify MoneroSouk releases">
 <meta property="og:image" content="https://monerosouk.com/assets/og-card.jpg">
 <link rel="canonical" href="https://monerosouk.com/verify.html">
@@ -17,7 +18,7 @@
 
 <div class="banner">
   <div class="wrap">
-    <strong>BETA / STAGENET PREVIEW:</strong> MoneroSouk is early open-source software and has not been independently audited. Do not send mainnet XMR.
+    <strong>MAINNET BETA v0.2.0-beta.1:</strong> unaudited, 1 XMR maximum per trade. Use small amounts at your own risk.
   </div>
 </div>
 
@@ -79,7 +80,7 @@ gpg --import RELEASE_SIGNING_KEY.asc</code></pre>
   <p>If you clone the repository to audit or rebuild the WASM signer from source:</p>
   <pre><code>git clone https://github.com/expatri0tic/MoneroSouk.git
 cd MoneroSouk
-git tag -v v0.1.0-beta.1</code></pre>
+git tag -v v0.2.0-beta.1</code></pre>
   <p>Confirm <code>Good signature</code> from <code>4A72 3993 EA02 5855 E799 A0C1 CF39 A7C1 D2E1 C8EC</code> before building.</p>
 
   <h2>6. Rebuild the WASM signer locally (optional)</h2>

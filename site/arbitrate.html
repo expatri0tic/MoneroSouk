@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Apply to be a MoneroSouk arbiter</title>
+<meta name="description" content="Apply to become a volunteer MoneroSouk arbiter. Prove trustworthiness with public work, PGP, and a self-custody Nostr identity or encrypted arbiter keyfile.">
+<meta name="color-scheme" content="dark">
+<meta http-equiv="onion-location" content="http://kkfytyloksrf77iewwwyiwhcnbybvo5uezu5r3wdxtxk5wnnd2cpofad.onion/" />
+<link rel="canonical" href="https://monerosouk.com/arbitrate.html">
+<link rel="icon" type="image/png" sizes="32x32" href="assets/favicon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="wrap site-header">
+  <a class="brand" href="./">
+    <img src="assets/emblem.png" alt="" width="28" height="28">
+    <span>Monero<span class="souk">Souk</span></span>
+  </a>
+  <nav class="site-nav" aria-label="Primary">
+    <a href="./">Home</a>
+    <a href="verify.html">Verify</a>
+    <a href="arbitrate.html">Arbiters</a>
+  </nav>
+</header>
+
+<main class="wrap prose">
+  <h1>Apply to be a MoneroSouk arbiter</h1>
+  <p>Arbiters are independent volunteers who help resolve disputed trades. A normal trade completes without the arbiter. When a dispute is opened, any two of the buyer, seller, and arbiter can release funds, so the arbiter role carries responsibility.</p>
+  <p>MoneroSouk uses a self-managed arbiter profile on Nostr. There is no account database and no password. The applicant keeps custody of one of three login methods: a NIP-07 browser extension, an Amber or NIP-46 remote signer, or an encrypted arbiter keyfile.</p>
+
+  <div class="card warn">
+    <h3>What makes a strong application</h3>
+    <p>The applicant decides what evidence to submit. Useful proof includes an established public identity, verifiable work, a history of helpful contributions, clear contact routes, and a PGP signed challenge. A public post of the signed challenge makes the identity claim easier to verify independently.</p>
+  </div>
+
+  <section>
+    <h2 class="section-title">1. Identity and encrypted keyfile</h2>
+    <div class="form-grid">
+      <label class="field">
+        <span>Public handle</span>
+        <input id="app-handle" type="text" maxlength="80" autocomplete="off" spellcheck="false" placeholder="How the applicant wants to be known">
+      </label>
+      <label class="field">
+        <span>Nostr npub (optional)</span>
+        <input id="app-npub" type="text" dir="ltr" autocomplete="off" spellcheck="false" placeholder="npub1...">
+      </label>
+    </div>
+    <p>The applicant provides either a Nostr npub or creates a non-Nostr encrypted arbiter keyfile. The keyfile contains an encrypted secp256k1 key. The plaintext key is never stored by this page or in a browser database.</p>
+    <div class="form-grid">
+      <label class="field">
+        <span>Keyfile passphrase (at least 8 characters)</span>
+        <input id="keyfile-passphrase" type="password" autocomplete="new-password" dir="ltr">
+      </label>
+      <label class="field">
+        <span>Generated Arbiter Pubkey</span>
+        <input id="app-pubkey" type="text" dir="ltr" readonly placeholder="Generated from npub or keyfile">
+      </label>
+    </div>
+    <div class="actions">
+      <button id="btn-generate-keyfile" class="btn btn-primary" type="button">Generate Encrypted Arbiter Keyfile</button>
+    </div>
+    <p id="keyfile-status" class="status">No keyfile generated yet.</p>
+    <p class="note">The file downloads as <code>monerosouk-arbiter-keyfile.json</code>. Keep the file and passphrase safe. The applicant needs both to unlock the arbiter account later.</p>
+  </section>
+
+  <section>
+    <h2 class="section-title">2. PGP challenge and public proof</h2>
+    <p>The challenge text below is generated from the handle, date, and Arbiter Pubkey. The applicant signs this exact text with the PGP key and posts the signed message at a public URL.</p>
+    <div class="field">
+      <span>Challenge text</span>
+      <pre id="pgp-challenge" class="mono-output">MoneroSouk Arbiter Application</pre>
+    </div>
+    <label class="field">
+      <span>ASCII armored PGP public key</span>
+      <textarea id="pgp-public-key" dir="ltr" spellcheck="false" placeholder="-----BEGIN PGP PUBLIC KEY BLOCK-----"></textarea>
+    </label>
+    <label class="field">
+      <span>PGP signed challenge text</span>
+      <textarea id="pgp-signed-challenge" dir="ltr" spellcheck="false" placeholder="-----BEGIN PGP SIGNED MESSAGE-----"></textarea>
+    </label>
+    <label class="field">
+      <span>Public URL where the signed message is posted</span>
+      <input id="proof-url" type="url" dir="ltr" spellcheck="false" placeholder="https://...">
+    </label>
+  </section>
+
+  <section>
+    <h2 class="section-title">3. Proof links and statement</h2>
+    <div class="form-grid">
+      <label class="field"><span>Stacker News</span><input id="proof-stacker" type="url" dir="ltr" spellcheck="false" placeholder="https://stacker.news/..."></label>
+      <label class="field"><span>Monero Research Lab or Lounge</span><input id="proof-mrl" type="url" dir="ltr" spellcheck="false" placeholder="https://..."></label>
+      <label class="field"><span>Matrix</span><input id="proof-matrix" type="text" dir="ltr" spellcheck="false" placeholder="@handle:server"></label>
+      <label class="field"><span>GitHub</span><input id="proof-github" type="url" dir="ltr" spellcheck="false" placeholder="https://github.com/..."></label>
+      <label class="field"><span>Personal site</span><input id="proof-site" type="url" dir="ltr" spellcheck="false" placeholder="https://..."></label>
+      <label class="field"><span>X</span><input id="proof-x" type="text" dir="ltr" spellcheck="false" placeholder="@handle or https://x.com/..."></label>
+      <label class="field"><span>Telegram</span><input id="proof-telegram" type="text" dir="ltr" spellcheck="false" placeholder="@handle"></label>
+      <label class="field"><span>Signal</span><input id="proof-signal" type="text" dir="ltr" spellcheck="false" placeholder="Signal username"></label>
+    </div>
+    <label class="field">
+      <span>Statement of trustworthiness and experience</span>
+      <textarea id="app-statement" spellcheck="false" placeholder="Public work, community roles, trade experience, languages, timezone, and availability."></textarea>
+    </label>
+    <div class="actions">
+      <button id="btn-build-packet" class="btn btn-primary" type="button">Build Application Packet</button>
+      <button id="btn-copy-packet" class="btn" type="button" disabled>Copy JSON</button>
+      <button id="btn-download-packet" class="btn" type="button" disabled>Download JSON</button>
+      <button id="btn-open-app" class="btn" type="button" disabled>Open App to Send Encrypted</button>
+    </div>
+    <p id="packet-status" class="status">Complete the required fields to build the application packet.</p>
+    <pre id="packet-output" class="mono-output"></pre>
+  </section>
+
+  <section>
+    <h2 class="section-title">How to submit</h2>
+    <div class="card">
+      <p>The application packet can be sent by any one of these routes:</p>
+      <ol>
+        <li>Open <code>/app/#arbiter-apply</code> and dispatch the packet as a NIP-44 encrypted kind 1059 event to expatri0tic over Nostr relays. The app needs a login signer first.</li>
+        <li>Use the contact page at <a href="https://expatriotic.me/contact" rel="noopener">expatriotic.me/contact</a>.</li>
+        <li>Send a Matrix message to <code>@expatriotic:matrix.org</code>.</li>
+        <li>Open a GitHub issue at <a href="https://github.com/expatri0tic/MoneroSouk/issues/new" rel="noopener">github.com/expatri0tic/MoneroSouk</a> and include the packet.</li>
+      </ol>
+      <p>Approval publishes a NIP-58 vouch from the bootstrap owner key. An approved profile becomes visible in the Trade Counter arbiter list.</p>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div class="row">
+      <span>MoneroSouk · MIT License · Zero Trackers · Zero Cookies</span>
+      <span><a href="./">Back to monerosouk.com</a> · <a href="verify.html">Verify</a></span>
+    </div>
+  </div>
+</footer>
+
+<script type="module">
+const $ = (id) => document.getElementById(id);
+const APPLICATION_FORMAT = "monerosouk-arbiter-application-v1";
+const APPLICATION_STORAGE_KEY = "monerosouk_arbiter_application";
+const KEYFILE_FILENAME = "monerosouk-arbiter-keyfile.json";
+const state = { keyfilePubkey: "", npubPubkey: "", date: new Date().toISOString().slice(0, 10), packet: null };
+let authModule = null;
+
+async function getAuth() {
+  if (!authModule) authModule = await import("/app/lib/arbiter_auth.mjs");
+  return authModule;
+}
+
+let worker = null;
+let workerSeq = 0;
+const pendingWorker = new Map();
+
+function callWorker(op, payload = {}) {
+  const id = ++workerSeq;
+  return new Promise((resolve) => {
+    pendingWorker.set(id, resolve);
+    worker.postMessage({ id, op, payload });
+  });
+}
+
+async function derivePubkey(skHex) {
+  if (!worker) {
+    worker = new Worker("/app/vault-worker.js", { type: "module" });
+    worker.onmessage = (e) => {
+      const fn = pendingWorker.get(e.data.id);
+      if (fn) {
+        pendingWorker.delete(e.data.id);
+        fn(e.data);
+      }
+    };
+    const res = await fetch("/app/monero_2of3.wasm");
+    if (!res.ok) throw new Error("WASM_FETCH_FAILED");
+    const bytes = await res.arrayBuffer();
+    const init = await callWorker("INIT_WASM", { bytes });
+    if (!init.ok) throw new Error(init.error || "WASM_INIT_FAILED");
+  }
+  const out = await callWorker("SECP_XONLY_PUB", { skHex });
+  if (!out || !out.ok || !out.pubHex) throw new Error(out?.error || "PUBKEY_DERIVATION_FAILED");
+  return out.pubHex;
+}
+
+function setStatus(id, text, kind = "") {
+  const el = $(id);
+  el.textContent = text;
+  el.className = "status" + (kind ? " " + kind : "");
+}
+
+function challengeText() {
+  return [
+    "MoneroSouk Arbiter Application",
+    "Handle: " + ($("app-handle").value.trim() || "[handle]"),
+    "Date: " + state.date,
+    "Arbiter Pubkey: " + (pubkey() || "[arbiter pubkey]")
+  ].join("\n");
+}
+
+function pubkey() {
+  return state.npubPubkey || state.keyfilePubkey || "";
+}
+
+function refreshChallenge() {
+  const text = challengeText();
+  $("pgp-challenge").textContent = text;
+  $("app-pubkey").value = pubkey();
+}
+
+function downloadText(filename, text) {
+  const blob = new Blob([text], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+$("app-npub").addEventListener("input", async () => {
+  const value = $("app-npub").value.trim();
+  if (!value) {
+    state.npubPubkey = "";
+    refreshChallenge();
+    return;
+  }
+  try {
+    const { decodeNpub } = await getAuth();
+    state.npubPubkey = decodeNpub(value);
+    refreshChallenge();
+    setStatus("keyfile-status", "Nostr npub decoded to an arbiter pubkey.", "ok");
+  } catch (_) {
+    state.npubPubkey = "";
+    refreshChallenge();
+    setStatus("keyfile-status", "Nostr npub is not valid. Check the npub or use an encrypted keyfile.", "error");
+  }
+});
+
+$("app-handle").addEventListener("input", refreshChallenge);
+
+$("btn-generate-keyfile").addEventListener("click", async () => {
+  try {
+    const passphrase = $("keyfile-passphrase").value;
+    if (passphrase.length < 8) throw new Error("PASSPHRASE_TOO_SHORT");
+    setStatus("keyfile-status", "Generating encrypted keyfile and deriving Arbiter Pubkey...");
+    const { generateArbiterKeyfile, arbiterKeyfileJson, KEYFILE_FILENAME: keyfileName } = await getAuth();
+    const keyfile = await generateArbiterKeyfile({
+      passphrase,
+      handle: $("app-handle").value.trim(),
+      derivePubkey
+    });
+    downloadText(keyfileName, arbiterKeyfileJson(keyfile));
+    state.keyfilePubkey = keyfile.pubkey;
+    $("keyfile-passphrase").value = "";
+    refreshChallenge();
+    setStatus("keyfile-status", "Encrypted keyfile downloaded. Arbiter Pubkey: " + keyfile.pubkey, "ok");
+  } catch (err) {
+    setStatus("keyfile-status", "Keyfile generation failed: " + String(err?.message || err), "error");
+  }
+});
+
+function buildPacket() {
+  const handle = $("app-handle").value.trim();
+  const arbiterPubkey = pubkey();
+  const pgpKey = $("pgp-public-key").value.trim();
+  const signed = $("pgp-signed-challenge").value.trim();
+  const proofUrl = $("proof-url").value.trim();
+  if (!handle) throw new Error("HANDLE_REQUIRED");
+  if (!/^[0-9a-f]{64}$/.test(arbiterPubkey)) throw new Error("ARBITER_PUBKEY_REQUIRED");
+  if (!pgpKey.includes("-----BEGIN PGP PUBLIC KEY BLOCK-----")) throw new Error("PGP_PUBLIC_KEY_REQUIRED");
+  if (!signed) throw new Error("PGP_SIGNED_CHALLENGE_REQUIRED");
+  if (!/^https?:\/\/\S+/i.test(proofUrl)) throw new Error("PUBLIC_PROOF_URL_REQUIRED");
+  return {
+    format: APPLICATION_FORMAT,
+    submittedAt: new Date().toISOString(),
+    handle,
+    npub: $("app-npub").value.trim(),
+    arbiterPubkey,
+    contact: {
+      matrix: $("proof-matrix").value.trim(),
+      x: $("proof-x").value.trim(),
+      telegram: $("proof-telegram").value.trim(),
+      signal: $("proof-signal").value.trim()
+    },
+    proofLinks: {
+      stackerNews: $("proof-stacker").value.trim(),
+      moneroResearchLab: $("proof-mrl").value.trim(),
+      github: $("proof-github").value.trim(),
+      site: $("proof-site").value.trim()
+    },
+    statement: $("app-statement").value.trim(),
+    pgp: {
+      publicKeyArmored: pgpKey,
+      signedChallenge: signed,
+      challenge: { text: challengeText(), date: state.date },
+      proofUrl
+    }
+  };
+}
+
+$("btn-build-packet").addEventListener("click", () => {
+  try {
+    const packet = buildPacket();
+    state.packet = packet;
+    localStorage.setItem(APPLICATION_STORAGE_KEY, JSON.stringify(packet));
+    $("packet-output").textContent = JSON.stringify(packet, null, 2);
+    $("btn-copy-packet").disabled = false;
+    $("btn-download-packet").disabled = false;
+    $("btn-open-app").disabled = false;
+    setStatus("packet-status", "Application packet ready. Copy, download, or open the app to send it encrypted.", "ok");
+  } catch (err) {
+    state.packet = null;
+    $("btn-copy-packet").disabled = true;
+    $("btn-download-packet").disabled = true;
+    $("btn-open-app").disabled = true;
+    setStatus("packet-status", "Packet incomplete: " + String(err?.message || err), "error");
+  }
+});
+
+$("btn-copy-packet").addEventListener("click", async () => {
+  if (!state.packet) return;
+  try {
+    await navigator.clipboard.writeText(JSON.stringify(state.packet, null, 2));
+    setStatus("packet-status", "Application packet copied to clipboard.", "ok");
+  } catch (_) {
+    setStatus("packet-status", "Clipboard access failed. Select and copy the JSON output.", "error");
+  }
+});
+
+$("btn-download-packet").addEventListener("click", () => {
+  if (!state.packet) return;
+  downloadText("monerosouk-arbiter-application.json", JSON.stringify(state.packet, null, 2) + "\n");
+  setStatus("packet-status", "Application packet downloaded.", "ok");
+});
+
+$("btn-open-app").addEventListener("click", () => {
+  if (!state.packet) return;
+  localStorage.setItem(APPLICATION_STORAGE_KEY, JSON.stringify(state.packet));
+  window.location.href = "/app/#arbiter-apply";
+});
+
+refreshChallenge();
+</script>
+</body>
+</html>

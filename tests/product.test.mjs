@@ -20,8 +20,14 @@ import {
 import {
   PICONERO,
   computeProtocolSplit,
+  computeArbiterDisputeSplit,
   PROTOCOL_FEE_BPS_NUM,
-  STAGENET_FEE_ADDRESS,
+  PROTOCOL_FEE_ADDRESS,
+  MAINNET_FEE_ADDRESS,
+  MAX_BETA_TRADE_XMR,
+  MAX_BETA_TRADE_PICONERO,
+  enforceBetaTradeCap,
+  isMainnetAddress,
   computeProtectedRate,
   computeCurrencyJitter,
   enforceNpubStarterLimit,
@@ -36,9 +42,32 @@ import {
 import {
   buildLowDataOfferFilter,
   buildArbiterProfileFilter,
+  parseOfferEvent,
+  parseArbiterProfileEvent,
+  mergeOfferBook,
   MakerOfferLockCoordinator,
-  createZeroMetadataWakeupPing
+  createZeroMetadataWakeupPing,
+  filterVouchedArbiters,
+  parseActiveArbiterList,
+  BOOTSTRAP_OWNER_PUBKEY
 } from "../client/lib/nostr_client.mjs";
+import { deriveNostrSecretHex } from "../client/lib/identity.mjs";
+import {
+  generateFiatVerificationCode,
+  formatFiatVerificationCode
+} from "../client/lib/receipt.mjs";
+import {
+  buildBadgeDefinitionTemplate,
+  buildBadgeAwardTemplate,
+  buildProfileBadgesTemplate,
+  parseProfileBadges,
+  evaluateArbiterOnboarding,
+  BADGE_DEFINITIONS,
+  KIND_BADGE_DEFINITION,
+  KIND_BADGE_AWARD,
+  KIND_PROFILE_BADGES
+} from "../client/lib/badges.mjs";
+import { formatWatermarkText } from "../client/lib/watermark.mjs";
 import {
   assertDisjointNodeSets,
   buildSortedSingleShotGetOutsBatch,
@@ -97,9 +126,40 @@ import {
   KIND_ARBITER_PROFILE
 } from "../client/lib/nostr_transport.mjs";
 import { startNostrRelayStub } from "./ws_relay_stub.mjs";
+import {
+  ORACLE_CACHE_MS,
+  PRICE_ENDPOINTS,
+  fetchPriceOracle,
+  getPriceOracle,
+  resetPriceOracleCache,
+  rateForCurrency,
+  selectSpotPrice
+} from "../client/lib/price_oracle.mjs";
+import { RTL_LANGS, dirForLang, applyDocumentDirection } from "../client/lib/rtl.mjs";
+import {
+  generateArbiterKeyfile,
+  unlockArbiterKeyfile,
+  createNip07Signer,
+  createNip46Signer,
+  parseBunkerUri,
+  buildNostrConnectUri,
+  decodeNpub
+} from "../client/lib/arbiter_auth.mjs";
+import {
+  OWNER_NPUB,
+  OWNER_PUBKEY,
+  buildMainnetArbiterProfileTemplate,
+  buildActiveArbiterListTemplate,
+  buildArbiterVouchAwardTemplate,
+  publishArbiterProfile,
+  approveArbiterApplication,
+  revokeArbiter,
+  parseApplicationPacket
+} from "../client/lib/arbiter_portal.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const CATALOG = JSON.parse(fs.readFileSync(path.join(ROOT, "client/data/rails.json"), "utf8"));
+const MAINNET_RECIPIENT = "44AFFq5kSiGBoZ4NMDwYtN18obc8AemS33DBLWs3H7otXft3XjrpDtQGv7SqSsaBYBb98uNbr2VBBEt7f2wfn3RVGQBEP3A";
 
 test("01: RFC 8032 Ed25519 bit-for-bit vector & pinned Slot #3 Arbiter authentication", async () => {
   const seed = Uint8Array.from({ length: 32 }, (_, i) => i);
@@ -125,40 +185,67 @@ test("01: RFC 8032 Ed25519 bit-for-bit vector & pinned Slot #3 Arbiter authentic
   );
 });
 
-test("02: mandatory 0.50% taker-pays protocol fee split (0% maker, no opt-in, fixed fee address) + 2-of-3 settlement", () => {
+test("02: mandatory 0.50% taker-pays protocol fee split (0% maker, no opt-in, fixed mainnet fee address, 1 XMR beta cap) + 2-of-3 settlement", () => {
   assert.equal(PROTOCOL_FEE_BPS_NUM, 50);
+  assert.equal(PROTOCOL_FEE_ADDRESS, MAINNET_FEE_ADDRESS);
+  assert.equal(MAX_BETA_TRADE_XMR, 1);
+  assert.equal(MAX_BETA_TRADE_PICONERO, PICONERO);
+  assert.equal(isMainnetAddress(MAINNET_FEE_ADDRESS), true);
+  assert.equal(isMainnetAddress(MAINNET_RECIPIENT), true);
+  assert.equal(isMainnetAddress("54SYHiF6rYd6ZxrxBFzobgXRVWeMvwCXvdPREvGNb6X5N5LrYdBM2mSJhzPo9SR2VzXPJPRv1wBsu8AbZFAfc8wQNqC78Et"), false);
+
   const sell = computeProtocolSplit({
     side: "MAKER_SELLS_XMR",
-    principalPiconero: 100_000_000_000n,
-    recipientAddr: "84BuyerAddr"
+    principalPiconero: PICONERO,
+    recipientAddr: MAINNET_RECIPIENT
   });
-  assert.equal(sell.protocolFeePiconero, 500_000_000n);
+  assert.equal(sell.protocolFeePiconero, 5_000_000_000n);
   assert.equal(sell.feePayer, "TAKER");
   assert.equal(sell.outputs.length, 2);
   assert.equal(sell.outputs[0].role, "BUYER_RECIPIENT");
-  assert.equal(sell.outputs[0].amount, 99_469_640_000n);
+  assert.equal(sell.outputs[0].amount, 994_969_640_000n);
   assert.equal(sell.outputs[1].role, "PROTOCOL_FEE");
-  assert.equal(sell.outputs[1].address, STAGENET_FEE_ADDRESS);
-  assert.equal(sell.outputs[1].amount, 500_000_000n);
-  assert.equal(sell.depositRequiredPiconero, 100_000_000_000n);
+  assert.equal(sell.outputs[1].address, MAINNET_FEE_ADDRESS);
+  assert.equal(sell.outputs[1].amount, 5_000_000_000n);
+  assert.equal(sell.depositRequiredPiconero, PICONERO);
 
   const buy = computeProtocolSplit({
     side: "MAKER_BUYS_XMR",
-    principalPiconero: 2n * PICONERO,
-    recipientAddr: "84MakerAddr"
+    principalPiconero: 500_000_000_000n,
+    recipientAddr: MAINNET_RECIPIENT
   });
-  assert.equal(buy.protocolFeePiconero, 10_000_000_000n);
+  assert.equal(buy.protocolFeePiconero, 2_500_000_000n);
   assert.equal(buy.feePayer, "TAKER");
-  assert.equal(buy.outputs[0].amount, 2n * PICONERO);
-  assert.equal(buy.outputs[1].address, STAGENET_FEE_ADDRESS);
-  assert.equal(buy.outputs[1].amount, 10_000_000_000n);
-  assert.equal(buy.depositRequiredPiconero, 2n * PICONERO + 10_000_000_000n + 30_360_000n);
+  assert.equal(buy.outputs[0].amount, 500_000_000_000n);
+  assert.equal(buy.outputs[1].address, MAINNET_FEE_ADDRESS);
+  assert.equal(buy.outputs[1].amount, 2_500_000_000n);
+  assert.equal(buy.depositRequiredPiconero, 502_530_360_000n);
 
   assert.throws(
     () => computeProtocolSplit({
       side: "MAKER_SELLS_XMR",
-      principalPiconero: 100_000_000_000n,
-      recipientAddr: "84BuyerAddr",
+      principalPiconero: PICONERO + 1n,
+      recipientAddr: MAINNET_RECIPIENT
+    }),
+    /BETA_TRADE_CAP_EXCEEDED/
+  );
+  assert.throws(
+    () => enforceBetaTradeCap({ principalPiconero: PICONERO + 1n }),
+    /BETA_TRADE_CAP_EXCEEDED/
+  );
+  assert.throws(
+    () => computeProtocolSplit({
+      side: "MAKER_SELLS_XMR",
+      principalPiconero: PICONERO,
+      recipientAddr: "54SYHiF6rYd6ZxrxBFzobgXRVWeMvwCXvdPREvGNb6X5N5LrYdBM2mSJhzPo9SR2VzXPJPRv1wBsu8AbZFAfc8wQNqC78Et"
+    }),
+    /BAD_MAINNET_ADDRESS/
+  );
+  assert.throws(
+    () => computeProtocolSplit({
+      side: "MAKER_SELLS_XMR",
+      principalPiconero: PICONERO,
+      recipientAddr: MAINNET_RECIPIENT,
       feeAddress: "88WrongFeeAddress"
     }),
     /BAD_FEE_ADDRESS/
@@ -542,7 +629,7 @@ test("11: ABI v6 builds a real SignableTransaction and 2-of-3 signs it to a fina
   const { instance } = await WebAssembly.instantiate(wasm, {});
   const abi = createSignerAbi(instance.exports);
   const signer = async (op, payload) => abi.call(op, payload);
-  const RECIPIENT = "54kuPY9Ggm65EFpiFv9g8cSobegGcpn6n3FKtURkabksWszASD36pejRGFCw59pqXVSt5dj9dqRHk8d5g1CJAWCuTeTzuCb";
+  const RECIPIENT = MAINNET_RECIPIENT;
   const journal = new CrashSafeJournal();
   const reviews = [];
 
@@ -553,7 +640,7 @@ test("11: ABI v6 builds a real SignableTransaction and 2-of-3 signs it to a fina
   assert.equal(happy.groupPubsAgree, true);
   assert.equal(happy.viewScalarsAgree, true);
   assert.equal(happy.depositAddressesAgree, true);
-  assert.match(happy.depositAddress, /^5[1-9A-HJ-NP-Za-km-z]{94}$/, "stagenet legacy address");
+  assert.match(happy.depositAddress, /^4[1-9A-HJ-NP-Za-km-z]{94}$/, "mainnet legacy address");
   assert.equal(happy.txidAgree, true, "both signers must derive the same txid");
   assert.match(happy.txidHex, /^[0-9a-f]{64}$/);
   assert.equal(BigInt(happy.principal), 2395898000000n);
@@ -565,7 +652,7 @@ test("11: ABI v6 builds a real SignableTransaction and 2-of-3 signs it to a fina
   assert.equal(reviews.length, 2, "both coalition signers review the payout before TX_SHARE");
   assert.ok(reviews.every((p) =>
     p.feeBps === 50 &&
-    p.feeAddress === STAGENET_FEE_ADDRESS &&
+    p.feeAddress === MAINNET_FEE_ADDRESS &&
     p.feeRouting === "PROTOCOL" &&
     p.feeRoutingLabel === "Protocol" &&
     p.feeAmount === happy.tip &&
@@ -573,8 +660,8 @@ test("11: ABI v6 builds a real SignableTransaction and 2-of-3 signs it to a fina
     /^[0-9a-f]{64}$/.test(p.txLockDigestHex)
   ));
   assert.ok(happy.txBytes > 1000, "assembled tx must be a real RingCT blob");
-  assert.equal(happy.txKeys.length, 1, "legacy recipient: one tx key");
-  assert.match(happy.txKeys[0], /^[0-9a-f]{64}$/);
+  assert.ok(happy.txKeys.length >= 1, "subaddress fee output may add transaction keys");
+  assert.ok(happy.txKeys.every((k) => /^[0-9a-f]{64}$/.test(k)));
   const rec = await journal.loadCheckpoint("TRD-TX-11");
   assert.equal(rec.snapshot.depositAddress, happy.depositAddress);
   assert.equal(rec.snapshot.keysHex.length > 64, true);
@@ -604,12 +691,12 @@ test("11: ABI v6 builds a real SignableTransaction and 2-of-3 signs it to a fina
 
   // Same 50 bps amount but a different fee destination must alter txLockDigest.
   const feeDestA = await signer("BUILD_TX", {
-    hf: 16, net: 1, ovkHex: ovk, inputsHex, recipient: RECIPIENT,
-    tip: STAGENET_FEE_ADDRESS, tipBps: 50, change: happy.depositAddress,
+    hf: 16, net: 0, ovkHex: ovk, inputsHex, recipient: RECIPIENT,
+    tip: MAINNET_FEE_ADDRESS, tipBps: 50, change: happy.depositAddress,
     feePerWeight: 20000, feeMask: 10000
   });
   const feeDestB = await signer("BUILD_TX", {
-    hf: 16, net: 1, ovkHex: ovk, inputsHex, recipient: RECIPIENT,
+    hf: 16, net: 0, ovkHex: ovk, inputsHex, recipient: RECIPIENT,
     tip: RECIPIENT, tipBps: 50, change: happy.depositAddress,
     feePerWeight: 20000, feeMask: 10000
   });
@@ -617,7 +704,7 @@ test("11: ABI v6 builds a real SignableTransaction and 2-of-3 signs it to a fina
   assert.notEqual(feeDestA.txLockDigestHex, feeDestB.txLockDigestHex, "fee destination must bind into txLockDigest");
   await assert.rejects(
     () => signer("BUILD_TX", {
-      hf: 16, net: 1, ovkHex: ovk, inputsHex, recipient: RECIPIENT,
+      hf: 16, net: 0, ovkHex: ovk, inputsHex, recipient: RECIPIENT,
       tip: RECIPIENT, tipBps: 251, change: happy.depositAddress,
       feePerWeight: 20000, feeMask: 10000
     }),
@@ -626,7 +713,7 @@ test("11: ABI v6 builds a real SignableTransaction and 2-of-3 signs it to a fina
   // Wrong network address is rejected at parse, not silently encoded.
   await assert.rejects(
     () => signer("BUILD_TX", {
-      hf: 16, net: 0, ovkHex: ovk, inputsHex, recipient: RECIPIENT,
+      hf: 16, net: 1, ovkHex: ovk, inputsHex, recipient: RECIPIENT,
       tip: "", tipBps: 0, change: happy.depositAddress,
       feePerWeight: 20000, feeMask: 10000
     }),
@@ -779,7 +866,7 @@ test("13: live Nostr transport runs 3-party DKG + 2-of-3 signing over WebSocket 
     assert.equal(dkg.every((d) => d.groupPubHex === dkg[0].groupPubHex), true);
     assert.equal(dkg.every((d) => d.viewScalarHex === dkg[0].viewScalarHex), true);
     assert.equal(parties.every((c) => c.depositAddress === parties[0].depositAddress), true);
-    assert.match(parties[0].depositAddress, /^5[1-9A-HJ-NP-Za-km-z]{94}$/);
+    assert.match(parties[0].depositAddress, /^4[1-9A-HJ-NP-Za-km-z]{94}$/);
 
     const sigs = await Promise.all(parties.slice(0, 2).map((c) => c.runSigning([1, 2])));
     assert.equal(sigs[0].sigHex, sigs[1].sigHex, "both coalition signers agree");
@@ -867,7 +954,7 @@ test("14: kind 30078 order book + arbiter profile templates and namespace filter
   const profile = buildArbiterProfileTemplate({
     arbiterId: "arbiter-1",
     pubHex: "cd".repeat(32),
-    networks: ["stagenet"],
+    networks: ["mainnet"],
     bondPolicy: "capped"
   });
   assert.equal(profile.kind, KIND_ARBITER_PROFILE);
@@ -881,20 +968,31 @@ test("14: kind 30078 order book + arbiter profile templates and namespace filter
   assert.equal(profileFilter.limit, 50);
 });
 
-test("15: curated stagenet pools are disjoint, community-only, and USDT rails are explicit", () => {
+test("15: curated mainnet pools are disjoint, community-only, and USDT rails are explicit", () => {
   assert.equal(assertCuratedPoolsDisjoint(), true);
   assert.ok(CLEARNET_NODE_SETS.lookup.length >= 2);
   assert.ok(TOR_NODE_SETS.lookup.length >= 2);
+  assert.deepEqual(CLEARNET_NODE_SETS.lookup.map((n) => n.url), [
+    "https://mainnet.xmr.kernal.eu:18089",
+    "https://node.sethforprivacy.com:443"
+  ]);
+  assert.deepEqual(CLEARNET_NODE_SETS.broadcast.map((n) => n.url), [
+    "https://node.monerodevs.org:18089",
+    "https://xmr-node.cakewallet.com:18081"
+  ]);
 
   const lookupOps = new Set(CLEARNET_NODE_SETS.lookup.map((n) => n.operator));
   assert.equal(lookupOps.size, CLEARNET_NODE_SETS.lookup.length, "Set A operators must be independent");
   for (const n of CLEARNET_NODE_SETS.lookup) {
     assert.match(n.url, /^https:\/\//);
+    assert.equal(n.url.includes("stagenet"), false);
+    assert.equal(n.url.includes("38089"), false);
     assert.equal(n.cors, true);
     assert.equal(n.tor, false);
   }
   for (const n of CLEARNET_NODE_SETS.broadcast) {
     assert.match(n.url, /^https:\/\//);
+    assert.equal(n.url.includes("stagenet"), false);
     assert.equal(n.noCorsBroadcast, true);
     assert.equal(lookupOps.has(n.operator), false, "Set B must not share a Set A operator");
   }
@@ -903,7 +1001,8 @@ test("15: curated stagenet pools are disjoint, community-only, and USDT rails ar
     assert.equal(n.cors, true, "Tor lookup requires readable CORS headers");
   }
   for (const n of TOR_NODE_SETS.broadcast) {
-    assert.match(n.url, /^http:\/\/[a-z2-7]+\.onion:\d+$/);
+    assert.match(n.url, /^https:\/\//);
+    assert.equal(n.noCorsBroadcast, true);
   }
   assert.equal(nodeSetsForHost("monerosouk.com"), CLEARNET_NODE_SETS);
   assert.equal(nodeSetsForHost("abc.onion"), TOR_NODE_SETS);
@@ -990,11 +1089,14 @@ test("16: Set A single-shot sorted get_outs -> 16-ring with >=2 node agreement a
     /LYING_NODE_DETECTED/
   );
 
+  assert.equal((await getInfo("https://right.example", {
+    fetchImpl: async () => jsonResponse({ nettype: "mainnet", status: "OK" })
+  })).nettype, "mainnet");
   await assert.rejects(
     () => getInfo("https://wrong.example", {
-      fetchImpl: async () => jsonResponse({ nettype: "mainnet", status: "OK" })
+      fetchImpl: async () => jsonResponse({ nettype: "stagenet", status: "OK" })
     }),
-    /WRONG_NETWORK/
+    /WRONG_NETWORK:stagenet/
   );
 });
 
@@ -1120,4 +1222,618 @@ test("18: broadcast strictly on Set B and verify txid acceptance on Set A", asyn
     }),
     /TX_NOT_FOUND/
   );
+});
+
+test("19: Milestone 3 arbitration, persistent identity, offer book, NIP-58 badges and receipt code", async () => {
+  const arbiterFee = MAINNET_FEE_ADDRESS;
+  const recipient = MAINNET_RECIPIENT;
+  const dispute = computeArbiterDisputeSplit({
+    side: "MAKER_SELLS_XMR",
+    principalPiconero: PICONERO,
+    recipientAddr: recipient,
+    arbiterFeeAddress: arbiterFee
+  });
+  assert.equal(dispute.feeRouting, "ARBITER");
+  assert.equal(dispute.feeRole, "ARBITER_FEE");
+  assert.equal(dispute.protocolFeePiconero, 5_000_000_000n);
+  assert.equal(dispute.outputs.find((o) => o.role === "ARBITER_FEE").address, arbiterFee);
+  assert.throws(
+    () => computeArbiterDisputeSplit({
+      side: "MAKER_SELLS_XMR",
+      principalPiconero: PICONERO,
+      recipientAddr: recipient,
+      arbiterFeeAddress: "not-an-address"
+    }),
+    /BAD_ARBITER_FEE_ADDRESS/
+  );
+  assert.throws(
+    () => computeArbiterDisputeSplit({
+      side: "MAKER_SELLS_XMR",
+      principalPiconero: PICONERO + 1n,
+      recipientAddr: recipient,
+      arbiterFeeAddress: arbiterFee
+    }),
+    /BETA_TRADE_CAP_EXCEEDED/
+  );
+
+  const wasm = fs.readFileSync(path.join(ROOT, "client", "monero_2of3.wasm"));
+  const { instance } = await WebAssembly.instantiate(wasm, {});
+  const abi = createSignerAbi(instance.exports);
+  const signer = async (op, payload) => abi.call(op, payload);
+  const reviews = [];
+  const disputeTx = await runLocalThreePartyTxCeremony({
+    signer,
+    tradeId: "TRD-M3-DISPUTE",
+    coalition: [1, 3],
+    recipient,
+    tip: arbiterFee,
+    tipBps: 50,
+    feeRouting: "ARBITER",
+    onPayoutReview: (p) => reviews.push(p)
+  });
+  assert.equal(disputeTx.txidAgree, true);
+  assert.equal(reviews.length, 2);
+  assert.ok(reviews.every((p) => p.feeRouting === "ARBITER" && p.feeAddress === arbiterFee && p.feeBps === 50));
+
+  const seedHex = "11".repeat(32);
+  const nostrSkA = await deriveNostrSecretHex(seedHex);
+  const nostrSkB = await deriveNostrSecretHex(seedHex);
+  assert.match(nostrSkA, /^[0-9a-f]{64}$/);
+  assert.equal(nostrSkA, nostrSkB);
+  assert.notEqual(nostrSkA, seedHex);
+  await assert.rejects(() => deriveNostrSecretHex("bad"), /BAD_IDENTITY_SEED/);
+
+  const codeA = await generateFiatVerificationCode({ tradeId: "TRD-M3-1", receiverSeedHex: seedHex });
+  const codeB = await generateFiatVerificationCode({ tradeId: "TRD-M3-1", receiverSeedHex: seedHex });
+  const codeC = await generateFiatVerificationCode({ tradeId: "TRD-M3-2", receiverSeedHex: seedHex });
+  assert.match(codeA, /^[0-9A-Z]{8}$/);
+  assert.equal(codeA, codeB);
+  assert.notEqual(codeA, codeC);
+  assert.equal(formatFiatVerificationCode(codeA), `${codeA.slice(0, 4)}-${codeA.slice(4)}`);
+  assert.ok(formatWatermarkText("TRD-M3-1", { isoDate: "2026-01-01T00:00:00Z", verificationCode: codeA }).includes(codeA));
+
+  const offerTemplate = buildOfferEventTemplate({
+    offerId: "offer-m3",
+    side: "MAKER_SELLS_XMR",
+    currency: "thb",
+    rail: "promptpay",
+    amountMin: 100,
+    amountMax: 5000,
+    arbiterPubHex: "ab".repeat(32)
+  });
+  const offerEvent = { ...offerTemplate, id: "ev-old", pubkey: "cd".repeat(32), created_at: 10 };
+  const parsedOffer = parseOfferEvent(offerEvent);
+  assert.equal(parsedOffer.offerId, "offer-m3");
+  assert.equal(parsedOffer.currency, "THB");
+  assert.equal(parsedOffer.amountMax, 5000);
+  const newerOffer = { ...offerEvent, id: "ev-new", created_at: 20, content: JSON.stringify({ ...JSON.parse(offerEvent.content), amountMax: 6000 }) };
+  assert.equal(mergeOfferBook([offerEvent, newerOffer], 50).length, 1);
+  assert.equal(mergeOfferBook([offerEvent, newerOffer], 50)[0].amountMax, 6000);
+  assert.equal(parseOfferEvent({ ...offerEvent, kind: 1 }), null);
+
+  const profileTemplate = buildArbiterProfileTemplate({
+    arbiterId: "arb-m3",
+    pubHex: "ef".repeat(32),
+    networks: ["mainnet"],
+    bondPolicy: "none-beta",
+    rails: ["*"],
+    feeAddress: arbiterFee
+  });
+  const parsedProfile = parseArbiterProfileEvent({ ...profileTemplate, id: "ev-prof", pubkey: "ef".repeat(32), created_at: 30 });
+  assert.equal(parsedProfile.arbiterId, "arb-m3");
+  assert.equal(parsedProfile.feeAddress, arbiterFee);
+
+  const def = buildBadgeDefinitionTemplate({
+    badgeId: BADGE_DEFINITIONS["silver-medal"].id,
+    name: BADGE_DEFINITIONS["silver-medal"].name,
+    description: BADGE_DEFINITIONS["silver-medal"].description
+  });
+  assert.equal(def.kind, KIND_BADGE_DEFINITION);
+  assert.equal(def.kind, 30009);
+  const award = buildBadgeAwardTemplate({
+    issuerPubHex: "ab".repeat(32),
+    badgeId: "silver-medal",
+    recipientPubHex: "cd".repeat(32)
+  });
+  assert.equal(award.kind, KIND_BADGE_AWARD);
+  assert.equal(award.kind, 8);
+  const profileBadges = buildProfileBadgesTemplate({
+    badges: [{ issuerPubHex: "ab".repeat(32), badgeId: "silver-medal", awardEventId: "award-1" }]
+  });
+  assert.equal(profileBadges.kind, KIND_PROFILE_BADGES);
+  assert.equal(profileBadges.kind, 30008);
+  assert.equal(parseProfileBadges({ ...profileBadges, id: "bp-1" }).length, 1);
+
+  const early = evaluateArbiterOnboarding({ hasPersistentIdentity: true, settledTrades: 0, signedVouches: 0, wotScore: 0 });
+  assert.equal(early.eligible, false);
+  assert.deepEqual(early.missing, ["beta-participation", "wot-or-vouch"]);
+  const silver = evaluateArbiterOnboarding({ hasPersistentIdentity: true, settledTrades: 5, signedVouches: 1, wotScore: 0 });
+  assert.equal(silver.eligible, true);
+  assert.equal(silver.medal, "silver-medal");
+  const gold = evaluateArbiterOnboarding({ hasPersistentIdentity: true, settledTrades: 25, signedVouches: 3, wotScore: 2 });
+  assert.equal(gold.medal, "gold-medal");
+});
+
+test("20: price oracle median, 5% band, single-feed, FX fallback, fail-open and 120s cache", async () => {
+  resetPriceOracleCache();
+  const ts = Date.UTC(2026, 11, 21, 12, 0, 0);
+  const goodFetch = async (url) => {
+    if (url === PRICE_ENDPOINTS.coingecko) return jsonResponse({ monero: { usd: 100 } });
+    if (url === PRICE_ENDPOINTS.kraken) return jsonResponse({ result: { XXMRZUSD: { c: ["102"] } } });
+    if (url === PRICE_ENDPOINTS.htx) return jsonResponse({ status: "ok", tick: { close: 104 } });
+    if (url === PRICE_ENDPOINTS.fxPrimary) return jsonResponse({ date: "2026-12-21", usd: { thb: 35, eur: 0.5, btc: 0.00001 } });
+    throw new Error(`unexpected fetch ${url}`);
+  };
+  const snap = await fetchPriceOracle({ fetchImpl: goodFetch, now: ts });
+  assert.equal(snap.ok, true);
+  assert.equal(snap.xmrUsd, 102);
+  assert.equal(snap.method, "median");
+  assert.deepEqual(snap.sources, ["coingecko", "kraken", "htx"]);
+  assert.equal(snap.fx.source, "jsdelivr");
+  assert.equal(snap.timestamp, "2026-12-21T12:00:00.000Z");
+  assert.equal(rateForCurrency(snap, "USD").rate, 102);
+  assert.equal(rateForCurrency(snap, "USDT").rate, 102);
+  assert.equal(rateForCurrency(snap, "THB").rate, 102 * 35);
+  assert.equal(rateForCurrency(snap, "EUR").rate, 102 * 0.5);
+  assert.equal(rateForCurrency(snap, "BTC").rate, 102 * 0.00001);
+
+  const disagree = selectSpotPrice([{ source: "a", price: 100 }, { source: "b", price: 106 }]);
+  assert.equal(disagree.ok, false);
+  assert.equal(disagree.reason, "PRICE_DISAGREEMENT");
+  const single = selectSpotPrice([{ source: "a", price: 100 }, { source: "b", price: null }]);
+  assert.equal(single.ok, true);
+  assert.equal(single.price, 100);
+  assert.equal(single.method, "single");
+
+  const fxFallback = await fetchPriceOracle({
+    fetchImpl: async (url) => {
+      if (url === PRICE_ENDPOINTS.coingecko) throw new Error("offline");
+      if (url === PRICE_ENDPOINTS.kraken) return jsonResponse({ result: { XXMRZUSD: { c: ["101"] } } });
+      if (url === PRICE_ENDPOINTS.htx) return jsonResponse({ status: "ok", tick: { close: null } });
+      if (url === PRICE_ENDPOINTS.fxPrimary) throw new Error("down");
+      if (url === PRICE_ENDPOINTS.fxFallback) return jsonResponse({ date: "2026-12-21", usd: { thb: 36 } });
+      throw new Error(`unexpected fetch ${url}`);
+    },
+    now: ts
+  });
+  assert.equal(fxFallback.ok, true);
+  assert.equal(fxFallback.xmrUsd, 101);
+  assert.deepEqual(fxFallback.sources, ["kraken"]);
+  assert.equal(fxFallback.method, "single");
+  assert.equal(fxFallback.fx.source, "pages.dev");
+  assert.equal(rateForCurrency(fxFallback, "THB").rate, 101 * 36);
+
+  const failed = await fetchPriceOracle({
+    fetchImpl: async () => { throw new Error("down"); },
+    now: ts
+  });
+  assert.equal(failed.ok, false);
+  assert.equal(failed.reason, "NO_PRICE_FEED");
+  assert.equal(rateForCurrency(failed, "USD"), null);
+
+  resetPriceOracleCache();
+  let count = 0;
+  const cachedFetch = async (url) => {
+    count += 1;
+    return goodFetch(url);
+  };
+  const first = await getPriceOracle({ fetchImpl: cachedFetch, now: 1000 });
+  assert.equal(first.ok, true);
+  assert.equal(count, 4);
+  const second = await getPriceOracle({ fetchImpl: cachedFetch, now: 1000 + ORACLE_CACHE_MS - 1 });
+  assert.equal(second.ok, true);
+  assert.equal(second.cached, true);
+  assert.equal(count, 4);
+  const third = await getPriceOracle({ fetchImpl: cachedFetch, now: 1000 + ORACLE_CACHE_MS });
+  assert.equal(third.ok, true);
+  assert.equal(count, 8);
+});
+
+test("21: all 29 currencies, 26 locale files, RTL helper and warning-gate onion link", async () => {
+  const expectedCurrencies = [
+    "THB", "IDR", "VND", "PHP", "JPY", "KRW", "KES", "ZAR", "NGN",
+    "EUR", "VES", "PEN", "PYG", "UYU", "BRL", "USD", "USDT", "BTC",
+    "INR", "MXN", "EGP", "PKR", "BDT", "CNY", "GTQ", "UZS", "NPR", "MAD", "COP"
+  ];
+  assert.equal(Object.keys(CATALOG.currencies).length, 29);
+  for (const code of expectedCurrencies) {
+    const meta = CATALOG.currencies[code];
+    assert.ok(meta, `Missing currency ${code}`);
+    assert.ok(Array.isArray(meta.rails) && meta.rails.length > 0, `${code} rails`);
+    assert.equal(typeof meta.sampleRate, "number");
+    assert.ok(meta.sampleRate > 0, `${code} sampleRate`);
+  }
+  const expectedRails = {
+    INR: ["UPI", "IMPS"],
+    MXN: ["SPEI"],
+    EGP: ["InstaPay Egypt", "Vodafone Cash"],
+    PKR: ["Raast", "Easypaisa", "JazzCash"],
+    BDT: ["bKash", "Nagad", "Rocket"],
+    CNY: ["Alipay", "WeChat Pay"],
+    GTQ: ["ACH / Banrural", "Tigo Money"],
+    UZS: ["Uzcard / Humo", "Payme", "Click"],
+    NPR: ["eSewa", "Khalti", "connectIPS"],
+    MAD: ["Bank Transfer", "CIH"],
+    COP: ["Nequi", "Bancolombia", "Bre-B"]
+  };
+  for (const [code, names] of Object.entries(expectedRails)) {
+    assert.deepEqual(CATALOG.currencies[code].rails.map((r) => r.name), names, `${code} rails`);
+  }
+  assert.equal(CATALOG.currencies.UZS.decimals, 0);
+  assert.equal(CATALOG.currencies.COP.decimals, 0);
+  for (const code of ["INR", "MXN", "EGP", "PKR", "BDT", "CNY", "GTQ", "NPR", "MAD"]) {
+    assert.equal(CATALOG.currencies[code].decimals, 2, `${code} decimals`);
+  }
+  const covered = new Set(CATALOG.defaultArbiters.flatMap((a) => a.currencies));
+  for (const code of expectedCurrencies) assert.ok(covered.has(code), `${code} needs a default arbiter`);
+
+  const fxRates = {
+    inr: 92.36, mxn: 20.12, egp: 54.15, pkr: 276.28, bdt: 124.72,
+    cny: 6.70, gtq: 7.65, uzs: 12119.53, npr: 147.85, mad: 10.35, cop: 3433.09
+  };
+  const oracle = await fetchPriceOracle({
+    fetchImpl: async (url) => {
+      if (url === PRICE_ENDPOINTS.coingecko) return jsonResponse({ monero: { usd: 100 } });
+      if (url === PRICE_ENDPOINTS.kraken) return jsonResponse({ result: { XXMRZUSD: { c: ["101"] } } });
+      if (url === PRICE_ENDPOINTS.htx) return jsonResponse({ status: "ok", tick: { close: 102 } });
+      if (url === PRICE_ENDPOINTS.fxPrimary) return jsonResponse({ date: "2026-12-21", usd: fxRates });
+      throw new Error(`unexpected fetch ${url}`);
+    },
+    now: 1234567890000
+  });
+  assert.equal(oracle.ok, true);
+  for (const code of ["INR", "MXN", "EGP", "PKR", "BDT", "CNY", "GTQ", "UZS", "NPR", "MAD", "COP"]) {
+    const r = rateForCurrency(oracle, code);
+    assert.ok(r && r.rate > 0, `${code} oracle rate`);
+    assert.equal(r.rate, 101 * fxRates[code.toLowerCase()]);
+  }
+
+  const expectedLocales = ["en", "es", "id", "pt", "sw", "th", "zh", "hi", "ar", "fr", "bn", "ur", "ru", "de", "ja", "pcm", "vi", "tl", "mr", "te", "ta", "pa", "tr", "fa", "ha", "ko"].sort();
+  const i18nDir = path.join(ROOT, "client/i18n");
+  const files = fs.readdirSync(i18nDir).filter((f) => f.endsWith(".json")).sort();
+  assert.deepEqual(files, expectedLocales.map((l) => `${l}.json`));
+  const en = JSON.parse(fs.readFileSync(path.join(i18nDir, "en.json"), "utf8"));
+  const enKeys = Object.keys(en).sort();
+  for (const locale of expectedLocales) {
+    const data = JSON.parse(fs.readFileSync(path.join(i18nDir, `${locale}.json`), "utf8"));
+    assert.deepEqual(Object.keys(data).sort(), enKeys, `${locale}.json key parity`);
+    for (const key of enKeys) {
+      assert.equal(typeof data[key], "string", `${locale}.${key} type`);
+      assert.ok(data[key].trim().length > 0, `${locale}.${key} empty`);
+    }
+  }
+
+  const html = fs.readFileSync(path.join(ROOT, "client/index.html"), "utf8");
+  const langSelect = html.match(/<select id="sel-lang"[\s\S]*?<\/select>/)[0];
+  const langValues = [...langSelect.matchAll(/value="([a-z]+)"/g)].map((m) => m[1]).sort();
+  assert.deepEqual(langValues, expectedLocales);
+  assert.ok(html.includes('href="http://kkfytyloksrf77iewwwyiwhcnbybvo5uezu5r3wdxtxk5wnnd2cpofad.onion/app/"'));
+  assert.equal(html.includes("not live yet"), false);
+
+  assert.deepEqual([...RTL_LANGS].sort(), ["ar", "fa", "ur"]);
+  for (const lang of ["ar", "ur", "fa"]) assert.equal(dirForLang(lang), "rtl");
+  for (const lang of ["en", "es", "zh", "ja", "pcm"]) assert.equal(dirForLang(lang), "ltr");
+  const fakeDoc = { documentElement: { dir: "ltr", lang: "en" } };
+  assert.equal(applyDocumentDirection(fakeDoc, "ar"), "rtl");
+  assert.equal(fakeDoc.documentElement.dir, "rtl");
+  assert.equal(fakeDoc.documentElement.lang, "ar");
+  assert.equal(applyDocumentDirection(fakeDoc, "en"), "ltr");
+  assert.equal(fakeDoc.documentElement.dir, "ltr");
+});
+
+test("22: service worker v2.0.14 lazy-loads non-English locales", () => {
+  const sw = fs.readFileSync(path.join(ROOT, "client/sw.js"), "utf8");
+  assert.ok(sw.includes('const CACHE = "monerosouk-v2.0.14";'));
+  assert.ok(sw.includes('"./i18n/en.json"'));
+  assert.ok(sw.includes('"./lib/rtl.mjs"'));
+  for (const locale of ["zh", "hi", "ar", "fr", "bn", "ur", "ru", "de", "ja", "pcm", "vi", "tl", "es", "pt", "id", "sw", "th"]) {
+    assert.equal(sw.includes(`./i18n/${locale}.json`), false, `${locale} must be lazy-loaded`);
+  }
+  for (const lazy of ["arbiter_auth.mjs", "arbiter_portal.mjs", "arbiter_desk.mjs"]) {
+    assert.equal(sw.includes(`./lib/${lazy}`), false, `${lazy} must be lazy-loaded`);
+  }
+});
+
+test("23: exact onion hostname and encrypted arbiter keyfile round-trip", async () => {
+  const host = "kkfytyloksrf77iewwwyiwhcnbybvo5uezu5r3wdxtxk5wnnd2cpofad.onion";
+  assert.equal(host.split(".")[0].length, 56);
+  assert.equal(host.length, 62);
+  const html = fs.readFileSync(path.join(ROOT, "client/index.html"), "utf8");
+  assert.ok(html.includes(`http://${host}/app/`));
+
+  const wasm = fs.readFileSync(path.join(ROOT, "client", "monero_2of3.wasm"));
+  const { instance } = await WebAssembly.instantiate(wasm, {});
+  const abi = createSignerAbi(instance.exports);
+  const signer = async (op, payload) => abi.call(op, payload);
+  const derivePubkey = async (skHex) => (await signer("SECP_XONLY_PUB", { skHex })).pubHex;
+  const secretHex = "11".repeat(32);
+  const expectedPub = await derivePubkey(secretHex);
+  const keyfile = await generateArbiterKeyfile({
+    passphrase: "correct horse battery",
+    secretHex,
+    derivePubkey,
+    handle: "alice",
+    iterations: 10000,
+    now: Date.UTC(2026, 11, 21)
+  });
+  assert.equal(keyfile.format, "monerosouk-arbiter-keyfile-v1");
+  assert.equal(keyfile.kdf, "PBKDF2-SHA256");
+  assert.equal(keyfile.cipher, "AES-256-GCM");
+  assert.equal(keyfile.pubkey, expectedPub);
+  assert.equal(JSON.stringify(keyfile).includes(secretHex), false);
+
+  const roundTripped = JSON.parse(JSON.stringify(keyfile));
+  const unlocked = await unlockArbiterKeyfile(roundTripped, "correct horse battery", derivePubkey);
+  assert.equal(unlocked.secretHex, secretHex);
+  assert.equal(unlocked.pubkey, expectedPub);
+  assert.equal(unlocked.handle, "alice");
+  await assert.rejects(
+    () => unlockArbiterKeyfile(roundTripped, "wrong passphrase", derivePubkey),
+    /KEYFILE_BAD_PASSPHRASE/
+  );
+  await assert.rejects(
+    () => unlockArbiterKeyfile({ ...roundTripped, pubkey: "00".repeat(32) }, "correct horse battery", derivePubkey),
+    /KEYFILE_PUBKEY_MISMATCH/
+  );
+});
+
+test("24: NIP-07 and NIP-46 mock adapters, mainnet profile publish, NIP-58 owner vouches", async () => {
+  assert.equal(decodeNpub(OWNER_NPUB), OWNER_PUBKEY);
+  assert.equal(OWNER_PUBKEY, BOOTSTRAP_OWNER_PUBKEY);
+  const mockPub = "ab".repeat(32);
+  const nip07Calls = [];
+  const nip07 = await createNip07Signer({
+    getPublicKey: async () => mockPub,
+    signEvent: async (ev) => ({ ...ev, pubkey: mockPub, id: "cd".repeat(32), sig: "ef".repeat(64) }),
+    nip44: {
+      encrypt: async (peer, plain) => { nip07Calls.push(["encrypt", peer, plain]); return `enc:${plain}`; },
+      decrypt: async (peer, cipher) => { nip07Calls.push(["decrypt", peer, cipher]); return "plain"; }
+    }
+  });
+  assert.equal(nip07.mode, "nip07");
+  assert.equal(nip07.pubkey, mockPub);
+  const signed7 = await nip07.signEvent({ kind: 8, tags: [], content: "" });
+  assert.equal(signed7.sig, "ef".repeat(64));
+  assert.equal(await nip07.nip44Encrypt("12".repeat(32), "hello"), "enc:hello");
+  assert.equal(await nip07.nip44Decrypt("12".repeat(32), "cipher"), "plain");
+  assert.equal(nip07Calls.length, 2);
+
+  const rpcCalls = [];
+  const nip46 = createNip46Signer({
+    pubkey: mockPub,
+    rpc: async (method, params) => {
+      rpcCalls.push([method, params]);
+      if (method === "sign_event") return JSON.stringify({ ...JSON.parse(params[0]), pubkey: mockPub, id: "aa".repeat(32), sig: "bb".repeat(64) });
+      if (method === "nip44_encrypt") return "cipher46";
+      if (method === "nip44_decrypt") return "plain46";
+      throw new Error("unexpected method");
+    }
+  });
+  assert.equal(nip46.mode, "nip46");
+  const signed46 = await nip46.signEvent({ kind: 8, tags: [], content: "" });
+  assert.equal(signed46.kind, 8);
+  assert.equal(await nip46.nip44Encrypt("12".repeat(32), "hello"), "cipher46");
+  assert.equal(await nip46.nip44Decrypt("12".repeat(32), "cipher"), "plain46");
+  assert.deepEqual(rpcCalls.map((c) => c[0]), ["sign_event", "nip44_encrypt", "nip44_decrypt"]);
+
+  const bunker = parseBunkerUri(`bunker://${OWNER_PUBKEY}?relay=${encodeURIComponent("wss://relay.example")}&secret=s1&perms=sign_event,nip44_encrypt`);
+  assert.equal(bunker.remotePubkey, OWNER_PUBKEY);
+  assert.deepEqual(bunker.relays, ["wss://relay.example"]);
+  assert.equal(bunker.secret, "s1");
+  assert.deepEqual(bunker.perms, ["sign_event", "nip44_encrypt"]);
+  const connectUri = buildNostrConnectUri({ clientPubkey: mockPub, relays: ["wss://relay.example"], secret: "s2", perms: ["sign_event"] });
+  assert.ok(connectUri.startsWith(`nostrconnect://${mockPub}?`));
+  assert.ok(connectUri.includes("relay=wss%3A%2F%2Frelay.example"));
+  assert.ok(connectUri.includes("secret=s2"));
+
+  const applicant = "12".repeat(32);
+  const baseProfile = {
+    pubHex: applicant,
+    handle: "Alice",
+    moneroAddress: MAINNET_RECIPIENT,
+    languages: ["en", "es"],
+    timezone: "UTC+7",
+    hours: "09:00 to 22:00",
+    proofLinks: { stackerNews: "https://stacker.news/alice", github: "https://github.com/alice", moneroResearchLab: "", site: "" },
+    pgpFingerprint: "ABCD EF01",
+    pgpProofUrl: "https://example.org/pgp",
+    status: "active"
+  };
+  const profileTemplate = buildMainnetArbiterProfileTemplate(baseProfile);
+  assert.equal(profileTemplate.kind, 30078);
+  assert.ok(profileTemplate.tags.some((t) => t[0] === "net" && t[1] === "mainnet"));
+  const parsedProfile = parseArbiterProfileEvent({ ...profileTemplate, id: "p1", pubkey: applicant, created_at: 10 });
+  assert.deepEqual(parsedProfile.networks, ["mainnet"]);
+  assert.equal(parsedProfile.moneroAddress, MAINNET_RECIPIENT);
+  assert.equal(parsedProfile.handle, "Alice");
+  assert.equal(parsedProfile.status, "active");
+  assert.deepEqual(parsedProfile.proofLinks.github, "https://github.com/alice");
+  assert.throws(() => buildMainnetArbiterProfileTemplate({ ...baseProfile, moneroAddress: "54SYHiF6rYd6ZxrxBFzobgXRVWeMvwCXvdPREvGNb6X5N5LrYdBM2mSJhzPo9SR2VzXPJPRv1wBsu8AbZFAfc8wQNqC78Et" }), /BAD_ARBITER_ADDRESS/);
+
+  let published = null;
+  const applicantSigner = {
+    pubkey: applicant,
+    async signEvent(ev) { return { ...ev, pubkey: applicant, id: "11".repeat(32), sig: "22".repeat(64) }; }
+  };
+  const mockRelay = { async publish(ev) { published = ev; return { relaysSent: 1, relaysTotal: 1 }; } };
+  const pubRes = await publishArbiterProfile({ signer: applicantSigner, relayClient: mockRelay, profile: { ...baseProfile } });
+  assert.equal(pubRes.event.kind, 30078);
+  assert.equal(published.id, pubRes.event.id);
+  assert.equal(pubRes.event.pubkey, applicant);
+
+  const profileEvent = { ...profileTemplate, id: "p1", pubkey: applicant, created_at: 10 };
+  const awardTemplate = buildArbiterVouchAwardTemplate({ applicantPubHex: applicant, profileEventId: "p1" });
+  assert.equal(awardTemplate.kind, 8);
+  const awardEvent = { ...awardTemplate, id: "a1", pubkey: OWNER_PUBKEY, created_at: 20, sig: "33".repeat(64) };
+  const listTemplate = buildActiveArbiterListTemplate({ pubkeys: [applicant] });
+  const listEvent = { ...listTemplate, id: "l1", pubkey: OWNER_PUBKEY, created_at: 21, sig: "44".repeat(64) };
+  assert.deepEqual(parseActiveArbiterList(listEvent).arbiters, [applicant]);
+  const active = await filterVouchedArbiters({ profiles: [profileEvent], events: [awardEvent, listEvent] });
+  assert.equal(active.length, 1);
+  assert.equal(active[0].pubHex, applicant);
+  assert.equal((await filterVouchedArbiters({ profiles: [profileEvent], events: [listEvent] })).length, 0);
+  const pausedEvent = { ...buildMainnetArbiterProfileTemplate({ ...baseProfile, status: "paused" }), id: "p2", pubkey: applicant, created_at: 30 };
+  assert.equal((await filterVouchedArbiters({ profiles: [pausedEvent], events: [awardEvent, listEvent] })).length, 0);
+  const forgedEvent = { ...profileTemplate, id: "p3", pubkey: "99".repeat(32), created_at: 40 };
+  assert.equal((await filterVouchedArbiters({ profiles: [forgedEvent], events: [awardEvent, listEvent] })).length, 0);
+  const revokedList = { ...buildActiveArbiterListTemplate({ pubkeys: [] }), id: "l2", pubkey: OWNER_PUBKEY, created_at: 31, sig: "55".repeat(64) };
+  assert.equal((await filterVouchedArbiters({ profiles: [profileEvent], events: [awardEvent, listEvent, revokedList] })).length, 0);
+
+  const ownerSigner = {
+    pubkey: OWNER_PUBKEY,
+    async signEvent(ev) { return { ...ev, pubkey: OWNER_PUBKEY, id: "66".repeat(32), sig: "77".repeat(64) }; }
+  };
+  const relayPublishes = [];
+  const ownerRelay = { async publish(ev) { relayPublishes.push(ev); return { relaysSent: 1, relaysTotal: 1 }; } };
+  const approved = await approveArbiterApplication({ applicantPubHex: applicant, profileEventId: "p1", ownerSigner, relayClient: ownerRelay, activePubkeys: [] });
+  assert.deepEqual(approved.activePubkeys, [applicant]);
+  assert.deepEqual(relayPublishes.map((e) => e.kind), [8, 30008]);
+  await assert.rejects(
+    () => approveArbiterApplication({ applicantPubHex: applicant, ownerSigner: { ...ownerSigner, pubkey: applicant }, relayClient: ownerRelay }),
+    /NOT_BOOTSTRAP_OWNER/
+  );
+  const revoked = await revokeArbiter({ applicantPubHex: applicant, ownerSigner, relayClient: ownerRelay, activePubkeys: [applicant] });
+  assert.deepEqual(revoked.activePubkeys, []);
+  assert.equal(relayPublishes[2].kind, 30008);
+
+  const packet = parseApplicationPacket({ format: "monerosouk-arbiter-application-v1", handle: "Alice", arbiterPubkey: applicant, npub: "", pgp: {} });
+  assert.equal(packet.applicantPubkey, applicant);
+  assert.throws(() => parseApplicationPacket({ handle: "Alice", arbiterPubkey: "bad" }), /BAD_APPLICANT_PUBKEY/);
+});
+
+test("25: arbitrate page is static, dash-free, no XSS sinks, and carries keyfile and dispatch controls", () => {
+  const html = fs.readFileSync(path.join(ROOT, "site/arbitrate.html"), "utf8");
+  assert.ok(html.includes('href="style.css"'));
+  assert.ok(html.includes("Generate Encrypted Arbiter Keyfile"));
+  assert.ok(html.includes("monerosouk-arbiter-keyfile.json"));
+  assert.ok(html.includes("PGP signed challenge text"));
+  assert.ok(html.includes("Build Application Packet"));
+  assert.ok(html.includes("/app/#arbiter-apply"));
+  assert.ok(html.includes('http-equiv="onion-location"'));
+  assert.equal(html.includes("innerHTML"), false);
+  assert.equal(html.includes("outerHTML"), false);
+  assert.equal(html.includes("insertAdjacentHTML"), false);
+  assert.equal(html.includes("eval("), false);
+  assert.equal(html.includes("\u2013"), false);
+  assert.equal(html.includes("\u2014"), false);
+  const app = fs.readFileSync(path.join(ROOT, "client/app.js"), "utf8");
+  assert.ok(app.includes('import("./lib/arbiter_desk.mjs")'));
+  assert.equal(/from "\.\/lib\/arbiter_(?:auth|portal)\.mjs"/.test(app), false);
+});
+
+test("26: three independent clients settle happy path and remote arbiter dispute over a live relay stub", async () => {
+  const wasmBytes = fs.readFileSync(path.join(ROOT, "client", "monero_2of3.wasm"));
+  const relay = await startNostrRelayStub();
+  const closers = [];
+  async function makeClient(role) {
+    const { instance } = await WebAssembly.instantiate(wasmBytes, {});
+    const abi = createSignerAbi(instance.exports);
+    const signer = async (op, payload) => abi.call(op, payload);
+    const transport = new NostrRelayClient({
+      relays: [relay.url],
+      reconnectBaseMs: 25,
+      reconnectMaxMs: 150
+    });
+    closers.push(() => transport.close());
+    return { role, signer, transport };
+  }
+  async function makeRoom(tradeId, feeRouting, onReview) {
+    const clients = await Promise.all([1, 2, 3].map((role) => makeClient(role)));
+    const parties = [];
+    for (const c of clients) {
+      const ceremony = new TradeRoomCeremony({
+        tradeId,
+        role: c.role,
+        signer: c.signer,
+        transport: c.transport,
+        feeRouting,
+        onPayoutReview: onReview
+      });
+      await ceremony.initRoomKey();
+      parties.push(ceremony);
+    }
+    const peerList = parties.map((p) => ({ role: p.roleIndex, roomPubHex: p.roomPubHex }));
+    for (const p of parties) p.setPeers(peerList);
+    await Promise.all(parties.map((p) => p.runDkg()));
+    assert.equal(parties.every((p) => p.depositAddress === parties[0].depositAddress), true);
+    assert.match(parties[0].depositAddress, /^4[1-9A-HJ-NP-Za-km-z]{94}$/);
+    assert.equal(new Set(parties.map((p) => p.keysHex)).size, 3, "each client has its own key share");
+    return { parties, clients };
+  }
+  try {
+    const { parties: happy } = await makeRoom("TRD-3B-HAPPY", "PROTOCOL", null);
+    const inputsHex = (await happy[0].signer("TEST_INPUT", { groupPubHex: happy[0].groupPubHex, seed: 77 })).inputsHex;
+    const ovkHex = "ab".repeat(32);
+    happy[2].detach();
+    happy[2].transport.close();
+    const happySigned = await Promise.all(
+      [happy[0], happy[1]].map((p) => p.runTxCeremony({
+        coalition: [1, 2],
+        recipient: MAINNET_RECIPIENT,
+        tip: PROTOCOL_FEE_ADDRESS,
+        tipBps: 50,
+        inputsHex,
+        ovkHex
+      }))
+    );
+    assert.equal(happySigned[0].txidHex, happySigned[1].txidHex);
+    assert.equal(happySigned[0].tip, happySigned[1].tip);
+    assert.equal(BigInt(happySigned[0].tip), (BigInt(happySigned[0].principal) * 50n) / 10000n);
+
+    const disputeReviews = [];
+    const { parties: dispute } = await makeRoom("TRD-3B-DISPUTE", "ARBITER", (p) => disputeReviews.push(p));
+    const disputeInputs = (await dispute[0].signer("TEST_INPUT", { groupPubHex: dispute[0].groupPubHex, seed: 88 })).inputsHex;
+    const arbiterFeeAddress = MAINNET_RECIPIENT;
+    dispute[1].detach();
+    dispute[1].transport.close();
+    const disputeSigned = await Promise.all(
+      [dispute[0], dispute[2]].map((p) => p.runTxCeremony({
+        coalition: [1, 3],
+        recipient: MAINNET_RECIPIENT,
+        tip: arbiterFeeAddress,
+        tipBps: 50,
+        inputsHex: disputeInputs,
+        ovkHex
+      }))
+    );
+    assert.equal(disputeSigned[0].txidHex, disputeSigned[1].txidHex);
+    assert.equal(disputeSigned[0].tip, disputeSigned[1].tip);
+    assert.ok(disputeSigned[0].txHex.length > 2000);
+    assert.equal(disputeReviews.length, 2);
+    assert.ok(disputeReviews.every((p) => p.feeRouting === "ARBITER" && p.feeAddress === arbiterFeeAddress && p.feeBps === 50));
+  } finally {
+    for (const close of closers) close();
+    await relay.close();
+  }
+});
+
+test("27: release pages and docs carry Mainnet Beta, onion-location and zero dashes", () => {
+  const onion = "http://kkfytyloksrf77iewwwyiwhcnbybvo5uezu5r3wdxtxk5wnnd2cpofad.onion/";
+  for (const page of ["site/index.html", "site/arbitrate.html", "site/verify.html"]) {
+    const html = fs.readFileSync(path.join(ROOT, page), "utf8");
+    assert.ok(html.includes(`http-equiv="onion-location" content="${onion}"`), `${page} onion-location`);
+  }
+  const index = fs.readFileSync(path.join(ROOT, "site/index.html"), "utf8");
+  assert.equal(index.includes("\u2013"), false);
+  assert.equal(index.includes("\u2014"), false);
+  assert.ok(index.includes("BETA PREVIEW"));
+  assert.ok(index.includes("1 XMR"));
+  assert.ok(index.includes('href="/arbitrate.html"'));
+  assert.ok(index.includes('href="/app/#arbiter"'));
+  assert.ok(index.includes('href="/verify.html"'));
+  assert.ok(index.includes('href="/app/"'));
+  assert.ok(index.includes("Maker fee: 0%"));
+  assert.ok(index.includes("Taker fee: 0.50%"));
+  assert.ok(index.includes("Tor mirror"));
+  assert.ok(index.includes("available now"));
+  assert.ok(index.includes(`${onion}app/`));
+  assert.equal(index.includes("expatri0tic serves as the temporary default arbiter"), false);
+  assert.equal(index.includes("dispute controls are still being finished"), false);
+  assert.equal(index.includes("Test network only"), false);
+  for (const doc of ["README.md", "VERIFYING.md", "site/verify.html"]) {
+    const text = fs.readFileSync(path.join(ROOT, doc), "utf8");
+    assert.ok(text.includes("v0.2.0-beta.1"), `${doc} release tag`);
+    assert.ok(text.includes("1 XMR"), `${doc} 1 XMR cap`);
+    assert.ok(text.includes("4A72 3993 EA02 5855 E799 A0C1 CF39 A7C1 D2E1 C8EC") || text.includes("4A723993EA025855E799A0C1CF39A7C1D2E1C8EC"), `${doc} fingerprint`);
+  }
 });

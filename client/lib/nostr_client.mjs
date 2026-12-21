@@ -1,9 +1,6 @@
-// Low-Data Invisible Nostr Relay Transport (3G / Budget Android Optimized)
-// - Bounded filters (limit <= 50, auto-close on EOSE for browse queries)
-// - Two-key split: persistent reputation key vs. fresh per-trade ephemeral room key
-// - Atomic Maker ACCEPT tie-breaker preventing multi-Taker collisions on public relays
+// Low-data Nostr relay transport: bounded filters, two-key split, atomic Maker ACCEPT.
 import { ed25519Sign, ed25519Verify, bytesToHex, hexToBytes } from "./ed25519.mjs";
-import { canonicalJsonBytes } from "./protocol.mjs";
+import { canonicalJsonBytes, isMainnetAddress } from "./protocol.mjs";
 
 export const OFFER_NAMESPACE = "monerosouk-v1";
 export const KIND_RESTING_OFFER = 30078;
@@ -11,6 +8,10 @@ export const KIND_ARBITER_PROFILE = 30078;
 export const KIND_TRADE_INTENT = 21059;
 export const KIND_MAKER_ACCEPT = 21060;
 export const KIND_TRADE_RECEIPT = 38385;
+export const BOOTSTRAP_OWNER_NPUB = "npub138xw4ym33jw06g0u2mesxlmgj2esgecrpwnlrcy9v503hh6wqzmscakdee";
+export const BOOTSTRAP_OWNER_PUBKEY = "89ccea93718c9cfd21fc56f3037f6892b30467030ba7f1e085651f1bdf4e00b7";
+export const ACTIVE_ARBITER_LIST_D = `${OFFER_NAMESPACE}:active-arbiters`;
+export const ARBITER_VOUCH_BADGE = "arbiter-vouch";
 
 // Geographically diverse default relays (non-single-ASN)
 export const DEFAULT_RELAYS = [
@@ -39,6 +40,153 @@ export function buildArbiterProfileFilter({ limit = 50 } = {}) {
     "#t": [OFFER_NAMESPACE],
     limit: Math.min(Math.max(1, Number(limit || 50)), 50)
   };
+}
+
+// Parse kind 30078 offer; signature verification is left to the caller (WASM BIP-340).
+export function parseOfferEvent(ev) {
+  if (!ev || ev.kind !== KIND_RESTING_OFFER || !Array.isArray(ev.tags)) return null;
+  if (typeof ev.content !== "string" || !ev.content) return null;
+  const tag = (name) => {
+    const hit = ev.tags.find((t) => Array.isArray(t) && t[0] === name);
+    return hit && hit[1] != null ? String(hit[1]) : "";
+  };
+  if (tag("t") !== OFFER_NAMESPACE || tag("type") !== "offer") return null;
+  let body;
+  try {
+    body = JSON.parse(ev.content);
+  } catch {
+    return null;
+  }
+  if (!body || typeof body !== "object") return null;
+  const offerId = String(body.offerId ?? tag("d").replace(`${OFFER_NAMESPACE}:offer:`, ""));
+  if (!offerId) return null;
+  const min = Number(body.amountMin ?? tag("min"));
+  const max = Number(body.amountMax ?? tag("max"));
+  return {
+    id: ev.id || null,
+    pubkey: ev.pubkey || null,
+    createdAt: Number(ev.created_at || 0),
+    offerId,
+    side: String(body.side ?? tag("s")),
+    currency: String(body.currency ?? tag("c")).toUpperCase(),
+    rail: String(body.rail ?? tag("rail")),
+    amountMin: Number.isFinite(min) ? min : null,
+    amountMax: Number.isFinite(max) ? max : null,
+    arbiterPubHex: String(body.arbiterPubHex ?? tag("arbiter")),
+    fee: String(body.fee ?? (tag("fee") || "0.50% taker / 0% maker"))
+  };
+}
+
+export function parseArbiterProfileEvent(ev) {
+  if (!ev || ev.kind !== KIND_ARBITER_PROFILE || !Array.isArray(ev.tags)) return null;
+  const tag = (name) => {
+    const hit = ev.tags.find((t) => Array.isArray(t) && t[0] === name);
+    return hit && hit[1] != null ? String(hit[1]) : "";
+  };
+  if (tag("t") !== OFFER_NAMESPACE || tag("type") !== "arbiter-profile") return null;
+  let body;
+  try { body = ev.content ? JSON.parse(ev.content) : {}; } catch { return null; }
+  const arbiterId = String(body.arbiterId ?? tag("d").replace(`${OFFER_NAMESPACE}:arbiter:`, ""));
+  const pubHex = String(body.pubHex ?? tag("p"));
+  if (!arbiterId || !/^[0-9a-f]{64}$/i.test(pubHex)) return null;
+  const proofLinks = body.proofLinks && typeof body.proofLinks === "object" ? body.proofLinks : {};
+  return {
+    id: ev.id || null,
+    pubkey: ev.pubkey || null,
+    createdAt: Number(ev.created_at || 0),
+    arbiterId,
+    pubHex,
+    networks: Array.isArray(body.networks) ? body.networks.map(String) : String(tag("net") || "mainnet").split(","),
+    bondPolicy: String(body.bondPolicy ?? (tag("bond") || "unspecified")),
+    rails: Array.isArray(body.rails) ? body.rails.map(String) : ["*"],
+    feeAddress: String(body.feeAddress ?? tag("fee_address") ?? ""),
+    handle: String(body.handle ?? tag("handle") ?? arbiterId),
+    moneroAddress: String(body.moneroAddress ?? tag("monero") ?? ""),
+    languages: Array.isArray(body.languages) ? body.languages.map(String) : String(body.languages ?? tag("lang") ?? "").split(",").filter(Boolean),
+    timezone: String(body.timezone ?? tag("tz") ?? ""),
+    hours: String(body.hours ?? tag("hours") ?? ""),
+    proofLinks: {
+      stackerNews: String(proofLinks.stackerNews ?? tag("stacker_news") ?? ""),
+      moneroResearchLab: String(proofLinks.moneroResearchLab ?? tag("mrl_lounge") ?? ""),
+      github: String(proofLinks.github ?? tag("github") ?? ""),
+      site: String(proofLinks.site ?? tag("site") ?? "")
+    },
+    pgpFingerprint: String(body.pgpFingerprint ?? tag("pgp") ?? ""),
+    pgpProofUrl: String(body.pgpProofUrl ?? tag("pgp_proof") ?? ""),
+    status: String(body.status ?? tag("status") ?? "active").toLowerCase()
+  };
+}
+
+export function parseActiveArbiterList(ev) {
+  if (!ev || ev.kind !== 30008 || !Array.isArray(ev.tags)) return null;
+  const d = ev.tags.find((t) => Array.isArray(t) && t[0] === "d");
+  if (!d || d[1] !== ACTIVE_ARBITER_LIST_D) return null;
+  const arbiters = [...new Set(ev.tags.filter((t) => Array.isArray(t) && t[0] === "p" && /^[0-9a-f]{64}$/i.test(String(t[1] || ""))).map((t) => String(t[1]).toLowerCase()))];
+  return { id: ev.id || null, pubkey: String(ev.pubkey || "").toLowerCase(), createdAt: Number(ev.created_at || 0), arbiters };
+}
+
+export async function filterVouchedArbiters({
+  profiles = [],
+  events = [],
+  ownerPubkey = BOOTSTRAP_OWNER_PUBKEY,
+  verifyEvent = null
+} = {}) {
+  const owner = String(ownerPubkey || "").toLowerCase();
+  const vouchEvents = [];
+  for (const ev of events) {
+    if (!ev || ev.pubkey?.toLowerCase() !== owner) continue;
+    if (ev.kind !== 8 && ev.kind !== 30008) continue;
+    if (verifyEvent && ev.id && ev.sig) {
+      if (!(await verifyEvent(ev))) continue;
+    }
+    vouchEvents.push(ev);
+  }
+  const lists = vouchEvents.map(parseActiveArbiterList).filter(Boolean).sort((a, b) => b.createdAt - a.createdAt);
+  const activeSet = lists.length ? new Set(lists[0].arbiters) : null;
+  const awarded = new Set();
+  for (const ev of vouchEvents) {
+    if (ev.kind !== 8) continue;
+    const badgeOk = (ev.tags || []).some((t) => Array.isArray(t) && t[0] === "a" && String(t[1]).startsWith(`30009:${owner}:`) && String(t[1]).endsWith(`:${ARBITER_VOUCH_BADGE}`));
+    if (!badgeOk) continue;
+    for (const t of ev.tags || []) {
+      if (Array.isArray(t) && t[0] === "p" && /^[0-9a-f]{64}$/i.test(String(t[1] || ""))) {
+        awarded.add(String(t[1]).toLowerCase());
+      }
+    }
+  }
+  const byPub = new Map();
+  for (const item of profiles) {
+    const raw = item && typeof item.kind === "number" ? item : null;
+    const p = raw ? parseArbiterProfileEvent(raw) : item;
+    if (!p) continue;
+    const pub = String(p.pubHex || "").toLowerCase();
+    if (!/^[0-9a-f]{64}$/.test(pub)) continue;
+    if (p.pubkey && String(p.pubkey).toLowerCase() !== pub) continue;
+    if (raw && verifyEvent && raw.id && raw.sig && !(await verifyEvent(raw))) continue;
+    if (!p.networks.map((n) => n.toLowerCase()).includes("mainnet")) continue;
+    if (p.status !== "active") continue;
+    if (!isMainnetAddress(p.moneroAddress)) continue;
+    if (!awarded.has(pub)) continue;
+    if (activeSet && !activeSet.has(pub)) continue;
+    const prev = byPub.get(pub);
+    if (!prev || p.createdAt >= prev.createdAt) byPub.set(pub, p);
+  }
+  return [...byPub.values()].sort((a, b) => b.createdAt - a.createdAt);
+}
+
+// Deduplicate relay copies by offerId+maker, keeping newest; cap at limit (max 50).
+export function mergeOfferBook(events, limit = 50) {
+  const byKey = new Map();
+  for (const ev of events || []) {
+    const offer = parseOfferEvent(ev);
+    if (!offer) continue;
+    const key = `${offer.pubkey || ""}:${offer.offerId}`;
+    const prev = byKey.get(key);
+    if (!prev || offer.createdAt >= prev.createdAt) byKey.set(key, offer);
+  }
+  return [...byKey.values()]
+    .sort((a, b) => b.createdAt - a.createdAt || String(a.offerId).localeCompare(String(b.offerId)))
+    .slice(0, Math.min(Math.max(1, Number(limit || 50)), 50));
 }
 
 export function buildTradeRoomFilter({ ephemeralRoomPubHex }) {
@@ -96,9 +244,7 @@ export function createZeroMetadataWakeupPing(offerId) {
   };
 }
 
-/**
- * Low-data EOSE-closing multi-relay query helper for browser runtime.
- */
+// Low-data multi-relay query helper; closes on EOSE.
 export async function fetchOffersOnceLowData({ relays = DEFAULT_RELAYS, filter, timeoutMs = 3500 }) {
   if (typeof globalThis.WebSocket === "undefined") return [];
   const subId = "xmr-" + Math.random().toString(36).slice(2, 8);

@@ -22,7 +22,12 @@ input, select, textarea { background: #0d1117; color: #f0f6fc; border: 1px solid
 .summary > div { display: flex; justify-content: space-between; gap: 8px; }
 .summary .total { border-block-start: 1px solid #21262d; padding-block-start: 7px; font-size: 15px; }
 .green { color: #3fb950; }
-.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; white-space: pre-wrap; word-break: break-all; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; white-space: pre-wrap; word-break: break-all; direction: ltr; unicode-bidi: isolate; }
+[dir="rtl"] .mono, [dir="rtl"] code, [dir="rtl"] .ltr, [dir="rtl"] input[dir="ltr"], [dir="rtl"] textarea[dir="ltr"] { direction: ltr; unicode-bidi: isolate; text-align: left; }
+.backup-box { display: flex; flex-direction: column; gap: 8px; }
+.backup-box .btn-primary { padding: 10px; font-size: 13px; }
+.portal-form, .portal-app { display: flex; flex-direction: column; gap: 8px; }
+.portal-app { border: 1px solid #30363d; border-radius: 10px; padding: 10px; margin: 6px 0; }
 .btn-primary { background: #f7931a; color: #0d1117; border: none; border-radius: 12px; padding: 13px; font-size: 15px; font-weight: 700; cursor: pointer; }
 .btn-primary:disabled { opacity: 0.55; cursor: wait; }
 .btn-ghost { background: transparent; color: #8b949e; border: 1px solid #30363d; border-radius: 10px; padding: 9px; cursor: pointer; }

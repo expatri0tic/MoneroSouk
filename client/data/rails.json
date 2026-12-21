@@ -27,13 +27,21 @@
         "IDR",
         "VND",
         "PHP",
+        "INR",
+        "BDT",
+        "PKR",
+        "NPR",
+        "UZS",
         "USDT",
         "BTC"
       ],
       "languages": [
         "en",
         "th",
-        "id"
+        "id",
+        "hi",
+        "bn",
+        "ur"
       ]
     },
     {
@@ -62,12 +70,15 @@
         "KES",
         "ZAR",
         "NGN",
+        "EGP",
+        "MAD",
         "USDT",
         "BTC"
       ],
       "languages": [
         "en",
-        "sw"
+        "sw",
+        "ar"
       ]
     },
     {
@@ -80,6 +91,9 @@
         "PYG",
         "UYU",
         "BRL",
+        "MXN",
+        "GTQ",
+        "COP",
         "ARS",
         "USD",
         "USDT",
@@ -98,13 +112,16 @@
       "currencies": [
         "JPY",
         "KRW",
+        "CNY",
         "USD",
         "USDT",
         "BTC"
       ],
       "languages": [
         "en",
-        "es"
+        "es",
+        "zh",
+        "ja"
       ]
     }
   ],
@@ -575,6 +592,153 @@
           "tier": "CRYPTO_BRIDGE",
           "supportsMemo": false
         }
+      ]
+    },
+    "INR": {
+      "region": "SOUTH_ASIA",
+      "decimals": 2,
+      "jitterMode": "CENTS_01_89",
+      "sampleRate": 34227.14,
+      "starterLimit": 35000,
+      "minTrade": 500,
+      "maxTrade": 500000,
+      "rails": [
+        { "id": "UPI", "name": "UPI", "tier": "INSTANT_PUSH", "supportsMemo": false },
+        { "id": "IMPS", "name": "IMPS", "tier": "INSTANT_PUSH", "supportsMemo": true }
+      ]
+    },
+    "MXN": {
+      "region": "LATAM",
+      "decimals": 2,
+      "jitterMode": "CENTS_01_89",
+      "sampleRate": 7456.16,
+      "starterLimit": 7500,
+      "minTrade": 200,
+      "maxTrade": 100000,
+      "rails": [
+        { "id": "SPEI", "name": "SPEI", "tier": "INSTANT_PUSH", "supportsMemo": true }
+      ]
+    },
+    "EGP": {
+      "region": "AFRICA",
+      "decimals": 2,
+      "jitterMode": "CENTS_01_89",
+      "sampleRate": 20068.32,
+      "starterLimit": 20000,
+      "minTrade": 500,
+      "maxTrade": 300000,
+      "rails": [
+        { "id": "INSTAPAY_EG", "name": "InstaPay Egypt", "tier": "INSTANT_PUSH", "supportsMemo": true },
+        { "id": "VODAFONE_CASH", "name": "Vodafone Cash", "tier": "MOBILE_MONEY", "supportsMemo": false }
+      ]
+    },
+    "PKR": {
+      "region": "SOUTH_ASIA",
+      "decimals": 2,
+      "jitterMode": "CENTS_01_89",
+      "sampleRate": 102385.49,
+      "starterLimit": 100000,
+      "minTrade": 1000,
+      "maxTrade": 1000000,
+      "rails": [
+        { "id": "RAAST", "name": "Raast", "tier": "INSTANT_PUSH", "supportsMemo": false },
+        { "id": "EASYPAISA", "name": "Easypaisa", "tier": "MOBILE_MONEY", "supportsMemo": false },
+        { "id": "JAZZCASH", "name": "JazzCash", "tier": "MOBILE_MONEY", "supportsMemo": false }
+      ]
+    },
+    "BDT": {
+      "region": "SOUTH_ASIA",
+      "decimals": 2,
+      "jitterMode": "CENTS_01_89",
+      "sampleRate": 46219.79,
+      "starterLimit": 45000,
+      "minTrade": 1000,
+      "maxTrade": 600000,
+      "rails": [
+        { "id": "BKASH", "name": "bKash", "tier": "MOBILE_MONEY", "supportsMemo": false },
+        { "id": "NAGAD", "name": "Nagad", "tier": "MOBILE_MONEY", "supportsMemo": false },
+        { "id": "ROCKET", "name": "Rocket", "tier": "MOBILE_MONEY", "supportsMemo": false }
+      ]
+    },
+    "CNY": {
+      "region": "EAST_ASIA",
+      "decimals": 2,
+      "jitterMode": "CENTS_01_89",
+      "sampleRate": 2484.71,
+      "starterLimit": 2500,
+      "minTrade": 100,
+      "maxTrade": 50000,
+      "rails": [
+        { "id": "ALIPAY", "name": "Alipay", "tier": "MOBILE_MONEY", "supportsMemo": false },
+        { "id": "WECHAT_PAY", "name": "WeChat Pay", "tier": "MOBILE_MONEY", "supportsMemo": false }
+      ]
+    },
+    "GTQ": {
+      "region": "LATAM",
+      "decimals": 2,
+      "jitterMode": "CENTS_01_89",
+      "sampleRate": 2836.68,
+      "starterLimit": 3000,
+      "minTrade": 100,
+      "maxTrade": 30000,
+      "rails": [
+        { "id": "ACH_BANRURAL", "name": "ACH / Banrural", "tier": "INSTANT_PUSH", "supportsMemo": true },
+        { "id": "TIGO_MONEY", "name": "Tigo Money", "tier": "MOBILE_MONEY", "supportsMemo": false }
+      ]
+    },
+    "UZS": {
+      "region": "CENTRAL_ASIA",
+      "decimals": 0,
+      "jitterMode": "INT_100_8900",
+      "sampleRate": 4491256.28,
+      "starterLimit": 4500000,
+      "minTrade": 100000,
+      "maxTrade": 80000000,
+      "rails": [
+        { "id": "UZCARD_HUMO", "name": "Uzcard / Humo", "tier": "INSTANT_PUSH", "supportsMemo": false },
+        { "id": "PAYME", "name": "Payme", "tier": "MOBILE_MONEY", "supportsMemo": false },
+        { "id": "CLICK", "name": "Click", "tier": "MOBILE_MONEY", "supportsMemo": false }
+      ]
+    },
+    "NPR": {
+      "region": "SOUTH_ASIA",
+      "decimals": 2,
+      "jitterMode": "CENTS_01_89",
+      "sampleRate": 54789.09,
+      "starterLimit": 55000,
+      "minTrade": 1000,
+      "maxTrade": 800000,
+      "rails": [
+        { "id": "ESEWA", "name": "eSewa", "tier": "MOBILE_MONEY", "supportsMemo": false },
+        { "id": "KHALTI", "name": "Khalti", "tier": "MOBILE_MONEY", "supportsMemo": false },
+        { "id": "CONNECTIPS", "name": "connectIPS", "tier": "INSTANT_PUSH", "supportsMemo": true }
+      ]
+    },
+    "MAD": {
+      "region": "AFRICA",
+      "decimals": 2,
+      "jitterMode": "CENTS_01_89",
+      "sampleRate": 3835.64,
+      "starterLimit": 4000,
+      "minTrade": 200,
+      "maxTrade": 50000,
+      "rails": [
+        { "id": "MA_BANK", "name": "Bank Transfer", "tier": "INSTANT_PUSH", "supportsMemo": true },
+        { "id": "CIH", "name": "CIH", "tier": "INSTANT_PUSH", "supportsMemo": true }
+      ]
+    },
+    "COP": {
+      "region": "LATAM",
+      "decimals": 0,
+      "jitterMode": "INT_100_8900",
+      "sampleRate": 1272234.03,
+      "starterLimit": 1300000,
+      "minTrade": 50000,
+      "maxTrade": 25000000,
+      "rails": [
+        { "id": "NEQUI", "name": "Nequi", "tier": "MOBILE_MONEY", "supportsMemo": false },
+        { "id": "BANCOLOMBIA", "name": "Bancolombia", "tier": "MOBILE_MONEY", "supportsMemo": false },
+        { "id": "BRE_B", "name": "Bre-B", "tier": "INSTANT_PUSH", "supportsMemo": false }
       ]
     }
   }

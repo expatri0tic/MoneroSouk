@@ -1,8 +1,10 @@
 # Verifying MoneroSouk Releases
 
+Mainnet Beta release `v0.2.0-beta.1` is unaudited and caps each trade at 1 XMR. Use small amounts at your own risk.
+
 Never run a downloaded wallet or escrow client on trust alone. A compromised web host, CDN, or mirror can swap JavaScript, WebAssembly (`monero_2of3.wasm`), or APK binaries silently.
 
-Every official MoneroSouk release tag, client manifest (`SHA256SUMS.json`), and Android APK is signed with the maintainer's PGP key.
+Every official MoneroSouk release tag, client manifest (`SHA256SUMS.json`), and Android APK is signed with the release signing key (`4A72 3993 EA02 5855 E799 A0C1 CF39 A7C1 D2E1 C8EC`).
 
 ## 1. Confirm the release signing key out of band
 
@@ -73,7 +75,7 @@ If you clone the repository to audit or rebuild the WASM signer from source:
 ```
 git clone https://github.com/expatri0tic/MoneroSouk.git
 cd MoneroSouk
-git tag -v v0.1.0-beta.1
+git tag -v v0.2.0-beta.1
 ```
 
 Confirm `Good signature` from `4A72 3993 EA02 5855 E799 A0C1 CF39 A7C1 D2E1 C8EC` before building.

@@ -16,8 +16,8 @@
       <h1 id="warn-title">Clearnet warning</h1>
       <p class="sub">You are visiting over clearnet (<code>monerosouk.com</code>), not Tor. Your ISP, GitHub Pages, and relays can observe your IP address. Use a trusted VPN or switch to Tor Browser before real trades.</p>
       <button id="btn-warn-continue" class="btn-primary" type="button">Continue to MoneroSouk</button>
-      <a id="link-tor" class="btn-ghost tor-link" href="https://www.torproject.org/download/" target="_blank" rel="noopener noreferrer">Use Tor instead</a>
-      <p class="sub">Tor .onion mirror is not live yet; the button opens Tor Browser.</p>
+      <a id="link-tor" class="btn-ghost tor-link" href="http://kkfytyloksrf77iewwwyiwhcnbybvo5uezu5r3wdxtxk5wnnd2cpofad.onion/app/" target="_blank" rel="noopener noreferrer">Open Tor .onion mirror</a>
+      <p class="sub">Tor Browser is required for the .onion mirror.</p>
     </section>
 
     <div id="app-shell" class="hidden">
@@ -25,15 +25,36 @@
       <div class="brand"><span class="dot"></span><strong>MoneroSouk</strong></div>
       <div class="nav-controls">
         <select id="sel-lang" class="lang-pick" aria-label="Language">
-          <option value="en">EN</option>
-          <option value="es">ES</option>
-          <option value="pt">PT</option>
-          <option value="id">ID</option>
-          <option value="th">TH</option>
-          <option value="sw">SW</option>
+          <option value="en">English</option>
+          <option value="es">Español</option>
+          <option value="pt">Português</option>
+          <option value="id">Bahasa Indonesia</option>
+          <option value="th">ไทย</option>
+          <option value="sw">Kiswahili</option>
+          <option value="zh">中文（简体）</option>
+          <option value="hi">हिन्दी</option>
+          <option value="ar">العربية</option>
+          <option value="fr">Français</option>
+          <option value="bn">বাংলা</option>
+          <option value="ur">اردو</option>
+          <option value="ru">Русский</option>
+          <option value="de">Deutsch</option>
+          <option value="ja">日本語</option>
+          <option value="pcm">Nigerian Pidgin</option>
+          <option value="vi">Tiếng Việt</option>
+          <option value="tl">Filipino</option>
+          <option value="mr">मराठी</option>
+          <option value="te">తెలుగు</option>
+          <option value="ta">தமிழ்</option>
+          <option value="pa">ਪੰਜਾਬੀ</option>
+          <option value="tr">Türkçe</option>
+          <option value="fa">فارسی</option>
+          <option value="ha">Hausa</option>
+          <option value="ko">한국어</option>
         </select>
         <button id="tab-take" class="tab active" type="button">Buy / Sell</button>
         <button id="tab-make" class="tab" type="button">Post Offer</button>
+        <button id="btn-arbiter-login" class="tab" type="button">Arbiter Login</button>
         <button id="btn-gear" class="gear" type="button" aria-label="Advanced Settings">&#9881;</button>
       </div>
     </header>
@@ -65,37 +86,48 @@
       </label>
 
       <div class="summary">
-        <div><span id="t-rate">Protected Rate</span><strong id="out-rate">--</strong></div>
+        <div><span id="t-rate">Protected Rate</span><strong id="out-rate" dir="ltr">--</strong></div>
         <div><span id="t-fee">Protocol Fee (taker pays, 0% maker)</span><strong class="green">0.50%</strong></div>
         <div><span id="t-window">Payment Window</span><strong id="out-window">90 min</strong></div>
-        <div class="total"><span id="t-receive">Estimated Output</span><strong id="out-receive">-- XMR</strong></div>
+        <div class="total"><span id="t-receive">Estimated Output</span><strong id="out-receive" dir="ltr">-- XMR</strong></div>
       </div>
+      <div id="out-oracle" class="sub mono" dir="ltr">Price feed starts after Continue; manual fallback (max 1 XMR/trade).</div>
 
-      <label class="fld"><span id="t-dest">Your Monero Address (Stagenet 5... or 7...)</span>
-        <input id="inp-dest" type="text" value="84UserExternalMoneroSubaddress99999999999999999999999999999999999999999" spellcheck="false" />
-        <small id="out-vault" class="sub mono">Isolated Vault Initializing...</small>
+      <label class="fld"><span id="t-dest">Your Monero Address (Mainnet 4... or 8...)</span>
+        <input id="inp-dest" type="text" dir="ltr" value="44AFFq5kSiGBoZ4NMDwYtN18obc8AemS33DBLWs3H7otXft3XjrpDtQGv7SqSsaBYBb98uNbr2VBBEt7f2wfn3RVGQBEP3A" spellcheck="false" />
+        <small id="out-vault" class="sub mono" dir="ltr">Isolated Vault Initializing...</small>
       </label>
 
       <button id="btn-start" class="btn-primary" type="button">Start 2-of-3 Escrow</button>
       <button id="btn-refresh-offers" class="btn-ghost small" type="button">Refresh Offers (Nostr, EOSE-close)</button>
-      <pre id="offer-list" class="summary mono"></pre>
+      <div id="offer-list" class="summary" aria-live="polite"></div>
     </section>
 
     <!-- SCREEN 2: CRASH-RESUMABLE 2-OF-3 TRADE ROOM -->
     <section id="view-room" class="card hidden">
       <div id="room-badge" class="badge">Step 1/4</div>
-      <pre id="room-summary" class="summary mono"></pre>
-      <pre id="room-payout" class="summary mono"></pre>
-      <pre id="room-ceremony" class="summary mono"></pre>
-      <div id="room-pay" class="paybox hidden"></div>
+      <pre id="room-summary" class="summary mono" dir="ltr"></pre>
+      <pre id="room-payout" class="summary mono" dir="ltr"></pre>
+      <pre id="room-ceremony" class="summary mono" dir="ltr"></pre>
+      <div id="room-verify" class="summary mono hidden" dir="ltr"></div>
+      <div id="room-pay" class="paybox hidden" dir="ltr"></div>
+      <div id="room-onion-backup" class="nudge backup-box hidden">
+        <strong>Tor Browser clears IndexedDB on exit.</strong>
+        <span>Export the encrypted trade recovery backup right after escrow setup.</span>
+        <button id="btn-export-room-backup" class="btn-primary" type="button">Export Encrypted Trade Backup</button>
+        <small id="out-room-backup" class="sub mono" dir="ltr"></small>
+      </div>
 
       <label id="wrap-receipt" class="fld hidden">Trade-Reference Receipt Overlay (&lt;80 KB)
         <input id="inp-receipt" type="file" accept="image/*" />
-        <small id="out-watermark" class="sub mono"></small>
+        <input id="inp-verify-code" type="text" dir="ltr" placeholder="Receiver fiat code (optional)" spellcheck="false" />
+        <small id="out-watermark" class="sub mono" dir="ltr"></small>
       </label>
+      <button id="btn-receipt-code" class="btn-ghost small hidden" type="button">Generate Receiver Fiat Code</button>
 
       <button id="btn-conf" class="btn-primary" type="button">1. Verify 10/10 Deposit Confs</button>
       <button id="btn-paid" class="btn-primary hidden" type="button">2. I Have Paid (Lock Cancel)</button>
+      <button id="btn-dispute" class="btn-ghost hidden" type="button">Open Dispute (Arbiter 0.50%)</button>
       <button id="btn-release" class="btn-primary hidden" type="button">3. Co-Sign 2-of-3 Release</button>
       <button id="btn-close-room" class="btn-ghost" type="button">Close / New Trade</button>
     </section>
@@ -134,7 +166,25 @@
           <input id="mk-floor" type="number" placeholder="Optional" />
         </label>
       </div>
+      <div class="row2">
+        <label class="fld">Min Amount (fiat)
+          <input id="mk-min" type="number" value="100" min="0" step="any" />
+        </label>
+        <label class="fld">Max Amount (fiat)
+          <input id="mk-max" type="number" value="5000" min="0" step="any" />
+        </label>
+      </div>
       <button id="btn-publish" class="btn-primary" type="button">Publish Offer (0 XMR Locked)</button>
+      <pre id="out-offer-status" class="summary mono" dir="ltr"></pre>
+
+      <h3>Volunteer Arbiter Onboarding</h3>
+      <p class="sub">One screen: persistent Nostr identity, beta-era trades, and a vouch/WoT check. Onboarding data here is a local checklist; issuers verify vouches separately.</p>
+      <div id="ob-summary" class="summary mono" dir="ltr"></div>
+      <label class="fld">Mainnet Arbiter Fee Address (0.50% dispute payout)
+        <input id="ob-fee-address" type="text" dir="ltr" placeholder="4... or 8... mainnet address" spellcheck="false" />
+      </label>
+      <button id="btn-arbiter-profile" class="btn-ghost" type="button">Publish Volunteer Arbiter Profile (kind 30078)</button>
+      <pre id="out-arbiter-profile" class="summary mono" dir="ltr"></pre>
     </section>
 
     <!-- GEAR ICON: ADVANCED SETTINGS -->
@@ -152,27 +202,37 @@
       </label>
 
       <label class="fld">Relay Pool (Swappable Transport Endpoints)
-        <textarea id="adv-relays" rows="3" spellcheck="false"></textarea>
+        <textarea id="adv-relays" rows="3" dir="ltr" spellcheck="false"></textarea>
       </label>
 
       <div class="row2">
         <label class="fld">Monero Node Set A (Lookup, comma/newline)
-          <input id="adv-node-a" type="text" value="" placeholder="https://stagenet.xmr.kernal.eu:38089, https://xmr.nodely.dev:38089" spellcheck="false" />
+          <input id="adv-node-a" type="text" dir="ltr" value="" placeholder="https://mainnet.xmr.kernal.eu:18089, https://node.sethforprivacy.com:443" spellcheck="false" />
         </label>
         <label class="fld">Monero Node Set B (Broadcast, comma/newline)
-          <input id="adv-node-b" type="text" value="" placeholder="https://stage.monero.raubritter.org" spellcheck="false" />
+          <input id="adv-node-b" type="text" dir="ltr" value="" placeholder="https://node.monerodevs.org:18089, https://xmr-node.cakewallet.com:18081" spellcheck="false" />
         </label>
       </div>
 
       <div class="summary mono">
         <div><span>Protocol Fee (taker pays, 0% maker)</span><strong>0.50% (50 bps)</strong></div>
-        <div><span>Stagenet Fee Address</span><strong style="word-break:break-all">54SYHiF6rYd6ZxrxBFzobgXRVWeMvwCXvdPREvGNb6X5N5LrYdBM2mSJhzPo9SR2VzXPJPRv1wBsu8AbZFAfc8wQNqC78Et</strong></div>
-        <div><span>Payment Proof Verifier</span><strong>https://localmonero.co/blocks</strong></div>
+        <div><span>Mainnet Fee Address</span><strong style="word-break:break-all" dir="ltr">85EV6M5kTmkBpaSctZuGVcZ429VcJvgvAYsMaVchp4PLZTSxPF8VXir1QjcuwPWp8Y74vVtQH9h4bLQUWef2dQJsCXxLM4f</strong></div>
+        <div><span>Nostr Identity (persistent)</span><strong id="out-identity" dir="ltr" style="word-break:break-all">loading...</strong></div>
+        <div><span>Payment Proof Verifier</span><strong dir="ltr">https://localmonero.co/blocks</strong></div>
         <div><span>Signer (monero_2of3.wasm)</span><strong id="out-wasm">loading...</strong></div>
       </div>
 
       <button id="btn-reveal-words" class="btn-ghost" type="button">Show 12-Word Recovery Backup</button>
-      <pre id="box-words" class="summary mono hidden"></pre>
+      <pre id="box-words" class="summary mono hidden" dir="ltr"></pre>
+    </section>
+
+    <!-- ARBITER PORTAL: LAZY-LOADED ON #arbiter -->
+    <section id="view-arbiter" class="card hidden">
+      <div class="gear-head">
+        <strong>Arbiter Portal</strong>
+        <button id="btn-arbiter-close" class="btn-ghost small" type="button">Close</button>
+      </div>
+      <div id="arbiter-root"></div>
     </section>
     </div>
   </main>
