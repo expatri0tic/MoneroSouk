@@ -1197,6 +1197,7 @@ test("18: broadcast strictly on Set B and verify txid acceptance on Set A", asyn
     txid,
     broadcastNodes: CLEARNET_NODE_SETS.broadcast,
     verifyNodes: CLEARNET_NODE_SETS.lookup,
+    isOnion: true,
     fetchImpl
   });
   const sends = seen.filter((x) => x.url.endsWith("/send_raw_transaction"));
@@ -1207,6 +1208,7 @@ test("18: broadcast strictly on Set B and verify txid acceptance on Set A", asyn
   const verifyCalls = seen.filter((x) => x.url.endsWith("/get_transactions"));
   assert.equal(verifyCalls.length, CLEARNET_NODE_SETS.lookup.length);
   assert.equal(res.verified.inPool, true);
+  assert.equal(res.mode, "tor");
 
   const responses = await fetchTransactions(CLEARNET_NODE_SETS.lookup, [txid], { fetchImpl });
   assert.equal(responses.length, 2);
@@ -1216,6 +1218,7 @@ test("18: broadcast strictly on Set B and verify txid acceptance on Set A", asyn
       txid,
       broadcastNodes: CLEARNET_NODE_SETS.broadcast,
       verifyNodes: CLEARNET_NODE_SETS.lookup,
+      isOnion: true,
       fetchImpl: async (url) => url.endsWith("/send_raw_transaction")
         ? { status: 0 }
         : jsonResponse({ txs: [], missed_tx: [] })
@@ -1521,9 +1524,9 @@ test("21: all 29 currencies, 26 locale files, RTL helper and warning-gate onion 
   assert.equal(fakeDoc.documentElement.dir, "ltr");
 });
 
-test("22: service worker v2.0.14 lazy-loads non-English locales", () => {
+test("22: service worker v2.0.15 lazy-loads non-English locales", () => {
   const sw = fs.readFileSync(path.join(ROOT, "client/sw.js"), "utf8");
-  assert.ok(sw.includes('const CACHE = "monerosouk-v2.0.14";'));
+  assert.ok(sw.includes('const CACHE = "monerosouk-v2.0.15";'));
   assert.ok(sw.includes('"./i18n/en.json"'));
   assert.ok(sw.includes('"./lib/rtl.mjs"'));
   for (const locale of ["zh", "hi", "ar", "fr", "bn", "ur", "ru", "de", "ja", "pcm", "vi", "tl", "es", "pt", "id", "sw", "th"]) {
@@ -1832,8 +1835,76 @@ test("27: release pages and docs carry Mainnet Beta, onion-location and zero das
   assert.equal(index.includes("Test network only"), false);
   for (const doc of ["README.md", "VERIFYING.md", "site/verify.html"]) {
     const text = fs.readFileSync(path.join(ROOT, doc), "utf8");
-    assert.ok(text.includes("v0.2.0-beta.1"), `${doc} release tag`);
+    assert.ok(/v0\.2\.0-beta\.[12]/.test(text), `${doc} release tag`);
     assert.ok(text.includes("1 XMR"), `${doc} 1 XMR cap`);
     assert.ok(text.includes("4A72 3993 EA02 5855 E799 A0C1 CF39 A7C1 D2E1 C8EC") || text.includes("4A723993EA025855E799A0C1CF39A7C1D2E1C8EC"), `${doc} fingerprint`);
   }
+  assert.ok(fs.readFileSync(path.join(ROOT, "README.md"), "utf8").includes("v0.2.0-beta.2"));
+  assert.ok(fs.readFileSync(path.join(ROOT, "SECURITY.md"), "utf8").includes("v0.2.0-beta.2"));
+});
+
+test("28: clearnet single-primary broadcast happy path and failover without get_outs retry", async () => {
+  const txid = "cd".repeat(32);
+  const txHex = "deadbeef".repeat(8);
+  const primary = CLEARNET_NODE_SETS.lookup[0];
+  const backup = CLEARNET_NODE_SETS.broadcast[0];
+
+  const happySeen = [];
+  const happyFetch = async (url, init) => {
+    happySeen.push({ url, init });
+    if (url === `${primary.url}/send_raw_transaction`) return jsonResponse({ status: "OK" });
+    if (url === `${primary.url}/get_transactions`) {
+      return jsonResponse({ txs: [{ tx_hash: txid, in_pool: true, block_height: 0 }], missed_tx: [] });
+    }
+    throw new Error(`unexpected happy fetch ${url}`);
+  };
+  const happy = await broadcastSignedTx({
+    txHex,
+    txid,
+    broadcastNodes: CLEARNET_NODE_SETS.broadcast,
+    verifyNodes: CLEARNET_NODE_SETS.lookup,
+    primaryNode: primary,
+    fetchImpl: happyFetch
+  });
+  assert.equal(happy.mode, "clearnet");
+  assert.equal(happy.broadcastNode, primary.url);
+  assert.equal(happy.primaryNode, primary.url);
+  assert.equal(happy.failover, undefined);
+  assert.equal(happy.verified.inPool, true);
+  assert.equal(happySeen.length, 2);
+  assert.equal(happySeen.some((x) => x.url.endsWith("/get_outs")), false);
+  assert.equal(happySeen.some((x) => CLEARNET_NODE_SETS.broadcast.some((b) => x.url.startsWith(b.url))), false, "zero Set B requests on happy path");
+
+  const failSeen = [];
+  let primarySendAttempts = 0;
+  const failFetch = async (url, init) => {
+    failSeen.push({ url, init });
+    if (url === `${primary.url}/send_raw_transaction`) {
+      primarySendAttempts += 1;
+      return jsonResponse({ status: "BUSY" });
+    }
+    if (url === `${backup.url}/send_raw_transaction`) return jsonResponse({ status: "OK" });
+    if (url === `${primary.url}/get_transactions`) {
+      return jsonResponse({ txs: [{ tx_hash: txid, in_pool: true, block_height: 0 }], missed_tx: [] });
+    }
+    throw new Error(`unexpected failover fetch ${url}`);
+  };
+  const failedOver = await broadcastSignedTx({
+    txHex,
+    txid,
+    broadcastNodes: CLEARNET_NODE_SETS.broadcast,
+    verifyNodes: CLEARNET_NODE_SETS.lookup,
+    primaryNode: primary,
+    isOnion: false,
+    fetchImpl: failFetch
+  });
+  assert.equal(failedOver.mode, "clearnet");
+  assert.equal(failedOver.failover, true);
+  assert.equal(failedOver.broadcastNode, backup.url);
+  assert.equal(primarySendAttempts, 1);
+  const backupSend = failSeen.find((x) => x.url === `${backup.url}/send_raw_transaction`);
+  assert.ok(backupSend);
+  assert.equal(JSON.parse(backupSend.init.body).txs[0], txHex, "same signed raw tx relayed");
+  assert.equal(failSeen.some((x) => x.url.endsWith("/get_outs")), false, "zero get_outs retries");
+  assert.equal(failSeen.some((x) => x.url.includes("/send_raw_transaction") && x.url.startsWith("https://mainnet.xmr.kernal.eu")), true);
 });

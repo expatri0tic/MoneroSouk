@@ -10,7 +10,7 @@
 
 ---
 
-> **MAINNET BETA v0.2.0-beta.1:** MoneroSouk is early open-source software under active development and has **not** received an independent security audit. Mainnet beta caps each trade at **1 XMR**. Use only small amounts at your own risk. Verify all release artifacts with GPG ([`VERIFYING.md`](VERIFYING.md)) before running.
+> **MAINNET BETA v0.2.0-beta.2:** MoneroSouk is early open-source software under active development and has **not** received an independent security audit. Mainnet beta caps each trade at **1 XMR**. Use only small amounts at your own risk. Verify all release artifacts with GPG ([`VERIFYING.md`](VERIFYING.md)) before running.
 
 ## Why MoneroSouk?
 
@@ -22,23 +22,24 @@ Custodial P2P markets become honeypots and shut down under pressure. Desktop-onl
 - **Zero-Backend Nostr Transport:** Signed offers, NIP-59 gift-wrapped envelopes, and NIP-44 v2 encrypted trade rooms move across interchangeable Nostr relays. Nothing to seize, no email/KYC database, and ephemeral per-trade identities by default.
 - **Pluggable Arbiters, Offline on Happy Path:** Buyer and Seller co-sign normal releases directly (2-of-3). The chosen arbiter stays offline unless a dispute or timeout refund is opened. *(Trust model note: any 2-of-3 quorum holds full spend power by design; keeping the arbiter dispute-only is protocol policy backed by pinned arbiter profiles, not cryptographic magic.)*
 - **Remote-Node Privacy Guardrails:** Single-shot fail-closed `get_outs` decoy selection matching [`monerostar/monero-decoy-vectors`](https://github.com/monerostar/monero-decoy-vectors) 8/8 with zero retry fingerprinting.
-- **Zero Dependencies in Client:** 0 `npm` runtime/dev dependencies, strict CSP, crash-safe IndexedDB round checkpoints, localized strings (26 locales), and about **258 KB gzipped** for the core client bundle including the WASM signer, with arbiter portal modules lazy-loaded.
+- **Transport-Aware Broadcast:** On clearnet the single primary Node Set A that served `get_outs` also receives `/send_raw_transaction` and checks propagation first; only on primary error, rejection, or propagation failure does the already-signed raw tx fail over to Node Set B, without re-running `get_outs`. Tor `.onion` mode keeps separate Node Set B broadcast/failover and Node Set A propagation verification. Clearnet does **not** provide IP privacy: Node A can correlate the 16/75 decoys against the public mempool regardless of broadcast node, so real IP privacy requires Tor or a self-hosted node.
+- **Zero Dependencies in Client:** 0 `npm` runtime/dev dependencies, strict CSP, crash-safe IndexedDB round checkpoints, 29 currencies, 26 locales including `ar`/`ur`/`fa` RTL, and about **258 KB gzipped** for the core client bundle including the WASM signer, with arbiter portal modules lazy-loaded.
 
 ## Current Status & Live Receipts
 
 | Milestone | Status | Notes / Receipt |
 |---|---|---|
-| **2-of-3 FROST + CLSAG Spend** | Live / Mined | Stagenet txid `c7a0fabd5efd7bda25c3fd5fd49f6e2ae00e3eb9f06d79c859269c0bebefdb24` (block `2273101`, Buyer + Seller signed, Arbiter offline); Mainnet Beta uses remote Slot #3 over Nostr relays |
+| **2-of-3 FROST + CLSAG Spend** | Live | Remote Slot #3 over Nostr relays; three independent client happy-path and ARBITER dispute tests pass |
 | **Per-Party WASM C-ABI v6** | Implemented | FROST DKG R1/R2/Finalize, Monero address encode, `SignableTransaction` builder, `txLockDigest`, BIP-340 Schnorr + secp256k1 ECDH, NIP-44 v2 |
 | **Decoy Selection Vectors** | Passing (8/8) | Tested against `monerostar/monero-decoy-vectors` |
 | **Live Nostr Relay Transport (`kind 1059`)** | Implemented (PR2 core) | Native WebSocket relay client, kind 30078 offers/arbiter profiles, NIP-44 v2 pairwise rooms, per-recipient R2 split; 3-client WebSocket ceremony test passes |
-| **Browser Chain Scan + Broadcast** | Implemented (PR2 core) | Curated disjoint community mainnet pools (`node_pools.mjs`), view+spend output scan (`monero_scan.mjs`), single-shot sorted `/get_outs` with >=2 Set A agreement (`chain_sync.mjs`), Set B `/send_raw_transaction` + Set A `/get_transactions` verification; 0/10 to 10/10 conf stages |
+| **Browser Chain Scan + Broadcast** | Implemented | Curated disjoint community mainnet pools (`node_pools.mjs`), view+spend output scan (`monero_scan.mjs`), single-shot sorted `/get_outs` with >=2 Set A agreement (`chain_sync.mjs`), 0/10 to 10/10 conf stages; clearnet single primary Set A send + failover to Set B, Tor Set B broadcast/failover + Set A verification |
 | **Tor `.onion` + Reproducible Android APK** | Tor live / APK planned | `.onion` mirror live; GPG-signed APK for Obtainium, Zapstore, and F-Droid planned |
-| **Mainnet Beta / v0.2.0-beta.1** | Release candidate | 1 XMR trade cap, remote Slot #3 over Nostr relays, arbiter portal, 26 locales, live price oracle |
+| **Mainnet Beta / v0.2.0-beta.2** | Live | 1 XMR trade cap, remote Slot #3 over Nostr relays, live Arbiter Portal and 26 locales |
 
 ## Beta Status & Volunteer Arbiters
 
-MoneroSouk is in **Mainnet Beta** (`v0.2.0-beta.1`), unaudited and capped at **1 XMR per trade**. During initial beta, **`expatri0tic` is the bootstrap Slot #3 arbiter**. Release/code authority and Slot #3 dispute authority are concentrated in one person; Slot #3 alone is 1-of-3 and cannot spend without a second key.
+MoneroSouk is in **Mainnet Beta** (`v0.2.0-beta.2`), unaudited and capped at **1 XMR per trade**. During initial beta, **`expatri0tic` is the bootstrap Slot #3 arbiter**. Release/code authority and Slot #3 dispute authority are concentrated in one person; Slot #3 alone is 1-of-3 and cannot spend without a second key. The live Arbiter Portal and remote Slot #3 desk run at `/app/#arbiter`.
 
 - **Beta exit gate:** at least 3 independent volunteer arbiters active; the maintainer steps down from the default arbiter list within **90 days of beta launch**.
 - **Volunteers wanted:** no server, Docker stack, or personal Monero node required. Apply at [`site/arbitrate.html`](site/arbitrate.html) or `/arbitrate.html`. No Nostr account is required; a PGP-signed public proof is accepted for Stacker News, Monero Research Lab/Lounge, GitHub, personal site, X, Matrix, Telegram, or Signal.

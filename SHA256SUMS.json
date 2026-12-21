@@ -35,7 +35,7 @@
     "lib/arbiter_desk.mjs": "315bbd3891b39b47ba792a7143c8f185c685c6d71c630ec8a9cde2122c30aa00",
     "lib/arbiter_portal.mjs": "b867a0bfd7ad3ecf6772667e7ac73442d76751af85591896c856cac69fb6581c",
     "lib/badges.mjs": "655ed256624263c3f4f2f24f4a1fef4b84d8193c7b4b04e1503a51f98052a595",
-    "lib/chain_sync.mjs": "8a3b7005dff440e2820d0caeb752c7f62e6427f1fc2f28b05a6947fdad5cf7c7",
+    "lib/chain_sync.mjs": "b08e38cb8dcc02b2cf1dbb98b57e57b70092a7a056c41cc76ba0e04e4c597d9e",
     "lib/ed25519.mjs": "41477e04bd48cf8527b042b26a99df82520b9d4555bee9e6f14689dba86582e3",
     "lib/identity.mjs": "3745debf272cf2e09f3828b187abb0fccd1d7ec7a86f17ba365a1e029a1b8f09",
     "lib/monero_scan.mjs": "29f24bdda107001dcd563f9801e3402faf3eefc11487a8f6dac811f510eefa23",
@@ -56,7 +56,7 @@
     "manifest.webmanifest": "4e3bccc269a79fd2fe1693f28a3bdce35ebceda3ae1eea5f28bfe2a5e9053a48",
     "monero_2of3.wasm": "891cd85232aa16598a3b9b3c2b50fba2c97ebfd049e7cde3435137d65d01f444",
     "styles.css": "fadcc7d8453e28083a1871feb32c46deebee9436afd98a1189a062e444e66039",
-    "sw.js": "fb069396dce17d5962e6c5b399101f777b4a155b31460dff086dd283299baac8",
+    "sw.js": "029c03aea73e5c7c61472bb4ecf91cbe93c101aec99aa703cb3f3da949b0fcc0",
     "vault-worker.js": "f30d9786649978ce262adda447145214ec1619ea2939d9bfe13a219ba6a7466b"
   }
 }
