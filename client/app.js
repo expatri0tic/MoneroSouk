@@ -6,6 +6,9 @@ import {
   computeArbiterDisputeSplit,
   PROTOCOL_FEE_BPS_NUM,
   PROTOCOL_FEE_ADDRESS,
+  MAX_BETA_TRADE_XMR,
+  enforceBetaTradeCap,
+  isMainnetAddress,
   computeCurrencyJitter,
   enforceNpubStarterLimit,
   activatePaymentWindow,
@@ -26,6 +29,7 @@ import {
 } from "./lib/nostr_transport.mjs";
 import { evaluateArbiterOnboarding } from "./lib/badges.mjs";
 import { formatFiatVerificationCode } from "./lib/receipt.mjs";
+import { getPriceOracle, rateForCurrency } from "./lib/price_oracle.mjs";
 import { assertDisjointNodeSets } from "./lib/rpc_guard.mjs";
 import { nodeSetsForHost, parseNodeList } from "./lib/node_pools.mjs";
 import { CrashSafeJournal } from "./lib/storage_idb.mjs";
@@ -51,6 +55,9 @@ let side = "MAKER_SELLS_XMR";
 let activeTrade = null;
 let nostrIdentityPubHex = null;
 let settledTradesCount = Number(localStorage.getItem("xmr_settled_count") || 0);
+let gateDismissed = false;
+let priceOracle = null;
+let recalcSeq = 0;
 
 const $ = (id) => document.getElementById(id);
 
@@ -293,7 +300,57 @@ function syncMakeCurrency() {
   }
 }
 
-function recalcQuote() {
+async function refreshOracle() {
+  if (!gateDismissed) return null;
+  const snap = await getPriceOracle();
+  priceOracle = snap;
+  return snap;
+}
+
+function piconeroForFiat(amountFiat, rateFiatPerXmr) {
+  const amt = Number(amountFiat);
+  const rate = Number(rateFiatPerXmr);
+  const xmr = amt > 0 && rate > 0 ? amt / rate : 0;
+  return BigInt(Math.max(50_000_000, Math.round(xmr * 1e6) * 1_000_000));
+}
+
+function quoteRateFor(code, meta) {
+  const live = rateForCurrency(priceOracle, code);
+  if (live && live.rate > 0) return { ...live, fallback: false };
+  return { rate: Number(meta.sampleRate), sources: [], fxSource: null, fallback: true };
+}
+
+function formatRate(rate) {
+  const n = Number(rate);
+  if (!(n > 0)) return "--";
+  return n >= 1000 ? n.toFixed(2) : n >= 1 ? n.toFixed(4) : n.toFixed(8);
+}
+
+function renderOracleNote(rateInfo) {
+  const el = $("out-oracle");
+  if (!el) return;
+  if (!gateDismissed) {
+    el.textContent = `Price feed starts after Continue; manual fallback (max ${MAX_BETA_TRADE_XMR} XMR/trade).`;
+    return;
+  }
+  if (rateInfo.fallback) {
+    const why = priceOracle && !priceOracle.ok ? priceOracle.reason : "live feed unavailable";
+    el.textContent = `Manual sample rate (${why}) | max ${MAX_BETA_TRADE_XMR} XMR/trade`;
+    return;
+  }
+  const stamp = priceOracle && priceOracle.timestamp
+    ? new Date(priceOracle.timestamp).toISOString().slice(11, 19) + " UTC"
+    : "--";
+  const fx = rateInfo.fxSource ? `FX ${rateInfo.fxSource}` : "FX n/a";
+  el.textContent = `Live ${rateInfo.sources.join(", ")} | ${fx} | ${stamp}`;
+}
+
+async function recalcQuote() {
+  const seq = ++recalcSeq;
+  if (gateDismissed) {
+    await refreshOracle();
+    if (seq !== recalcSeq) return;
+  }
   const code = $("sel-currency").value;
   const meta = catalog.currencies[code];
   const railId = $("sel-rail").value;
@@ -303,21 +360,24 @@ function recalcQuote() {
   $("out-window").textContent = winMins >= 1440 ? `${Math.round(winMins / 1440)} days` : `${winMins} min`;
 
   const amt = Number($("inp-amount").value || 0);
-  const xmrFloat = amt > 0 ? amt / meta.sampleRate : 0;
-  const piconero = BigInt(Math.max(50_000_000, Math.round(xmrFloat * 1e6) * 1_000_000));
+  const rateInfo = quoteRateFor(code, meta);
+  const piconero = piconeroForFiat(amt, rateInfo.rate);
 
   try {
+    enforceBetaTradeCap({ principalPiconero: piconero });
     const split = computeProtocolSplit({
       side,
       principalPiconero: piconero,
       recipientAddr: $("inp-dest").value.trim(),
       feeAddress: PROTOCOL_FEE_ADDRESS
     });
-    $("out-rate").textContent = `${meta.sampleRate} ${code}/XMR (Starter <= ${meta.starterLimit})`;
+    $("out-rate").textContent = `${formatRate(rateInfo.rate)} ${code}/XMR (max ${MAX_BETA_TRADE_XMR} XMR; starter <= ${meta.starterLimit})`;
     $("out-receive").textContent = `${fmtXmr12(split.outputs[0].amount).slice(0, 10)} XMR`;
   } catch {
+    $("out-rate").textContent = `${formatRate(rateInfo.rate)} ${code}/XMR (max ${MAX_BETA_TRADE_XMR} XMR)`;
     $("out-receive").textContent = "0.000000 XMR";
   }
+  renderOracleNote(rateInfo);
   refreshNudgeBanner();
 }
 
@@ -443,7 +503,10 @@ $("btn-start").onclick = async () => {
       takerSettledTrades: settledTradesCount
     });
 
-    const piconero = BigInt(Math.round((amt / meta.sampleRate) * 1e6)) * 1_000_000n;
+    await refreshOracle();
+    const rateInfo = quoteRateFor(code, meta);
+    const piconero = piconeroForFiat(amt, rateInfo.rate);
+    enforceBetaTradeCap({ principalPiconero: piconero });
     const tipBps = PROTOCOL_FEE_BPS_NUM;
     const split = computeProtocolSplit({
       side,
@@ -646,7 +709,7 @@ $("btn-dispute").onclick = async () => {
     const payoutOut = activeTrade.split.outputs.find((o) => o.role === "BUYER_RECIPIENT" || o.role === "MAKER_RECIPIENT");
     if (!payoutOut) throw new Error("MISSING_RECIPIENT_ADDRESS");
     const arb = (catalog.defaultArbiters || []).find((a) => a.id === activeTrade.arbiterId);
-    // Beta maintainers use the stagenet fee address until a volunteer publishes one.
+    // Beta protocol fee uses the reserved mainnet fee address.
     const arbiterFeeAddress = (arb && arb.feeAddress) || PROTOCOL_FEE_ADDRESS;
     activeTrade.split = computeArbiterDisputeSplit({
       side: activeTrade.side,
@@ -711,11 +774,11 @@ $("btn-arbiter-profile").onclick = async () => {
     const { state } = onboardingState();
     if (!state.eligible) throw new Error(`ONBOARDING_INCOMPLETE: ${state.missing.join(", ")}`);
     const fee = $("ob-fee-address").value.trim() || PROTOCOL_FEE_ADDRESS;
-    if (!/^[1-9A-HJ-NP-Za-km-z]{95,106}$/.test(fee)) throw new Error("BAD_ARBITER_FEE_ADDRESS");
+    if (!isMainnetAddress(fee)) throw new Error("BAD_ARBITER_FEE_ADDRESS");
     const template = buildArbiterProfileTemplate({
       arbiterId: "arb-" + nostrIdentityPubHex.slice(0, 8),
       pubHex: nostrIdentityPubHex,
-      networks: ["stagenet"],
+      networks: ["mainnet"],
       bondPolicy: "none-beta",
       rails: ["*"],
       feeAddress: fee
@@ -769,10 +832,12 @@ async function bootApp() {
 }
 
 function enterApp() {
+  gateDismissed = true;
   $("view-warn").classList.add("hidden");
   $("app-shell").classList.remove("hidden");
   showView("view-take");
   void bootApp();
+  void recalcQuote();
 }
 
 $("btn-warn-continue").onclick = enterApp;

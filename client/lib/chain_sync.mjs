@@ -1,4 +1,4 @@
-// Live stagenet chain ops. Lookup Set A: get_outs + verification; broadcast Set B only.
+// Live mainnet chain ops. Lookup Set A: get_outs + verification; broadcast Set B only.
 import {
   CANDIDATES_PER_INPUT,
   RING_SIZE,
@@ -68,7 +68,7 @@ export async function getInfo(node, opts = {}) {
   const n = normalizeNodes(node)[0];
   if (!n) throw new Error("EMPTY_NODE");
   const info = await postRpc({ url: n.url, method: "get_info", fetchImpl: opts.fetchImpl, timeoutMs: opts.timeoutMs });
-  if (info.nettype !== "stagenet") throw new Error(`WRONG_NETWORK:${info.nettype || "unknown"}`);
+  if (info.nettype !== "mainnet") throw new Error(`WRONG_NETWORK:${info.nettype || "unknown"}`);
   if (info.status !== "OK") throw new Error("NODE_NOT_OK");
   return { ...info, url: n.url, operator: n.operator || null };
 }

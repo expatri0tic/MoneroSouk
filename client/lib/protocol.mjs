@@ -14,7 +14,26 @@ export const PROTOCOL_FEE_BPS = 50n;
 export const PROTOCOL_FEE_BPS_NUM = 50;
 export const STAGENET_FEE_ADDRESS = "54SYHiF6rYd6ZxrxBFzobgXRVWeMvwCXvdPREvGNb6X5N5LrYdBM2mSJhzPo9SR2VzXPJPRv1wBsu8AbZFAfc8wQNqC78Et";
 export const MAINNET_FEE_ADDRESS = "85EV6M5kTmkBpaSctZuGVcZ429VcJvgvAYsMaVchp4PLZTSxPF8VXir1QjcuwPWp8Y74vVtQH9h4bLQUWef2dQJsCXxLM4f";
-export const PROTOCOL_FEE_ADDRESS = STAGENET_FEE_ADDRESS;
+export const PROTOCOL_FEE_ADDRESS = MAINNET_FEE_ADDRESS;
+export const MAX_BETA_TRADE_XMR = 1;
+export const MAX_BETA_TRADE_PICONERO = BigInt(MAX_BETA_TRADE_XMR) * PICONERO;
+
+export function isMainnetAddress(address) {
+  return typeof address === "string" && /^[48][1-9A-HJ-NP-Za-km-z]{94}(?:[1-9A-HJ-NP-Za-km-z]{11})?$/.test(address);
+}
+
+export function assertMainnetAddress(address) {
+  if (!isMainnetAddress(address)) throw new Error("BAD_MAINNET_ADDRESS");
+  return true;
+}
+
+export function enforceBetaTradeCap({ principalPiconero, maxXmr = MAX_BETA_TRADE_XMR } = {}) {
+  const P = BigInt(principalPiconero);
+  if (P > BigInt(maxXmr) * PICONERO) {
+    throw new Error(`BETA_TRADE_CAP_EXCEEDED: max ${maxXmr} XMR per trade.`);
+  }
+  return true;
+}
 
 const P_FIELD = (1n << 255n) - 19n;
 const modField = (n) => ((n % P_FIELD) + P_FIELD) % P_FIELD;
@@ -47,6 +66,9 @@ function buildFeeSplit({
 }) {
   const P = BigInt(principalPiconero);
   const minerFee = BigInt(minerFeePiconero);
+  enforceBetaTradeCap({ principalPiconero: P });
+  assertMainnetAddress(recipientAddr);
+  assertMainnetAddress(feeAddress);
   if (P <= minerFee) throw new Error("PRINCIPAL_BELOW_MINER_FEE");
 
   const fee = (P * PROTOCOL_FEE_BPS) / 10_000n;
@@ -119,7 +141,7 @@ export function computeArbiterDisputeSplit({
   minerFeePiconero = DEFAULT_MINER_FEE_PICONERO,
   arbiterFeeAddress
 }) {
-  if (typeof arbiterFeeAddress !== "string" || !/^[1-9A-HJ-NP-Za-km-z]{95,106}$/.test(arbiterFeeAddress)) {
+  if (!isMainnetAddress(arbiterFeeAddress)) {
     throw new Error("BAD_ARBITER_FEE_ADDRESS");
   }
   return buildFeeSplit({

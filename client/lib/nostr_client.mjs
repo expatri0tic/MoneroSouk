@@ -91,7 +91,7 @@ export function parseArbiterProfileEvent(ev) {
     createdAt: Number(ev.created_at || 0),
     arbiterId,
     pubHex,
-    networks: Array.isArray(body.networks) ? body.networks.map(String) : String(tag("net") || "stagenet").split(","),
+    networks: Array.isArray(body.networks) ? body.networks.map(String) : String(tag("net") || "mainnet").split(","),
     bondPolicy: String(body.bondPolicy ?? (tag("bond") || "unspecified")),
     rails: Array.isArray(body.rails) ? body.rails.map(String) : ["*"],
     feeAddress: body.feeAddress ? String(body.feeAddress) : null

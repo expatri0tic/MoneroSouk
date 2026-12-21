@@ -4,7 +4,7 @@
 // R2 packets are sent one per recipient, never as a shared-room blob.
 import { bytesToHex, hexToBytes, sha256, utf8Bytes } from "./ed25519.mjs";
 import { conversationKeyFromSigner, encrypt as nip44Encrypt, decrypt as nip44Decrypt } from "./nip44.mjs";
-import { PROTOCOL_FEE_BPS_NUM, STAGENET_FEE_ADDRESS } from "./protocol.mjs";
+import { PROTOCOL_FEE_BPS_NUM, PROTOCOL_FEE_ADDRESS } from "./protocol.mjs";
 
 export const KIND_ROOM_RUMOR = 24200;
 export const KIND_GIFT_WRAP = 1059;
@@ -340,7 +340,7 @@ export class TradeRoomCeremony {
     this.groupPubHex = fin.groupPubHex;
     this.viewScalarHex = fin.viewScalarHex;
     const addr = await this.signer("ENCODE_ADDRESS", {
-      net: 1,
+      net: 0,
       spendPubHex: this.groupPubHex,
       viewScalarHex: this.viewScalarHex
     });
@@ -447,10 +447,10 @@ export class TradeRoomCeremony {
   async runTxCeremony({
     coalition: coalitionInput,
     recipient,
-    tip = STAGENET_FEE_ADDRESS,
+    tip = PROTOCOL_FEE_ADDRESS,
     tipBps = this.tipBps,
     hf = 16,
-    net = 1,
+    net = 0,
     inputsHex,
     ovkHex,
     feePerWeight = 20000,
@@ -460,7 +460,7 @@ export class TradeRoomCeremony {
     if (!coalition.includes(this.roleIndex)) throw new Error("NOT_IN_COALITION");
     if (coalition.length < 2) throw new Error("SIGNING_BELOW_THRESHOLD");
     if (!this.keysHex || !this.depositAddress) throw new Error("DKG_NOT_FINALIZED");
-    if (this.feeRouting === "PROTOCOL" && tip !== STAGENET_FEE_ADDRESS) {
+    if (this.feeRouting === "PROTOCOL" && tip !== PROTOCOL_FEE_ADDRESS) {
       throw new Error("PROTOCOL_FEE_ADDRESS_MISMATCH");
     }
     if (!/^[0-9a-f]{64}$/i.test(ovkHex || "")) throw new Error("BAD_OVK");
@@ -595,7 +595,7 @@ export async function runThreePartyTxCeremony({
   tradeId,
   coalition = [1, 2],
   recipient,
-  tip = STAGENET_FEE_ADDRESS,
+  tip = PROTOCOL_FEE_ADDRESS,
   tipBps = PROTOCOL_FEE_BPS_NUM,
   feeRouting = "PROTOCOL",
   inputSeed = 42,

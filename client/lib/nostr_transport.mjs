@@ -90,7 +90,7 @@ export function buildOfferEventTemplate({
 export function buildArbiterProfileTemplate({
   arbiterId,
   pubHex,
-  networks = ["stagenet"],
+  networks = ["mainnet"],
   bondPolicy = "unspecified",
   rails = ["*"],
   feeAddress = null

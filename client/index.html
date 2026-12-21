@@ -70,9 +70,10 @@
         <div><span id="t-window">Payment Window</span><strong id="out-window">90 min</strong></div>
         <div class="total"><span id="t-receive">Estimated Output</span><strong id="out-receive">-- XMR</strong></div>
       </div>
+      <div id="out-oracle" class="sub mono">Price feed starts after Continue; manual fallback (max 1 XMR/trade).</div>
 
-      <label class="fld"><span id="t-dest">Your Monero Address (Stagenet 5... or 7...)</span>
-        <input id="inp-dest" type="text" value="84UserExternalMoneroSubaddress99999999999999999999999999999999999999999" spellcheck="false" />
+      <label class="fld"><span id="t-dest">Your Monero Address (Mainnet 4... or 8...)</span>
+        <input id="inp-dest" type="text" value="44AFFq5kSiGBoZ4NMDwYtN18obc8AemS33DBLWs3H7otXft3XjrpDtQGv7SqSsaBYBb98uNbr2VBBEt7f2wfn3RVGQBEP3A" spellcheck="false" />
         <small id="out-vault" class="sub mono">Isolated Vault Initializing...</small>
       </label>
 
@@ -152,8 +153,8 @@
       <h3>Volunteer Arbiter Onboarding</h3>
       <p class="sub">One screen: persistent Nostr identity, beta-era trades, and a vouch/WoT check. Onboarding data here is a local checklist; issuers verify vouches separately.</p>
       <div id="ob-summary" class="summary mono"></div>
-      <label class="fld">Stagenet Arbiter Fee Address (0.50% dispute payout)
-        <input id="ob-fee-address" type="text" placeholder="5... stagenet address" spellcheck="false" />
+      <label class="fld">Mainnet Arbiter Fee Address (0.50% dispute payout)
+        <input id="ob-fee-address" type="text" placeholder="4... or 8... mainnet address" spellcheck="false" />
       </label>
       <button id="btn-arbiter-profile" class="btn-ghost" type="button">Publish Volunteer Arbiter Profile (kind 30078)</button>
       <pre id="out-arbiter-profile" class="summary mono"></pre>
@@ -179,16 +180,16 @@
 
       <div class="row2">
         <label class="fld">Monero Node Set A (Lookup, comma/newline)
-          <input id="adv-node-a" type="text" value="" placeholder="https://stagenet.xmr.kernal.eu:38089, https://xmr.nodely.dev:38089" spellcheck="false" />
+          <input id="adv-node-a" type="text" value="" placeholder="https://mainnet.xmr.kernal.eu:18089, https://node.sethforprivacy.com:443" spellcheck="false" />
         </label>
         <label class="fld">Monero Node Set B (Broadcast, comma/newline)
-          <input id="adv-node-b" type="text" value="" placeholder="https://stage.monero.raubritter.org" spellcheck="false" />
+          <input id="adv-node-b" type="text" value="" placeholder="https://node.monerodevs.org:18089, https://xmr-node.cakewallet.com:18081" spellcheck="false" />
         </label>
       </div>
 
       <div class="summary mono">
         <div><span>Protocol Fee (taker pays, 0% maker)</span><strong>0.50% (50 bps)</strong></div>
-        <div><span>Stagenet Fee Address</span><strong style="word-break:break-all">54SYHiF6rYd6ZxrxBFzobgXRVWeMvwCXvdPREvGNb6X5N5LrYdBM2mSJhzPo9SR2VzXPJPRv1wBsu8AbZFAfc8wQNqC78Et</strong></div>
+        <div><span>Mainnet Fee Address</span><strong style="word-break:break-all">85EV6M5kTmkBpaSctZuGVcZ429VcJvgvAYsMaVchp4PLZTSxPF8VXir1QjcuwPWp8Y74vVtQH9h4bLQUWef2dQJsCXxLM4f</strong></div>
         <div><span>Nostr Identity (persistent)</span><strong id="out-identity" style="word-break:break-all">loading...</strong></div>
         <div><span>Payment Proof Verifier</span><strong>https://localmonero.co/blocks</strong></div>
         <div><span>Signer (monero_2of3.wasm)</span><strong id="out-wasm">loading...</strong></div>

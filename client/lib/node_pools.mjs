@@ -1,4 +1,4 @@
-// Curated community stagenet node pools.
+// Curated community mainnet node pools.
 // Zero owner/homelab nodes. Lookup Set A and Broadcast Set B are separate
 // hosts/operators and must stay disjoint.
 import { assertDisjointNodeSets } from "./rpc_guard.mjs";
@@ -6,28 +6,34 @@ import { assertDisjointNodeSets } from "./rpc_guard.mjs";
 export const CLEARNET_NODE_SETS = Object.freeze({
   lookup: Object.freeze([
     Object.freeze({
-      id: "kernal-stagenet",
-      url: "https://stagenet.xmr.kernal.eu:38089",
+      id: "kernal-mainnet",
+      url: "https://mainnet.xmr.kernal.eu:18089",
       operator: "kernal.eu",
       cors: true,
       tor: false
     }),
     Object.freeze({
-      id: "nodely-stagenet",
-      url: "https://xmr.nodely.dev:38089",
-      operator: "nodely.io",
+      id: "sethforprivacy-mainnet",
+      url: "https://node.sethforprivacy.com:443",
+      operator: "sethforprivacy.com",
       cors: true,
       tor: false
     })
   ]),
   broadcast: Object.freeze([
     Object.freeze({
-      id: "raubritter-stagenet",
-      url: "https://stage.monero.raubritter.org",
-      operator: "raubritter.org",
+      id: "monerodevs-mainnet",
+      url: "https://node.monerodevs.org:18089",
+      operator: "monerodevs.org",
       cors: false,
-      // This node accepts JSON-RPC with text/plain but does not send ACAO.
-      // Broadcast uses no-cors; acceptance is verified on Lookup Set A.
+      noCorsBroadcast: true,
+      tor: false
+    }),
+    Object.freeze({
+      id: "cakewallet-mainnet",
+      url: "https://xmr-node.cakewallet.com:18081",
+      operator: "cakewallet.com",
+      cors: true,
       noCorsBroadcast: true,
       tor: false
     })
@@ -35,21 +41,9 @@ export const CLEARNET_NODE_SETS = Object.freeze({
 });
 
 export const TOR_NODE_SETS = Object.freeze({
-  // Probed 2026-12-21: the .onion stagenet lookup nodes return no ACAO, so
-  // Tor Browser cannot read /get_outs or /get_transactions from them.
-  // Lookup uses the CORS-enabled clearnet Set A over the Tor exit; broadcast
-  // stays on .onion and uses no-cors. This leaks lookup queries to an exit.
+  // No verified mainnet .onion nodes yet; Tor Browser uses the clearnet pools over Tor.
   lookup: CLEARNET_NODE_SETS.lookup,
-  broadcast: Object.freeze([
-    Object.freeze({
-      id: "ditatompel-stagenet-onion",
-      url: "http://ykqlrp7lumcik3ubzz3nfsahkbplfgqshavmgbxb4fauexqzat6idjad.onion:38089",
-      operator: "ditatompel.com",
-      cors: false,
-      noCorsBroadcast: true,
-      tor: true
-    })
-  ])
+  broadcast: CLEARNET_NODE_SETS.broadcast
 });
 
 export function nodeSetsForHost(hostname = "") {

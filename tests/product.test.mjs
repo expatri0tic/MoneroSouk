@@ -22,7 +22,12 @@ import {
   computeProtocolSplit,
   computeArbiterDisputeSplit,
   PROTOCOL_FEE_BPS_NUM,
-  STAGENET_FEE_ADDRESS,
+  PROTOCOL_FEE_ADDRESS,
+  MAINNET_FEE_ADDRESS,
+  MAX_BETA_TRADE_XMR,
+  MAX_BETA_TRADE_PICONERO,
+  enforceBetaTradeCap,
+  isMainnetAddress,
   computeProtectedRate,
   computeCurrencyJitter,
   enforceNpubStarterLimit,
@@ -118,9 +123,19 @@ import {
   KIND_ARBITER_PROFILE
 } from "../client/lib/nostr_transport.mjs";
 import { startNostrRelayStub } from "./ws_relay_stub.mjs";
+import {
+  ORACLE_CACHE_MS,
+  PRICE_ENDPOINTS,
+  fetchPriceOracle,
+  getPriceOracle,
+  resetPriceOracleCache,
+  rateForCurrency,
+  selectSpotPrice
+} from "../client/lib/price_oracle.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const CATALOG = JSON.parse(fs.readFileSync(path.join(ROOT, "client/data/rails.json"), "utf8"));
+const MAINNET_RECIPIENT = "44AFFq5kSiGBoZ4NMDwYtN18obc8AemS33DBLWs3H7otXft3XjrpDtQGv7SqSsaBYBb98uNbr2VBBEt7f2wfn3RVGQBEP3A";
 
 test("01: RFC 8032 Ed25519 bit-for-bit vector & pinned Slot #3 Arbiter authentication", async () => {
   const seed = Uint8Array.from({ length: 32 }, (_, i) => i);
@@ -146,40 +161,67 @@ test("01: RFC 8032 Ed25519 bit-for-bit vector & pinned Slot #3 Arbiter authentic
   );
 });
 
-test("02: mandatory 0.50% taker-pays protocol fee split (0% maker, no opt-in, fixed fee address) + 2-of-3 settlement", () => {
+test("02: mandatory 0.50% taker-pays protocol fee split (0% maker, no opt-in, fixed mainnet fee address, 1 XMR beta cap) + 2-of-3 settlement", () => {
   assert.equal(PROTOCOL_FEE_BPS_NUM, 50);
+  assert.equal(PROTOCOL_FEE_ADDRESS, MAINNET_FEE_ADDRESS);
+  assert.equal(MAX_BETA_TRADE_XMR, 1);
+  assert.equal(MAX_BETA_TRADE_PICONERO, PICONERO);
+  assert.equal(isMainnetAddress(MAINNET_FEE_ADDRESS), true);
+  assert.equal(isMainnetAddress(MAINNET_RECIPIENT), true);
+  assert.equal(isMainnetAddress("54SYHiF6rYd6ZxrxBFzobgXRVWeMvwCXvdPREvGNb6X5N5LrYdBM2mSJhzPo9SR2VzXPJPRv1wBsu8AbZFAfc8wQNqC78Et"), false);
+
   const sell = computeProtocolSplit({
     side: "MAKER_SELLS_XMR",
-    principalPiconero: 100_000_000_000n,
-    recipientAddr: "84BuyerAddr"
+    principalPiconero: PICONERO,
+    recipientAddr: MAINNET_RECIPIENT
   });
-  assert.equal(sell.protocolFeePiconero, 500_000_000n);
+  assert.equal(sell.protocolFeePiconero, 5_000_000_000n);
   assert.equal(sell.feePayer, "TAKER");
   assert.equal(sell.outputs.length, 2);
   assert.equal(sell.outputs[0].role, "BUYER_RECIPIENT");
-  assert.equal(sell.outputs[0].amount, 99_469_640_000n);
+  assert.equal(sell.outputs[0].amount, 994_969_640_000n);
   assert.equal(sell.outputs[1].role, "PROTOCOL_FEE");
-  assert.equal(sell.outputs[1].address, STAGENET_FEE_ADDRESS);
-  assert.equal(sell.outputs[1].amount, 500_000_000n);
-  assert.equal(sell.depositRequiredPiconero, 100_000_000_000n);
+  assert.equal(sell.outputs[1].address, MAINNET_FEE_ADDRESS);
+  assert.equal(sell.outputs[1].amount, 5_000_000_000n);
+  assert.equal(sell.depositRequiredPiconero, PICONERO);
 
   const buy = computeProtocolSplit({
     side: "MAKER_BUYS_XMR",
-    principalPiconero: 2n * PICONERO,
-    recipientAddr: "84MakerAddr"
+    principalPiconero: 500_000_000_000n,
+    recipientAddr: MAINNET_RECIPIENT
   });
-  assert.equal(buy.protocolFeePiconero, 10_000_000_000n);
+  assert.equal(buy.protocolFeePiconero, 2_500_000_000n);
   assert.equal(buy.feePayer, "TAKER");
-  assert.equal(buy.outputs[0].amount, 2n * PICONERO);
-  assert.equal(buy.outputs[1].address, STAGENET_FEE_ADDRESS);
-  assert.equal(buy.outputs[1].amount, 10_000_000_000n);
-  assert.equal(buy.depositRequiredPiconero, 2n * PICONERO + 10_000_000_000n + 30_360_000n);
+  assert.equal(buy.outputs[0].amount, 500_000_000_000n);
+  assert.equal(buy.outputs[1].address, MAINNET_FEE_ADDRESS);
+  assert.equal(buy.outputs[1].amount, 2_500_000_000n);
+  assert.equal(buy.depositRequiredPiconero, 502_530_360_000n);
 
   assert.throws(
     () => computeProtocolSplit({
       side: "MAKER_SELLS_XMR",
-      principalPiconero: 100_000_000_000n,
-      recipientAddr: "84BuyerAddr",
+      principalPiconero: PICONERO + 1n,
+      recipientAddr: MAINNET_RECIPIENT
+    }),
+    /BETA_TRADE_CAP_EXCEEDED/
+  );
+  assert.throws(
+    () => enforceBetaTradeCap({ principalPiconero: PICONERO + 1n }),
+    /BETA_TRADE_CAP_EXCEEDED/
+  );
+  assert.throws(
+    () => computeProtocolSplit({
+      side: "MAKER_SELLS_XMR",
+      principalPiconero: PICONERO,
+      recipientAddr: "54SYHiF6rYd6ZxrxBFzobgXRVWeMvwCXvdPREvGNb6X5N5LrYdBM2mSJhzPo9SR2VzXPJPRv1wBsu8AbZFAfc8wQNqC78Et"
+    }),
+    /BAD_MAINNET_ADDRESS/
+  );
+  assert.throws(
+    () => computeProtocolSplit({
+      side: "MAKER_SELLS_XMR",
+      principalPiconero: PICONERO,
+      recipientAddr: MAINNET_RECIPIENT,
       feeAddress: "88WrongFeeAddress"
     }),
     /BAD_FEE_ADDRESS/
@@ -563,7 +605,7 @@ test("11: ABI v6 builds a real SignableTransaction and 2-of-3 signs it to a fina
   const { instance } = await WebAssembly.instantiate(wasm, {});
   const abi = createSignerAbi(instance.exports);
   const signer = async (op, payload) => abi.call(op, payload);
-  const RECIPIENT = "54kuPY9Ggm65EFpiFv9g8cSobegGcpn6n3FKtURkabksWszASD36pejRGFCw59pqXVSt5dj9dqRHk8d5g1CJAWCuTeTzuCb";
+  const RECIPIENT = MAINNET_RECIPIENT;
   const journal = new CrashSafeJournal();
   const reviews = [];
 
@@ -574,7 +616,7 @@ test("11: ABI v6 builds a real SignableTransaction and 2-of-3 signs it to a fina
   assert.equal(happy.groupPubsAgree, true);
   assert.equal(happy.viewScalarsAgree, true);
   assert.equal(happy.depositAddressesAgree, true);
-  assert.match(happy.depositAddress, /^5[1-9A-HJ-NP-Za-km-z]{94}$/, "stagenet legacy address");
+  assert.match(happy.depositAddress, /^4[1-9A-HJ-NP-Za-km-z]{94}$/, "mainnet legacy address");
   assert.equal(happy.txidAgree, true, "both signers must derive the same txid");
   assert.match(happy.txidHex, /^[0-9a-f]{64}$/);
   assert.equal(BigInt(happy.principal), 2395898000000n);
@@ -586,7 +628,7 @@ test("11: ABI v6 builds a real SignableTransaction and 2-of-3 signs it to a fina
   assert.equal(reviews.length, 2, "both coalition signers review the payout before TX_SHARE");
   assert.ok(reviews.every((p) =>
     p.feeBps === 50 &&
-    p.feeAddress === STAGENET_FEE_ADDRESS &&
+    p.feeAddress === MAINNET_FEE_ADDRESS &&
     p.feeRouting === "PROTOCOL" &&
     p.feeRoutingLabel === "Protocol" &&
     p.feeAmount === happy.tip &&
@@ -594,8 +636,8 @@ test("11: ABI v6 builds a real SignableTransaction and 2-of-3 signs it to a fina
     /^[0-9a-f]{64}$/.test(p.txLockDigestHex)
   ));
   assert.ok(happy.txBytes > 1000, "assembled tx must be a real RingCT blob");
-  assert.equal(happy.txKeys.length, 1, "legacy recipient: one tx key");
-  assert.match(happy.txKeys[0], /^[0-9a-f]{64}$/);
+  assert.ok(happy.txKeys.length >= 1, "subaddress fee output may add transaction keys");
+  assert.ok(happy.txKeys.every((k) => /^[0-9a-f]{64}$/.test(k)));
   const rec = await journal.loadCheckpoint("TRD-TX-11");
   assert.equal(rec.snapshot.depositAddress, happy.depositAddress);
   assert.equal(rec.snapshot.keysHex.length > 64, true);
@@ -625,12 +667,12 @@ test("11: ABI v6 builds a real SignableTransaction and 2-of-3 signs it to a fina
 
   // Same 50 bps amount but a different fee destination must alter txLockDigest.
   const feeDestA = await signer("BUILD_TX", {
-    hf: 16, net: 1, ovkHex: ovk, inputsHex, recipient: RECIPIENT,
-    tip: STAGENET_FEE_ADDRESS, tipBps: 50, change: happy.depositAddress,
+    hf: 16, net: 0, ovkHex: ovk, inputsHex, recipient: RECIPIENT,
+    tip: MAINNET_FEE_ADDRESS, tipBps: 50, change: happy.depositAddress,
     feePerWeight: 20000, feeMask: 10000
   });
   const feeDestB = await signer("BUILD_TX", {
-    hf: 16, net: 1, ovkHex: ovk, inputsHex, recipient: RECIPIENT,
+    hf: 16, net: 0, ovkHex: ovk, inputsHex, recipient: RECIPIENT,
     tip: RECIPIENT, tipBps: 50, change: happy.depositAddress,
     feePerWeight: 20000, feeMask: 10000
   });
@@ -638,7 +680,7 @@ test("11: ABI v6 builds a real SignableTransaction and 2-of-3 signs it to a fina
   assert.notEqual(feeDestA.txLockDigestHex, feeDestB.txLockDigestHex, "fee destination must bind into txLockDigest");
   await assert.rejects(
     () => signer("BUILD_TX", {
-      hf: 16, net: 1, ovkHex: ovk, inputsHex, recipient: RECIPIENT,
+      hf: 16, net: 0, ovkHex: ovk, inputsHex, recipient: RECIPIENT,
       tip: RECIPIENT, tipBps: 251, change: happy.depositAddress,
       feePerWeight: 20000, feeMask: 10000
     }),
@@ -647,7 +689,7 @@ test("11: ABI v6 builds a real SignableTransaction and 2-of-3 signs it to a fina
   // Wrong network address is rejected at parse, not silently encoded.
   await assert.rejects(
     () => signer("BUILD_TX", {
-      hf: 16, net: 0, ovkHex: ovk, inputsHex, recipient: RECIPIENT,
+      hf: 16, net: 1, ovkHex: ovk, inputsHex, recipient: RECIPIENT,
       tip: "", tipBps: 0, change: happy.depositAddress,
       feePerWeight: 20000, feeMask: 10000
     }),
@@ -800,7 +842,7 @@ test("13: live Nostr transport runs 3-party DKG + 2-of-3 signing over WebSocket 
     assert.equal(dkg.every((d) => d.groupPubHex === dkg[0].groupPubHex), true);
     assert.equal(dkg.every((d) => d.viewScalarHex === dkg[0].viewScalarHex), true);
     assert.equal(parties.every((c) => c.depositAddress === parties[0].depositAddress), true);
-    assert.match(parties[0].depositAddress, /^5[1-9A-HJ-NP-Za-km-z]{94}$/);
+    assert.match(parties[0].depositAddress, /^4[1-9A-HJ-NP-Za-km-z]{94}$/);
 
     const sigs = await Promise.all(parties.slice(0, 2).map((c) => c.runSigning([1, 2])));
     assert.equal(sigs[0].sigHex, sigs[1].sigHex, "both coalition signers agree");
@@ -888,7 +930,7 @@ test("14: kind 30078 order book + arbiter profile templates and namespace filter
   const profile = buildArbiterProfileTemplate({
     arbiterId: "arbiter-1",
     pubHex: "cd".repeat(32),
-    networks: ["stagenet"],
+    networks: ["mainnet"],
     bondPolicy: "capped"
   });
   assert.equal(profile.kind, KIND_ARBITER_PROFILE);
@@ -902,20 +944,31 @@ test("14: kind 30078 order book + arbiter profile templates and namespace filter
   assert.equal(profileFilter.limit, 50);
 });
 
-test("15: curated stagenet pools are disjoint, community-only, and USDT rails are explicit", () => {
+test("15: curated mainnet pools are disjoint, community-only, and USDT rails are explicit", () => {
   assert.equal(assertCuratedPoolsDisjoint(), true);
   assert.ok(CLEARNET_NODE_SETS.lookup.length >= 2);
   assert.ok(TOR_NODE_SETS.lookup.length >= 2);
+  assert.deepEqual(CLEARNET_NODE_SETS.lookup.map((n) => n.url), [
+    "https://mainnet.xmr.kernal.eu:18089",
+    "https://node.sethforprivacy.com:443"
+  ]);
+  assert.deepEqual(CLEARNET_NODE_SETS.broadcast.map((n) => n.url), [
+    "https://node.monerodevs.org:18089",
+    "https://xmr-node.cakewallet.com:18081"
+  ]);
 
   const lookupOps = new Set(CLEARNET_NODE_SETS.lookup.map((n) => n.operator));
   assert.equal(lookupOps.size, CLEARNET_NODE_SETS.lookup.length, "Set A operators must be independent");
   for (const n of CLEARNET_NODE_SETS.lookup) {
     assert.match(n.url, /^https:\/\//);
+    assert.equal(n.url.includes("stagenet"), false);
+    assert.equal(n.url.includes("38089"), false);
     assert.equal(n.cors, true);
     assert.equal(n.tor, false);
   }
   for (const n of CLEARNET_NODE_SETS.broadcast) {
     assert.match(n.url, /^https:\/\//);
+    assert.equal(n.url.includes("stagenet"), false);
     assert.equal(n.noCorsBroadcast, true);
     assert.equal(lookupOps.has(n.operator), false, "Set B must not share a Set A operator");
   }
@@ -924,7 +977,8 @@ test("15: curated stagenet pools are disjoint, community-only, and USDT rails ar
     assert.equal(n.cors, true, "Tor lookup requires readable CORS headers");
   }
   for (const n of TOR_NODE_SETS.broadcast) {
-    assert.match(n.url, /^http:\/\/[a-z2-7]+\.onion:\d+$/);
+    assert.match(n.url, /^https:\/\//);
+    assert.equal(n.noCorsBroadcast, true);
   }
   assert.equal(nodeSetsForHost("monerosouk.com"), CLEARNET_NODE_SETS);
   assert.equal(nodeSetsForHost("abc.onion"), TOR_NODE_SETS);
@@ -1011,11 +1065,14 @@ test("16: Set A single-shot sorted get_outs -> 16-ring with >=2 node agreement a
     /LYING_NODE_DETECTED/
   );
 
+  assert.equal((await getInfo("https://right.example", {
+    fetchImpl: async () => jsonResponse({ nettype: "mainnet", status: "OK" })
+  })).nettype, "mainnet");
   await assert.rejects(
     () => getInfo("https://wrong.example", {
-      fetchImpl: async () => jsonResponse({ nettype: "mainnet", status: "OK" })
+      fetchImpl: async () => jsonResponse({ nettype: "stagenet", status: "OK" })
     }),
-    /WRONG_NETWORK/
+    /WRONG_NETWORK:stagenet/
   );
 });
 
@@ -1144,26 +1201,35 @@ test("18: broadcast strictly on Set B and verify txid acceptance on Set A", asyn
 });
 
 test("19: Milestone 3 arbitration, persistent identity, offer book, NIP-58 badges and receipt code", async () => {
-  const arbiterFee = STAGENET_FEE_ADDRESS;
-  const recipient = "54kuPY9Ggm65EFpiFv9g8cSobegGcpn6n3FKtURkabksWszASD36pejRGFCw59pqXVSt5dj9dqRHk8d5g1CJAWCuTeTzuCb";
+  const arbiterFee = MAINNET_FEE_ADDRESS;
+  const recipient = MAINNET_RECIPIENT;
   const dispute = computeArbiterDisputeSplit({
     side: "MAKER_SELLS_XMR",
-    principalPiconero: 100_000_000_000n,
+    principalPiconero: PICONERO,
     recipientAddr: recipient,
     arbiterFeeAddress: arbiterFee
   });
   assert.equal(dispute.feeRouting, "ARBITER");
   assert.equal(dispute.feeRole, "ARBITER_FEE");
-  assert.equal(dispute.protocolFeePiconero, 500_000_000n);
+  assert.equal(dispute.protocolFeePiconero, 5_000_000_000n);
   assert.equal(dispute.outputs.find((o) => o.role === "ARBITER_FEE").address, arbiterFee);
   assert.throws(
     () => computeArbiterDisputeSplit({
       side: "MAKER_SELLS_XMR",
-      principalPiconero: 100_000_000_000n,
+      principalPiconero: PICONERO,
       recipientAddr: recipient,
       arbiterFeeAddress: "not-an-address"
     }),
     /BAD_ARBITER_FEE_ADDRESS/
+  );
+  assert.throws(
+    () => computeArbiterDisputeSplit({
+      side: "MAKER_SELLS_XMR",
+      principalPiconero: PICONERO + 1n,
+      recipientAddr: recipient,
+      arbiterFeeAddress: arbiterFee
+    }),
+    /BETA_TRADE_CAP_EXCEEDED/
   );
 
   const wasm = fs.readFileSync(path.join(ROOT, "client", "monero_2of3.wasm"));
@@ -1224,7 +1290,7 @@ test("19: Milestone 3 arbitration, persistent identity, offer book, NIP-58 badge
   const profileTemplate = buildArbiterProfileTemplate({
     arbiterId: "arb-m3",
     pubHex: "ef".repeat(32),
-    networks: ["stagenet"],
+    networks: ["mainnet"],
     bondPolicy: "none-beta",
     rails: ["*"],
     feeAddress: arbiterFee
@@ -1262,4 +1328,79 @@ test("19: Milestone 3 arbitration, persistent identity, offer book, NIP-58 badge
   assert.equal(silver.medal, "silver-medal");
   const gold = evaluateArbiterOnboarding({ hasPersistentIdentity: true, settledTrades: 25, signedVouches: 3, wotScore: 2 });
   assert.equal(gold.medal, "gold-medal");
+});
+
+test("20: price oracle median, 5% band, single-feed, FX fallback, fail-open and 120s cache", async () => {
+  resetPriceOracleCache();
+  const ts = Date.UTC(2026, 11, 21, 12, 0, 0);
+  const goodFetch = async (url) => {
+    if (url === PRICE_ENDPOINTS.coingecko) return jsonResponse({ monero: { usd: 100 } });
+    if (url === PRICE_ENDPOINTS.kraken) return jsonResponse({ result: { XXMRZUSD: { c: ["102"] } } });
+    if (url === PRICE_ENDPOINTS.htx) return jsonResponse({ status: "ok", tick: { close: 104 } });
+    if (url === PRICE_ENDPOINTS.fxPrimary) return jsonResponse({ date: "2026-12-21", usd: { thb: 35, eur: 0.5, btc: 0.00001 } });
+    throw new Error(`unexpected fetch ${url}`);
+  };
+  const snap = await fetchPriceOracle({ fetchImpl: goodFetch, now: ts });
+  assert.equal(snap.ok, true);
+  assert.equal(snap.xmrUsd, 102);
+  assert.equal(snap.method, "median");
+  assert.deepEqual(snap.sources, ["coingecko", "kraken", "htx"]);
+  assert.equal(snap.fx.source, "jsdelivr");
+  assert.equal(snap.timestamp, "2026-12-21T12:00:00.000Z");
+  assert.equal(rateForCurrency(snap, "USD").rate, 102);
+  assert.equal(rateForCurrency(snap, "USDT").rate, 102);
+  assert.equal(rateForCurrency(snap, "THB").rate, 102 * 35);
+  assert.equal(rateForCurrency(snap, "EUR").rate, 102 * 0.5);
+  assert.equal(rateForCurrency(snap, "BTC").rate, 102 * 0.00001);
+
+  const disagree = selectSpotPrice([{ source: "a", price: 100 }, { source: "b", price: 106 }]);
+  assert.equal(disagree.ok, false);
+  assert.equal(disagree.reason, "PRICE_DISAGREEMENT");
+  const single = selectSpotPrice([{ source: "a", price: 100 }, { source: "b", price: null }]);
+  assert.equal(single.ok, true);
+  assert.equal(single.price, 100);
+  assert.equal(single.method, "single");
+
+  const fxFallback = await fetchPriceOracle({
+    fetchImpl: async (url) => {
+      if (url === PRICE_ENDPOINTS.coingecko) throw new Error("offline");
+      if (url === PRICE_ENDPOINTS.kraken) return jsonResponse({ result: { XXMRZUSD: { c: ["101"] } } });
+      if (url === PRICE_ENDPOINTS.htx) return jsonResponse({ status: "ok", tick: { close: null } });
+      if (url === PRICE_ENDPOINTS.fxPrimary) throw new Error("down");
+      if (url === PRICE_ENDPOINTS.fxFallback) return jsonResponse({ date: "2026-12-21", usd: { thb: 36 } });
+      throw new Error(`unexpected fetch ${url}`);
+    },
+    now: ts
+  });
+  assert.equal(fxFallback.ok, true);
+  assert.equal(fxFallback.xmrUsd, 101);
+  assert.deepEqual(fxFallback.sources, ["kraken"]);
+  assert.equal(fxFallback.method, "single");
+  assert.equal(fxFallback.fx.source, "pages.dev");
+  assert.equal(rateForCurrency(fxFallback, "THB").rate, 101 * 36);
+
+  const failed = await fetchPriceOracle({
+    fetchImpl: async () => { throw new Error("down"); },
+    now: ts
+  });
+  assert.equal(failed.ok, false);
+  assert.equal(failed.reason, "NO_PRICE_FEED");
+  assert.equal(rateForCurrency(failed, "USD"), null);
+
+  resetPriceOracleCache();
+  let count = 0;
+  const cachedFetch = async (url) => {
+    count += 1;
+    return goodFetch(url);
+  };
+  const first = await getPriceOracle({ fetchImpl: cachedFetch, now: 1000 });
+  assert.equal(first.ok, true);
+  assert.equal(count, 4);
+  const second = await getPriceOracle({ fetchImpl: cachedFetch, now: 1000 + ORACLE_CACHE_MS - 1 });
+  assert.equal(second.ok, true);
+  assert.equal(second.cached, true);
+  assert.equal(count, 4);
+  const third = await getPriceOracle({ fetchImpl: cachedFetch, now: 1000 + ORACLE_CACHE_MS });
+  assert.equal(third.ok, true);
+  assert.equal(count, 8);
 });
