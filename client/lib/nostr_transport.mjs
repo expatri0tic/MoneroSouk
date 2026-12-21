@@ -14,7 +14,6 @@ export const CLEARNET_RELAYS = [
   "wss://relay.snort.social"
 ];
 
-// Clearnet relays shared with Tor Browser (WSS over Tor circuits). Custom onion ws:// entries stay supported in the relay textarea.
 export const TOR_RELAYS = [
   "wss://relay.damus.io",
   "wss://nos.lol",
@@ -168,7 +167,6 @@ export class NostrRelayClient {
     };
     ws.onmessage = (ev) => this._onMessage(state, ev && ev.data);
     ws.onerror = () => {
-      // onclose handles reconnect; just release waiters.
       this._releaseWaiters(state, false);
     };
     ws.onclose = () => {
@@ -231,7 +229,6 @@ export class NostrRelayClient {
         .then(() => sub.handler(msg[2]))
         .catch(() => {});
     } else if (type === "OK") {
-      // Relay acceptance acknowledgement: ["OK", eventId, true|false, message]
       this.okStatus.set(msg[1], { accepted: msg[2] === true, message: msg[3] || "" });
     } else if (type === "NOTICE") {
       if (typeof this.onNotice === "function") {

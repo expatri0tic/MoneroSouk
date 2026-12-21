@@ -58,7 +58,7 @@
   "adv_node_b": "Monero नोड सेट B (ब्रॉडकास्ट, स्वल्पविराम/नवीन ओळ)",
   "adv_clearnet": "Clearnet (डीफॉल्ट)",
   "adv_tor": "VPN / Tor SOCKS5 सक्रिय",
-  "backup_show": "12-शब्द रिकव्हरी बॅकअप दाखवा",
+  "backup_show": "24-शब्द रिकव्हरी बॅकअप दाखवा",
   "vault_fp": "एअरगॅप्ड व्हॉल्ट फिंगरप्रिंट",
   "arbiter_portal": "आर्बिटर पोर्टल",
   "arbiter_handle_ph": "Public handle",

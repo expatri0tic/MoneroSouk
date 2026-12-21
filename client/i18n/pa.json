@@ -58,7 +58,7 @@
   "adv_node_b": "Monero ਨੋਡ ਸੈੱਟ B (ਬ੍ਰਾਡਕਾਸਟ, ਕਾਮਾ/ਨਵੀਂ ਲਾਈਨ)",
   "adv_clearnet": "Clearnet (ਡਿਫਾਲਟ)",
   "adv_tor": "VPN / Tor SOCKS5 ਸਰਗਰਮ",
-  "backup_show": "12-ਸ਼ਬਦ ਰਿਕਵਰੀ ਬੈਕਅੱਪ ਦਿਖਾਓ",
+  "backup_show": "24-ਸ਼ਬਦ ਰਿਕਵਰੀ ਬੈਕਅੱਪ ਦਿਖਾਓ",
   "vault_fp": "ਏਅਰਗੈਪਡ ਵਾਲਟ ਫਿੰਗਰਪ੍ਰਿੰਟ",
   "arbiter_portal": "ਆਰਬਿਟਰ ਪੋਰਟਲ",
   "arbiter_handle_ph": "Public handle",

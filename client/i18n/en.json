@@ -58,7 +58,7 @@
   "adv_node_b": "Monero Node Set B (Broadcast, comma/newline)",
   "adv_clearnet": "Clearnet (Default)",
   "adv_tor": "VPN / Tor SOCKS5 Active",
-  "backup_show": "Show 12-Word Recovery Backup",
+  "backup_show": "Show 24-Word Recovery Backup",
   "vault_fp": "Airgapped Vault Fingerprint",
   "arbiter_portal": "Arbiter Portal",
   "arbiter_handle_ph": "Public handle",

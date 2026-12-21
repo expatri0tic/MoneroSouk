@@ -58,7 +58,7 @@
   "adv_node_b": "Набор узлов Monero B (трансляция, запятая/строка)",
   "adv_clearnet": "Clearnet (по умолчанию)",
   "adv_tor": "VPN / Tor SOCKS5 активен",
-  "backup_show": "Показать 12-словную резервную копию",
+  "backup_show": "Показать 24-словную резервную копию",
   "vault_fp": "Отпечаток изолированного хранилища",
   "arbiter_portal": "Портал арбитра",
   "arbiter_handle_ph": "Public handle",

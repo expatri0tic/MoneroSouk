@@ -225,8 +225,12 @@
         <div><span>Signer (monero_2of3.wasm)</span><strong id="out-wasm">loading...</strong></div>
       </div>
 
-      <button id="btn-reveal-words" class="btn-ghost" type="button">Show 12-Word Recovery Backup</button>
+      <button id="btn-reveal-words" class="btn-ghost" type="button">Show 24-Word Recovery Backup</button>
       <pre id="box-words" class="summary mono hidden" dir="ltr"></pre>
+      <label class="fld"><span id="t-restore-seed">Restore Vault Seed (24-word BIP-39 phrase)</span>
+        <textarea id="inp-restore-words" rows="2" dir="ltr" spellcheck="false" placeholder="word1 word2 ... word24"></textarea>
+      </label>
+      <button id="btn-restore-seed" class="btn-ghost" type="button">Restore Vault Seed</button>
     </section>
 
     <!-- ARBITER PORTAL: LAZY-LOADED ON #arbiter -->

@@ -58,7 +58,7 @@
   "adv_node_b": "Monero نوڈ سیٹ B (براڈکاسٹ، کوما/نئی لائن)",
   "adv_clearnet": "Clearnet (ڈیفالٹ)",
   "adv_tor": "VPN / Tor SOCKS5 فعال",
-  "backup_show": "12 الفاظ کا ریکوری بیک اپ دکھائیں",
+  "backup_show": "24 الفاظ کا ریکوری بیک اپ دکھائیں",
   "vault_fp": "ایئر گیپڈ والٹ فنگر پرنٹ",
   "arbiter_portal": "آربرٹر پورٹل",
   "arbiter_handle_ph": "Public handle",

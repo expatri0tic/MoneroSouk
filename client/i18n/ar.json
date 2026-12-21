@@ -58,7 +58,7 @@
   "adv_node_b": "مجموعة عقد Monero B (بث، فاصلة/سطر)",
   "adv_clearnet": "Clearnet (افتراضي)",
   "adv_tor": "VPN / Tor SOCKS5 نشط",
-  "backup_show": "إظهار نسخة الاسترداد 12 كلمة",
+  "backup_show": "إظهار نسخة الاسترداد 24 كلمة",
   "vault_fp": "بصمة الخزنة المعزولة",
   "arbiter_portal": "بوابة الوسيط",
   "arbiter_handle_ph": "Public handle",

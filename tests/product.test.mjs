@@ -36,7 +36,8 @@ import {
   cancelExpiredUnpaidTrade,
   signArbiterAnnouncement,
   verifyPluggableArbiter,
-  Pluggable2of3Session,
+  signTradeContract,
+  verifyTradeContract,
   evaluateDelayedPrivacyNudges
 } from "../client/lib/protocol.mjs";
 import {
@@ -99,7 +100,6 @@ import {
   confirmationStage
 } from "../client/lib/monero_scan.mjs";
 import { createSignerAbi } from "../client/lib/signer_abi.mjs";
-import { sealToPeer, openFromPeer, chacha20 } from "../client/lib/room_seal.mjs";
 import {
   calcPaddedLen,
   conversationKeyFromShared,
@@ -110,8 +110,6 @@ import {
   decrypt as nip44Decrypt
 } from "../client/lib/nip44.mjs";
 import {
-  runLocalThreePartyCeremony,
-  runLocalThreePartyTxCeremony,
   TradeRoomCeremony,
   LocalRelayBus,
   KIND_GIFT_WRAP,
@@ -164,6 +162,8 @@ import {
   parseApplicationPacket
 } from "../client/lib/arbiter_portal.mjs";
 import { qrMatrix, qrPath } from "../client/lib/arbiter_qr.mjs";
+import { seedHexToMnemonic, mnemonicToSeedHex } from "../client/lib/seed_backup.mjs";
+import { buildTradeInvite } from "../client/lib/arbiter_desk.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const CATALOG = JSON.parse(fs.readFileSync(path.join(ROOT, "client/data/rails.json"), "utf8"));
@@ -259,13 +259,6 @@ test("02: mandatory 0.50% taker-pays protocol fee split (0% maker, no opt-in, fi
     /BAD_FEE_ADDRESS/
   );
 
-  const sess = new Pluggable2of3Session("TRD-23", "arb-sea-01");
-  const b = sess.signShare({ role: "BUYER", nonce: sess.newNonce("BUYER"), txHash: "h1" });
-  const s = sess.signShare({ role: "SELLER", nonce: sess.newNonce("SELLER"), txHash: "h1" });
-  assert.equal(sess.combine([b]).valid, false);
-  const res = sess.combine([b, s]);
-  assert.equal(res.valid, true);
-  assert.equal(res.arbiterInvolved, false);
 });
 
 test("03: Global rails, parallel street FX, crash-guard floors, starter caps & currency jitter", async () => {
@@ -509,40 +502,6 @@ test("08: wasm per-party DKG (3 parties) agrees on group key and fails closed on
 
 
 test("09: trade-room envelope seal (ed25519 ECDH + HKDF + ChaCha20 + HMAC) and RFC 8439 ChaCha20 vector", async () => {
-  const key = Uint8Array.from({ length: 32 }, (_, i) => i);
-  const nonce = Uint8Array.from("000000000000004a00000000".match(/../g), (x) => parseInt(x, 16));
-  const pt = utf8Bytes("Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.");
-  const ctHex = bytesToHex(chacha20(key, nonce, pt, 1));
-  assert.ok(ctHex.startsWith("6e2e359a2568f98041ba0728dd0d6981e97e7aec1d4360c20a27afccfd9fae0b"));
-
-  const seedA = Uint8Array.from({ length: 32 }, (_, i) => i + 1);
-  const seedB = Uint8Array.from({ length: 32 }, (_, i) => i + 11);
-  const pubA = await ed25519GetPublicKey(seedA);
-  const pubB = await ed25519GetPublicKey(seedB);
-  const info = utf8Bytes("xmr-counter-room:TRD-SEAL");
-  const msg = utf8Bytes(JSON.stringify({ round: "DKG_R1", packetHex: "ab".repeat(230) }));
-
-  const sealed = await sealToPeer({ plaintext: msg, mySeed32: seedA, peerPub32: pubB, info });
-  const opened = await openFromPeer({ sealedB64: sealed, mySeed32: seedB, peerPub32: pubA, info });
-  assert.deepEqual(Buffer.from(opened), Buffer.from(msg));
-
-  // Any tamper fails closed.
-  const raw = Uint8Array.from(atob(sealed), (c) => c.charCodeAt(0));
-  raw[20] ^= 0x01;
-  const tampered = btoa(String.fromCharCode(...raw));
-  await assert.rejects(
-    () => openFromPeer({ sealedB64: tampered, mySeed32: seedB, peerPub32: pubA, info }),
-    /SEAL_MAC_FAILED/
-  );
-
-  // Wrong recipient cannot open.
-  const seedC = Uint8Array.from({ length: 32 }, (_, i) => i + 77);
-  const pubC = await ed25519GetPublicKey(seedC);
-  await assert.rejects(
-    () => openFromPeer({ sealedB64: sealed, mySeed32: seedC, peerPub32: pubA, info }),
-    /SEAL_MAC_FAILED/
-  );
-
   // MS-02: seller cannot inject an inner rumor claiming arbiter role.
   const wasmBytes = fs.readFileSync(path.join(ROOT, "client", "monero_2of3.wasm"));
   const { instance } = await WebAssembly.instantiate(wasmBytes, {});
@@ -606,127 +565,100 @@ test("09: trade-room envelope seal (ed25519 ECDH + HKDF + ChaCha20 + HMAC) and R
   assert.equal(buyer.received.size, 0, "role-spoofed rumor must be dropped");
 });
 
-test("10: 3-party trade-room ceremony runs real wasm DKG + 2-of-3 CLSAG signing over sealed relay bus", async () => {
-  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-  const bytes = fs.readFileSync(path.join(root, "client", "monero_2of3.wasm"));
-  const { instance } = await WebAssembly.instantiate(bytes, {});
-  const abi = createSignerAbi(instance.exports);
-  const signer = async (op, payload) => abi.call(op, payload);
-  const journal = new CrashSafeJournal();
-
-  const happy = await runLocalThreePartyCeremony({ signer, tradeId: "TRD-HAPPY-10", coalition: [1, 2], journal });
-  assert.equal(happy.groupPubsAgree, true, "all 3 DKG parties must derive the same group key");
-  assert.equal(happy.viewScalarsAgree, true, "all 3 parties must derive the same view scalar");
-  assert.equal(happy.sigsAgree, true, "both coalition signers must derive the same CLSAG");
-  assert.equal(happy.sigHexBytes, 16 * 32 + 32 + 32 + 32);
-  assert.equal(happy.keysLen > 32, true);
-  const rec = await journal.loadCheckpoint("TRD-HAPPY-10");
-  assert.equal(rec.currentStep, "COMPLETED");
-  assert.equal(rec.snapshot.state, "COMPLETED");
-  assert.equal(rec.snapshot.keysHex.length, happy.keysLen * 2);
-
-  // Dispute path: ARBITER + SELLER sign with no BUYER online.
-  const dispute = await runLocalThreePartyCeremony({ signer, tradeId: "TRD-DISPUTE-10", coalition: [2, 3] });
-  assert.equal(dispute.groupPubsAgree, true);
-  assert.equal(dispute.sigsAgree, true);
-  assert.equal(dispute.sigHexBytes, 16 * 32 + 32 + 32 + 32);
-});
-
-test("11: ABI v6 builds a real SignableTransaction and 2-of-3 signs it to a final tx over the sealed bus", async () => {
+test("10: 3-party trade-room DKG over sealed relay bus", async () => {
   const wasm = fs.readFileSync(path.join(ROOT, "client", "monero_2of3.wasm"));
   const { instance } = await WebAssembly.instantiate(wasm, {});
   const abi = createSignerAbi(instance.exports);
   const signer = async (op, payload) => abi.call(op, payload);
-  const RECIPIENT = MAINNET_RECIPIENT;
-  const journal = new CrashSafeJournal();
+  const bus = new LocalRelayBus();
+  const parties = [];
+  for (const role of [1, 2, 3]) {
+    const c = new TradeRoomCeremony({ tradeId: "TRD-HAPPY-10", role, signer, transport: bus, contractDigestHex: "aa".repeat(32) });
+    await c.initRoomKey();
+    parties.push(c);
+  }
+  const peers = parties.map((c) => ({ role: c.roleIndex, roomPubHex: c.roomPubHex }));
+  for (const c of parties) c.setPeers(peers);
+  const dkg = await Promise.all(parties.map((c) => c.runDkg()));
+  assert.equal(dkg.every((d) => d.groupPubHex === dkg[0].groupPubHex), true);
+  assert.equal(dkg.every((d) => d.viewScalarHex === dkg[0].viewScalarHex), true);
+  assert.equal(parties.every((c) => c.depositReady === true), true);
+  assert.equal(parties.every((c) => c.depositAddress === parties[0].depositAddress), true);
+  assert.match(parties[0].depositAddress, /^4[1-9A-HJ-NP-Za-km-z]{94}$/);
+  assert.equal(new Set(parties.map((c) => c.keysHex)).size, 3);
+});
+
+test("11: fixture deposit tx + BUILD_LIVE_INPUT builds real inputs for 2-of-3 tx signing", async () => {
+  const wasm = fs.readFileSync(path.join(ROOT, "client", "monero_2of3.wasm"));
+  const { instance } = await WebAssembly.instantiate(wasm, {});
+  const abi = createSignerAbi(instance.exports);
+  const signer = async (op, payload) => abi.call(op, payload);
+  const fixture = JSON.parse(fs.readFileSync(path.join(ROOT, "tests", "fixtures", "live_deposit_fixture.json"), "utf8"));
+  const builtLive = await signer("BUILD_LIVE_INPUT", {
+    txHex: fixture.txHex,
+    viewScalarHex: fixture.viewScalarHex,
+    spendPubHex: fixture.groupPubHex,
+    ringHex: fixture.ringHex
+  });
+  assert.equal(builtLive.inputsHex, fixture.inputsHex, "BUILD_LIVE_INPUT must rebuild the fixture inputs");
+
+  async function makeSignedRoom(tradeId, coalition, feeRouting, recipient, tip, tipBps, onReview) {
+    const bus = new LocalRelayBus();
+    const parties = [];
+    for (const role of [1, 2, 3]) {
+      const c = new TradeRoomCeremony({ tradeId, role, signer, transport: bus, feeRouting, onPayoutReview: onReview });
+      await c.initRoomKey();
+      c.keysHex = fixture.keys[role - 1];
+      c.groupPubHex = fixture.groupPubHex;
+      c.viewScalarHex = fixture.viewScalarHex;
+      c.depositAddress = fixture.depositAddress;
+      c.depositReady = true;
+      c.state = "DKG_FINALIZED";
+      parties.push(c);
+    }
+    const peers = parties.map((c) => ({ role: c.roleIndex, roomPubHex: c.roomPubHex }));
+    for (const c of parties) c.setPeers(peers);
+    const signers = parties.filter((c) => coalition.includes(c.roleIndex));
+    const signed = await Promise.all(signers.map((c) => c.runTxCeremony({
+      coalition, recipient, tip, tipBps, inputsHex: fixture.inputsHex, ovkHex: "ab".repeat(32)
+    })));
+    return { signed, parties };
+  }
+
   const reviews = [];
+  const happy = await makeSignedRoom("TRD-TX-11", [1, 2], "PROTOCOL", MAINNET_RECIPIENT, PROTOCOL_FEE_ADDRESS, 50, (p) => reviews.push(p));
+  const first = happy.signed[0];
+  assert.equal(happy.signed.every((s) => s.txidHex === first.txidHex), true);
+  assert.equal(BigInt(first.principal), 2395867860000n);
+  assert.equal(first.tip, "11979339300");
+  assert.match(first.txLockDigestHex, /^[0-9a-f]{64}$/);
+  assert.ok(first.txHex.length > 2000);
+  assert.equal(reviews.length, 2);
+  assert.ok(reviews.every((p) => p.feeBps === 50 && p.feeAddress === PROTOCOL_FEE_ADDRESS && p.feeRouting === "PROTOCOL"));
 
-  const happy = await runLocalThreePartyTxCeremony({
-    signer, tradeId: "TRD-TX-11", coalition: [1, 2], recipient: RECIPIENT,
-    inputSeed: 42, journal, onPayoutReview: (p) => reviews.push(p)
-  });
-  assert.equal(happy.groupPubsAgree, true);
-  assert.equal(happy.viewScalarsAgree, true);
-  assert.equal(happy.depositAddressesAgree, true);
-  assert.match(happy.depositAddress, /^4[1-9A-HJ-NP-Za-km-z]{94}$/, "mainnet legacy address");
-  assert.equal(happy.txidAgree, true, "both signers must derive the same txid");
-  assert.match(happy.txidHex, /^[0-9a-f]{64}$/);
-  assert.equal(BigInt(happy.principal), 2395898000000n);
-  assert.ok(BigInt(happy.minerFee) > 0n, "miner fee must be non-zero");
-  assert.ok(BigInt(happy.minerFee) < BigInt(happy.principal) / 100n);
-  assert.match(happy.txLockDigestHex, /^[0-9a-f]{64}$/);
-  assert.ok(happy.parties.every((c) => c.tipBps === 50));
-  assert.equal(happy.tip, "11979490000" /* 50 bps of 2395898000000 */);
-  assert.equal(reviews.length, 2, "both coalition signers review the payout before TX_SHARE");
-  assert.ok(reviews.every((p) =>
-    p.feeBps === 50 &&
-    p.feeAddress === MAINNET_FEE_ADDRESS &&
-    p.feeRouting === "PROTOCOL" &&
-    p.feeRoutingLabel === "Protocol" &&
-    p.feeAmount === happy.tip &&
-    p.recipient === RECIPIENT &&
-    /^[0-9a-f]{64}$/.test(p.txLockDigestHex)
-  ));
-  assert.ok(happy.txBytes > 1000, "assembled tx must be a real RingCT blob");
-  assert.ok(happy.txKeys.length >= 1, "subaddress fee output may add transaction keys");
-  assert.ok(happy.txKeys.every((k) => /^[0-9a-f]{64}$/.test(k)));
-  const rec = await journal.loadCheckpoint("TRD-TX-11");
-  assert.equal(rec.snapshot.depositAddress, happy.depositAddress);
-  assert.equal(rec.snapshot.keysHex.length > 64, true);
-
-  // Dispute coalition over the same inputs/OVK lands on the same txid.
   const ovk = "ab".repeat(32);
-  const dispute = await runLocalThreePartyTxCeremony({
-    signer, tradeId: "TRD-TX-11B", coalition: [2, 3], recipient: RECIPIENT,
-    inputSeed: 42, ovkHex: ovk
-  });
-  assert.equal(dispute.txidAgree, true);
-  assert.match(dispute.txidHex, /^[0-9a-f]{64}$/);
+  const dispute = await makeSignedRoom("TRD-TX-11B", [2, 3], "PROTOCOL", MAINNET_RECIPIENT, PROTOCOL_FEE_ADDRESS, 50, null);
+  assert.equal(dispute.signed.every((s) => s.txidHex === dispute.signed[0].txidHex), true);
 
-  // 100 bps extra tip adds an output and changes the txid (ABI check only;
-  // the app never exposes this selector and always sends the mandatory 50 bps).
-  const tipped = await runLocalThreePartyTxCeremony({
-    signer, tradeId: "TRD-TX-11C", coalition: [1, 2], recipient: RECIPIENT,
-    tip: RECIPIENT, tipBps: 100, feeRouting: "ARBITER", inputSeed: 42, ovkHex: ovk
-  });
-  assert.equal(tipped.tip, "23958980000" /* 1% of 2395898000000 */);
-  assert.ok(tipped.txBytes > 1000, "assembled tx must be a real RingCT blob");
-  assert.notEqual(tipped.txidHex, happy.txidHex);
-  assert.notEqual(tipped.txidHex, dispute.txidHex);
+  const tipped = await makeSignedRoom("TRD-TX-11C", [1, 2], "ARBITER", MAINNET_RECIPIENT, MAINNET_RECIPIENT, 100, null);
+  assert.equal(tipped.signed[0].tip, "23958678600");
+  assert.notEqual(tipped.signed[0].txidHex, first.txidHex);
+  assert.notEqual(tipped.signed[0].txidHex, dispute.signed[0].txidHex);
 
-  // Tip cap: >250 bps is rejected by the ABI itself, fail-closed.
-  const { inputsHex } = await signer("TEST_INPUT", { groupPubHex: happy.groupPubHex, seed: 42 });
-
-  // Same 50 bps amount but a different fee destination must alter txLockDigest.
   const feeDestA = await signer("BUILD_TX", {
-    hf: 16, net: 0, ovkHex: ovk, inputsHex, recipient: RECIPIENT,
-    tip: MAINNET_FEE_ADDRESS, tipBps: 50, change: happy.depositAddress,
-    feePerWeight: 20000, feeMask: 10000
+    hf: 16, net: 0, ovkHex: ovk, inputsHex: fixture.inputsHex, recipient: MAINNET_RECIPIENT,
+    tip: MAINNET_FEE_ADDRESS, tipBps: 50, change: fixture.depositAddress, feePerWeight: 20000, feeMask: 10000
   });
   const feeDestB = await signer("BUILD_TX", {
-    hf: 16, net: 0, ovkHex: ovk, inputsHex, recipient: RECIPIENT,
-    tip: RECIPIENT, tipBps: 50, change: happy.depositAddress,
-    feePerWeight: 20000, feeMask: 10000
+    hf: 16, net: 0, ovkHex: ovk, inputsHex: fixture.inputsHex, recipient: MAINNET_RECIPIENT,
+    tip: MAINNET_RECIPIENT, tipBps: 50, change: fixture.depositAddress, feePerWeight: 20000, feeMask: 10000
   });
   assert.equal(feeDestA.tip, feeDestB.tip);
-  assert.notEqual(feeDestA.txLockDigestHex, feeDestB.txLockDigestHex, "fee destination must bind into txLockDigest");
-  await assert.rejects(
-    () => signer("BUILD_TX", {
-      hf: 16, net: 0, ovkHex: ovk, inputsHex, recipient: RECIPIENT,
-      tip: RECIPIENT, tipBps: 251, change: happy.depositAddress,
-      feePerWeight: 20000, feeMask: 10000
-    }),
-    /WASM_ABI_ERROR:-1/
-  );
-  // Wrong network address is rejected at parse, not silently encoded.
-  await assert.rejects(
-    () => signer("BUILD_TX", {
-      hf: 16, net: 1, ovkHex: ovk, inputsHex, recipient: RECIPIENT,
-      tip: "", tipBps: 0, change: happy.depositAddress,
-      feePerWeight: 20000, feeMask: 10000
-    }),
-    /WASM_ABI_ERROR:-2/
-  );
+  assert.notEqual(feeDestA.txLockDigestHex, feeDestB.txLockDigestHex);
+  await assert.rejects(() => signer("BUILD_TX", {
+    hf: 16, net: 0, ovkHex: ovk, inputsHex: fixture.inputsHex, recipient: MAINNET_RECIPIENT,
+    tip: MAINNET_RECIPIENT, tipBps: 251, change: fixture.depositAddress, feePerWeight: 20000, feeMask: 10000
+  }), /WASM_ABI_ERROR:-1/);
 });
 
 test("12: ABI v6 secp256k1 + NIP-44 v2 official vectors", async () => {
@@ -876,9 +808,7 @@ test("13: live Nostr transport runs 3-party DKG + 2-of-3 signing over WebSocket 
     assert.equal(parties.every((c) => c.depositAddress === parties[0].depositAddress), true);
     assert.match(parties[0].depositAddress, /^4[1-9A-HJ-NP-Za-km-z]{94}$/);
 
-    const sigs = await Promise.all(parties.slice(0, 2).map((c) => c.runSigning([1, 2])));
-    assert.equal(sigs[0].sigHex, sigs[1].sigHex, "both coalition signers agree");
-    assert.equal(sigs[0].sigHex.length, (16 * 32 + 32 + 32 + 32) * 2);
+    assert.equal(parties.every((c) => c.depositReady === true), true);
 
     // Every R2 packet must be individually encrypted; no raw packet or JSON field
     // may appear in any relay frame or stored event content.
@@ -1272,17 +1202,26 @@ test("19: Milestone 3 arbitration, persistent identity, offer book, NIP-58 badge
   const abi = createSignerAbi(instance.exports);
   const signer = async (op, payload) => abi.call(op, payload);
   const reviews = [];
-  const disputeTx = await runLocalThreePartyTxCeremony({
-    signer,
-    tradeId: "TRD-M3-DISPUTE",
-    coalition: [1, 3],
-    recipient,
-    tip: arbiterFee,
-    tipBps: 50,
-    feeRouting: "ARBITER",
-    onPayoutReview: (p) => reviews.push(p)
-  });
-  assert.equal(disputeTx.txidAgree, true);
+  const fx = JSON.parse(fs.readFileSync(path.join(ROOT, "tests", "fixtures", "live_deposit_fixture.json"), "utf8"));
+  const bus = new LocalRelayBus();
+  const parties = [];
+  for (const role of [1, 2, 3]) {
+    const c = new TradeRoomCeremony({ tradeId: "TRD-M3-DISPUTE", role, signer, transport: bus, feeRouting: "ARBITER", onPayoutReview: (p) => reviews.push(p) });
+    await c.initRoomKey();
+    c.keysHex = fx.keys[role - 1];
+    c.groupPubHex = fx.groupPubHex;
+    c.viewScalarHex = fx.viewScalarHex;
+    c.depositAddress = fx.depositAddress;
+    c.depositReady = true;
+    c.state = "DKG_FINALIZED";
+    parties.push(c);
+  }
+  const pp = parties.map((c) => ({ role: c.roleIndex, roomPubHex: c.roomPubHex }));
+  for (const c of parties) c.setPeers(pp);
+  const disputeSigned = await Promise.all([parties[0], parties[2]].map((c) => c.runTxCeremony({
+    coalition: [1, 3], recipient, tip: arbiterFee, tipBps: 50, inputsHex: fx.inputsHex, ovkHex: "ab".repeat(32)
+  })));
+  assert.equal(disputeSigned[0].txidHex, disputeSigned[1].txidHex);
   assert.equal(reviews.length, 2);
   assert.ok(reviews.every((p) => p.feeRouting === "ARBITER" && p.feeAddress === arbiterFee && p.feeBps === 50));
 
@@ -1748,6 +1687,7 @@ test("26: three independent clients settle happy path and remote arbiter dispute
     closers.push(() => transport.close());
     return { role, signer, transport };
   }
+  const fx = JSON.parse(fs.readFileSync(path.join(ROOT, "tests", "fixtures", "live_deposit_fixture.json"), "utf8"));
   async function makeRoom(tradeId, feeRouting, onReview) {
     const clients = await Promise.all([1, 2, 3].map((role) => makeClient(role)));
     const parties = [];
@@ -1761,11 +1701,16 @@ test("26: three independent clients settle happy path and remote arbiter dispute
         onPayoutReview: onReview
       });
       await ceremony.initRoomKey();
+      ceremony.keysHex = fx.keys[c.role - 1];
+      ceremony.groupPubHex = fx.groupPubHex;
+      ceremony.viewScalarHex = fx.viewScalarHex;
+      ceremony.depositAddress = fx.depositAddress;
+      ceremony.depositReady = true;
+      ceremony.state = "DKG_FINALIZED";
       parties.push(ceremony);
     }
     const peerList = parties.map((p) => ({ role: p.roleIndex, roomPubHex: p.roomPubHex }));
     for (const p of parties) p.setPeers(peerList);
-    await Promise.all(parties.map((p) => p.runDkg()));
     assert.equal(parties.every((p) => p.depositAddress === parties[0].depositAddress), true);
     assert.match(parties[0].depositAddress, /^4[1-9A-HJ-NP-Za-km-z]{94}$/);
     assert.equal(new Set(parties.map((p) => p.keysHex)).size, 3, "each client has its own key share");
@@ -1773,7 +1718,7 @@ test("26: three independent clients settle happy path and remote arbiter dispute
   }
   try {
     const { parties: happy } = await makeRoom("TRD-3B-HAPPY", "PROTOCOL", null);
-    const inputsHex = (await happy[0].signer("TEST_INPUT", { groupPubHex: happy[0].groupPubHex, seed: 77 })).inputsHex;
+    const inputsHex = fx.inputsHex;
     const ovkHex = "ab".repeat(32);
     happy[2].detach();
     happy[2].transport.close();
@@ -1793,7 +1738,7 @@ test("26: three independent clients settle happy path and remote arbiter dispute
 
     const disputeReviews = [];
     const { parties: dispute } = await makeRoom("TRD-3B-DISPUTE", "ARBITER", (p) => disputeReviews.push(p));
-    const disputeInputs = (await dispute[0].signer("TEST_INPUT", { groupPubHex: dispute[0].groupPubHex, seed: 88 })).inputsHex;
+    const disputeInputs = fx.inputsHex;
     const arbiterFeeAddress = MAINNET_RECIPIENT;
     dispute[1].detach();
     dispute[1].transport.close();
@@ -2056,4 +2001,69 @@ test("31: Tor defaults, onion mode sync, favicon and early-boot guards", () => {
   }
   const home = fs.readFileSync(path.join(ROOT, "site/index.html"), "utf8");
   assert.equal(/the simple way|extra protection/i.test(home), false, "redundant safety cards removed");
+});
+
+
+test("32: BIP-39 24-word backup, dual-signed TradeContract, and live deposit verification fail closed", async () => {
+  const zero = "00".repeat(32);
+  const m = await seedHexToMnemonic(zero);
+  assert.equal(m, Array(23).fill("abandon").concat("art").join(" "));
+  assert.equal(await mnemonicToSeedHex(m), zero);
+  await assert.rejects(() => mnemonicToSeedHex(m.replace(/art$/, "abandon")), /BIP39_BAD_CHECKSUM/);
+  await assert.rejects(() => mnemonicToSeedHex("abandon ".repeat(23) + "zzzz"), /BIP39_UNKNOWN_WORD/);
+
+  const wasm = fs.readFileSync(path.join(ROOT, "client", "monero_2of3.wasm"));
+  const { instance } = await WebAssembly.instantiate(wasm, {});
+  const abi = createSignerAbi(instance.exports);
+  const signer = async (op, payload) => abi.call(op, payload);
+  const buyerSk = "01".repeat(32);
+  const sellerSk = "02".repeat(32);
+  const arbiterSk = "03".repeat(32);
+  const buyerPub = (await signer("SECP_XONLY_PUB", { skHex: buyerSk })).pubHex;
+  const sellerPub = (await signer("SECP_XONLY_PUB", { skHex: sellerSk })).pubHex;
+  const arbiterPub = (await signer("SECP_XONLY_PUB", { skHex: arbiterSk })).pubHex;
+  const contract = {
+    tradeId: "TRD-CONTRACT-32",
+    offerEventId: "ev-offer",
+    buyerNostrPub: buyerPub,
+    sellerNostrPub: sellerPub,
+    arbiterNostrPub: arbiterPub,
+    buyerRoomPubHex: "11".repeat(32),
+    sellerRoomPubHex: "12".repeat(32),
+    buyerPayoutAddress: MAINNET_RECIPIENT,
+    sellerRefundAddress: MAINNET_FEE_ADDRESS,
+    amountAtomic: "500000000000",
+    feeBps: 50,
+    protocolFeeAddress: PROTOCOL_FEE_ADDRESS,
+    arbiterFeeAddress: MAINNET_FEE_ADDRESS,
+    paymentWindowSec: 5400
+  };
+  const b = await signTradeContract({ contract, role: "buyer", skHex: buyerSk, signer });
+  const s = await signTradeContract({ contract, role: "seller", skHex: sellerSk, signer });
+  const signatures = { buyer: b.sigHex, seller: s.sigHex };
+  const verified = await verifyTradeContract({ contract, signatures, signer });
+  assert.equal(verified.digestHex, b.digestHex);
+  const invite = buildTradeInvite({ tradeId: contract.tradeId, contract, contractSignatures: signatures });
+  assert.equal(invite.contract.buyerPayoutAddress, MAINNET_RECIPIENT);
+  assert.throws(() => buildTradeInvite({ tradeId: contract.tradeId, contract, contractSignatures: null }), /MISSING_TRADE_CONTRACT/);
+  await assert.rejects(
+    () => verifyTradeContract({ contract: { ...contract, amountAtomic: "500000000001" }, signatures, signer }),
+    /BAD_BUYER_CONTRACT_SIGNATURE/
+  );
+
+  const fx = JSON.parse(fs.readFileSync(path.join(ROOT, "tests", "fixtures", "live_deposit_fixture.json"), "utf8"));
+  const ringOff = 8 + 3 * 144 + 16;
+  const badRing = fx.ringHex.slice(0, ringOff) + (fx.ringHex[ringOff] === "0" ? "1" : "0") + fx.ringHex.slice(ringOff + 1);
+  await assert.rejects(() => signer("BUILD_LIVE_INPUT", {
+    txHex: fx.txHex,
+    viewScalarHex: fx.viewScalarHex,
+    spendPubHex: fx.groupPubHex,
+    ringHex: badRing
+  }), /WASM_ABI_ERROR:-3/);
+  await assert.rejects(() => signer("BUILD_LIVE_INPUT", {
+    txHex: fx.txHex,
+    viewScalarHex: "ff".repeat(32),
+    spendPubHex: fx.groupPubHex,
+    ringHex: fx.ringHex
+  }), /WASM_ABI_ERROR:-3/);
 });

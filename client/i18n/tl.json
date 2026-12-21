@@ -58,7 +58,7 @@
   "adv_node_b": "Monero Node Set B (Broadcast, kuwit/bagong linya)",
   "adv_clearnet": "Clearnet (Default)",
   "adv_tor": "VPN / Tor SOCKS5 Aktibo",
-  "backup_show": "Ipakita ang 12-Word Recovery Backup",
+  "backup_show": "Ipakita ang 24-Word Recovery Backup",
   "vault_fp": "Fingerprint ng Airgapped Vault",
   "arbiter_portal": "Portal ng Arbiter",
   "arbiter_handle_ph": "Public handle",

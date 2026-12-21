@@ -40,6 +40,7 @@ import {
 } from "./lib/trade_room.mjs";
 import { watermarkAndCompressReceiptImage } from "./lib/watermark.mjs";
 import { bytesToHex } from "./lib/ed25519.mjs";
+import { ensureSignerAbi } from "./lib/wasm_signer_runtime.mjs";
 import { applyDocumentDirection } from "./lib/rtl.mjs";
 
 try {
@@ -210,7 +211,6 @@ function renderWasmStatus(st) {
   }
 }
 
-// Main thread fetches wasm bytes; worker has fetch deleted and runs self-test.
 async function initSignerWasm() {
   if (typeof WebAssembly === "undefined") {
     $("out-wasm").textContent = "WebAssembly is disabled. Enable it (or use Standard Tor Browser security) to use the signer.";
@@ -606,13 +606,11 @@ $("btn-start").onclick = async () => {
       receiveAddress,
       buyerAddress: localRole === ROLE_INDEX.BUYER ? receiveAddress : "",
       sellerAddress: localRole === ROLE_INDEX.SELLER ? receiveAddress : "",
-      // Fresh per-trade room key, separate from the persistent reputation key.
       ephemeralRoomSeedHex: deriveTwoKeyIdentitySplit().ephemeralTradeRoomSeedHex,
       state: "AWAITING_ONCHAIN_DEPOSIT",
       banner: null
     };
 
-    // First pass: tab is one role; peer room keys arrive after OFFER_ACCEPTED.
     activeTrade.ceremony = {
       role: side === "MAKER_SELLS_XMR" ? "BUYER" : "SELLER",
       roleIndex: localRole,
@@ -705,7 +703,7 @@ $("btn-release").onclick = async () => {
     renderRoom(activeTrade);
     const t0 = Date.now();
     const desk = await import("./lib/arbiter_desk.mjs");
-    const res = await desk.runLocalRelease({
+    const res = await desk.runRelease({
       activeTrade,
       signer: ceremonySigner,
       relays: relayList(),
@@ -724,10 +722,10 @@ $("btn-release").onclick = async () => {
       minerFee: res.minerFee,
       txKeyHex: (res.txKeys && res.txKeys[0]) || null,
       ms: Date.now() - t0,
-      note: `Remote Slot #3 ceremony over synthetic ring (${Date.now() - t0} ms). Not broadcastable: needs chain get_outs + a local scan for live inputs.`
+      note: `Remote Slot #3 ceremony over live inputs (${Date.now() - t0} ms).`
     };
     activeTrade.state = "RELEASED_2_OF_3";
-    activeTrade.banner = `2-of-3 signed tx assembled: ${res.txBytes} B, txid ${res.txidHex.slice(0, 16)}..., ${Date.now() - t0} ms. Real broadcast still needs chain-supplied inputs.`;
+    activeTrade.banner = `2-of-3 signed tx assembled: ${res.txBytes} B, txid ${res.txidHex.slice(0, 16)}..., ${Date.now() - t0} ms.`;
     settledTradesCount += 1;
     lsSet("xmr_settled_count", String(settledTradesCount));
     await journal.saveCheckpoint(activeTrade.tradeId, "CLOSED", activeTrade);
@@ -804,7 +802,6 @@ $("btn-dispute").onclick = async () => {
     const payoutOut = activeTrade.split.outputs.find((o) => o.role === "BUYER_RECIPIENT" || o.role === "MAKER_RECIPIENT");
     if (!payoutOut) throw new Error("MISSING_RECIPIENT_ADDRESS");
     const arb = findArbiter(activeTrade.arbiterId);
-    // Beta protocol fee uses the reserved mainnet fee address.
     const arbiterFeeAddress = (arb && arb.feeAddress) || PROTOCOL_FEE_ADDRESS;
     activeTrade.split = computeArbiterDisputeSplit({
       side: activeTrade.side,
@@ -893,9 +890,26 @@ $("btn-arbiter-profile").onclick = async () => {
 $("btn-reveal-words").onclick = async () => {
   const res = await callWorker("EXPORT_BACKUP");
   if (res.ok) {
+    const { seedHexToMnemonic } = await import("./lib/seed_backup.mjs");
+    const mnemonic = await seedHexToMnemonic(res.seedHex);
     lsSet("xmr_seed_backed_up", "1");
-    $("box-words").textContent = `12 Words: ${res.recoveryWords12}\nPublic ID: ${res.repPubHex}`;
+    $("box-words").textContent = `24 Words: ${mnemonic}\nPublic ID: ${res.repPubHex}`;
     $("box-words").classList.toggle("hidden");
+  }
+};
+
+$("btn-restore-seed").onclick = async () => {
+  try {
+    const { mnemonicToSeedHex } = await import("./lib/seed_backup.mjs");
+    const seedHex = await mnemonicToSeedHex($("inp-restore-words").value);
+    const res = await callWorker("RESTORE_SEED", { seedHex });
+    if (!res.ok) throw new Error(res.error || "RESTORE_FAILED");
+    $("box-words").textContent = `Restored Vault: ${res.repPubHex}\nVault Fingerprint: ${res.vaultFingerprint}`;
+    $("box-words").classList.remove("hidden");
+    $("inp-restore-words").value = "";
+  } catch (err) {
+    $("box-words").textContent = `Restore failed: ${String(err && err.message ? err.message : err)}`;
+    $("box-words").classList.remove("hidden");
   }
 };
 
@@ -944,7 +958,6 @@ async function loadArbiterDirectory() {
     arbiterDirectory = profiles;
     syncTakeCurrency();
   } catch (_) {
-    // keep the temporary default arbiter when relays are unreachable
   } finally {
     client.close();
   }
@@ -975,6 +988,7 @@ async function openArbiterRoute() {
 async function bootApp() {
   if (appBooted) return;
   appBooted = true;
+  await ensureSignerAbi();
   await initSignerWasm();
   await loadNostrIdentity();
   void loadArbiterDirectory();

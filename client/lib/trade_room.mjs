@@ -55,7 +55,7 @@ export class LocalRelayBus {
 }
 
 export class TradeRoomCeremony {
-  constructor({ tradeId, role, signer, transport, journal = null, tipBps = PROTOCOL_FEE_BPS_NUM, onPayoutReview = null, feeRouting = "PROTOCOL" }) {
+  constructor({ tradeId, role, signer, transport, journal = null, tipBps = PROTOCOL_FEE_BPS_NUM, onPayoutReview = null, feeRouting = "PROTOCOL", contractDigestHex = null }) {
     this.tradeId = tradeId;
     this.roleIndex = typeof role === "number" ? role : ROLE_INDEX[role];
     if (!this.roleIndex) throw new Error("BAD_ROLE");
@@ -68,6 +68,8 @@ export class TradeRoomCeremony {
     if (this.tipBps < 0 || this.tipBps > 250) throw new Error("TIP_BPS_OUT_OF_RANGE");
     if (!["PROTOCOL", "ARBITER"].includes(feeRouting)) throw new Error("BAD_FEE_ROUTING");
     this.feeRouting = feeRouting;
+    this.contractDigestHex = contractDigestHex;
+    this.depositReady = false;
 
     this.roomSeedHex = null;
     this.roomPubHex = null;
@@ -94,7 +96,6 @@ export class TradeRoomCeremony {
     return this.roomPubHex;
   }
 
-  // Three room pubkeys from Maker ACCEPT.
   setPeers(peerList) {
     this.peers = peerList.map((p) => ({ role: p.role, roomPubHex: p.roomPubHex }));
     const self = this.peers.find((p) => p.role === this.roleIndex);
@@ -225,12 +226,10 @@ export class TradeRoomCeremony {
     await this._persist(`ROUND_${round}`);
   }
 
-  // R2 packet: from u16le | to u16le | 96-byte body.
   async _sendDkgR2(r2Hex) {
     if (typeof r2Hex !== "string" || r2Hex.length === 0 || r2Hex.length % 200 !== 0) {
       throw new Error("DKG_R2_BAD_PACKETS");
     }
-    // Keep only the local completion marker; outgoing packets are never broadcast as one blob.
     this._put("DKG_R2", this.roleIndex, { r2Hex: "" }, "");
     for (let off = 0; off < r2Hex.length; off += 200) {
       const packetHex = r2Hex.slice(off, off + 200);
@@ -270,7 +269,6 @@ export class TradeRoomCeremony {
         this._put(rumor.round, rumor.role, payload, rumor.attempt || "");
         return;
       } catch (_) {
-        // wrong peer key or tampered: try the next peer
       }
     }
   }
@@ -334,112 +332,31 @@ export class TradeRoomCeremony {
     });
     this.keysHex = fin.keysHex;
     this.groupPubHex = fin.groupPubHex;
-    this.viewScalarHex = fin.viewScalarHex;
+    this.viewScalarHex = bytesToHex(await sha256(utf8Bytes(`xmr-counter-view-v1|${this.contractDigestHex || ""}|${this.groupPubHex}`)));
+    await this._send("DKG_FINALIZED", {
+      groupPubHex: this.groupPubHex,
+      viewScalarHex: this.viewScalarHex,
+      contractDigestHex: this.contractDigestHex || ""
+    });
+    await this._waitFor("DKG_FINALIZED", [1, 2, 3]);
+    for (const r of [1, 2, 3]) {
+      const p = this._rolePayload("DKG_FINALIZED", r);
+      if (p.groupPubHex !== this.groupPubHex || p.viewScalarHex !== this.viewScalarHex || (p.contractDigestHex || "") !== (this.contractDigestHex || "")) {
+        throw new Error("DKG_FINALIZED_MISMATCH");
+      }
+    }
     const addr = await this.signer("ENCODE_ADDRESS", {
       net: 0,
       spendPubHex: this.groupPubHex,
       viewScalarHex: this.viewScalarHex
     });
     this.depositAddress = addr.address;
+    this.depositReady = true;
     this.state = "DKG_FINALIZED";
     await this._persist("DKG_FINALIZED");
     return fin;
   }
 
-  _verifyProposal(p, coalition) {
-    if (!p || typeof p.attempt !== "string" || !/^[0-9a-f]{16}$/.test(p.attempt)) {
-      throw new Error("PROPOSAL_BAD_ATTEMPT");
-    }
-    if (!/^[0-9a-f]{64}$/.test(p.msgHex || "")) throw new Error("PROPOSAL_BAD_MSG");
-    if (!/^[0-9a-f]{64}$/.test(p.maskHex || "")) throw new Error("PROPOSAL_BAD_MASK");
-    if (!/^[0-9a-f]{64}$/.test(p.pseudoHex || "")) throw new Error("PROPOSAL_BAD_PSEUDO");
-    if (typeof p.ringHex !== "string" || p.ringHex.length < 8) throw new Error("PROPOSAL_BAD_RING");
-    const countHex = p.ringHex.slice(0, 8);
-    const count = new DataView(hexToBytes(countHex).buffer).getUint32(0, true);
-    if (count < 2 || p.ringHex.length !== 8 + count * 144) throw new Error("PROPOSAL_BAD_RING");
-    if (!(Number(p.realIndex) >= 0 && Number(p.realIndex) < count)) throw new Error("PROPOSAL_BAD_INDEX");
-    if (BigInt(p.amount) <= 0n) throw new Error("PROPOSAL_BAD_AMOUNT");
-    return true;
-  }
-
-  // 2-of-3 signing; lowest role in coalition proposes. Dispute: [1,3] or [2,3].
-  async runSigning(coalitionInput) {
-    const coalition = [...coalitionInput].sort((a, b) => a - b);
-    if (!coalition.includes(this.roleIndex)) throw new Error("NOT_IN_COALITION");
-    if (coalition.length < 2) throw new Error("SIGNING_BELOW_THRESHOLD");
-    if (!this.keysHex) throw new Error("DKG_NOT_FINALIZED");
-    this.attach();
-    const proposer = coalition[0];
-    let attempt;
-
-    if (this.roleIndex === proposer) {
-      attempt = randomHex32().slice(0, 16); // random 8-byte nonce per attempt
-      const seed = BigInt("0x" + randomHex32().slice(0, 15));
-      const ring = await this.signer("TEST_RING", { groupPubHex: this.groupPubHex, seed });
-      await this._send(
-        "SIGN_PROPOSAL",
-        {
-          attempt,
-          ringHex: ring.ringHex,
-          maskHex: ring.maskHex,
-          pseudoHex: ring.pseudoHex,
-          msgHex: ring.msgHex,
-          realIndex: ring.realIndex,
-          amount: ring.amount
-        },
-        attempt
-      );
-    } else {
-      // Any proposal from the proposer carries the attempt epoch.
-      await this._waitFor("SIGN_PROPOSAL", [proposer], null);
-      attempt = this._anyPayload("SIGN_PROPOSAL", proposer).attempt;
-      if (typeof attempt !== "string" || !/^[0-9a-f]{16}$/.test(attempt)) {
-        throw new Error("PROPOSAL_BAD_ATTEMPT");
-      }
-    }
-    await this._waitFor("SIGN_PROPOSAL", [proposer], attempt);
-    const proposal = this._rolePayload("SIGN_PROPOSAL", proposer, attempt);
-    this._verifyProposal(proposal, coalition);
-    this.state = "SIGN_PREPROCESS";
-
-    const pre = await this.signer("SIGN_PREPROCESS", {
-      keysHex: this.keysHex,
-      ringHex: proposal.ringHex,
-      realIndex: proposal.realIndex,
-      maskHex: proposal.maskHex,
-      amount: proposal.amount,
-      pseudoHex: proposal.pseudoHex,
-      msgHex: proposal.msgHex,
-      seedHex: randomHex32()
-    });
-    this.signHandle = pre.handle;
-    await this._send("SIGN_PREPROCESS", { attempt, preprocessHex: pre.preprocessHex }, attempt);
-    await this._waitFor("SIGN_PREPROCESS", coalition, attempt);
-    const others = coalition
-      .filter((r) => r !== this.roleIndex)
-      .map((r) => ({ participant: r, bytesHex: this._rolePayload("SIGN_PREPROCESS", r, attempt).preprocessHex }));
-    this.state = "SIGN_SHARE";
-
-    const share = await this.signer("SIGN_SHARE", {
-      handle: this.signHandle,
-      others,
-      msgHex: proposal.msgHex
-    });
-    await this._send("SIGN_SHARE", { attempt, shareHex: share.shareHex }, attempt);
-    await this._waitFor("SIGN_SHARE", coalition, attempt);
-    const shares = coalition
-      .filter((r) => r !== this.roleIndex)
-      .map((r) => ({ participant: r, bytesHex: this._rolePayload("SIGN_SHARE", r, attempt).shareHex }));
-    this.state = "SIGN_COMPLETE";
-
-    const done = await this.signer("SIGN_COMPLETE", { handle: this.signHandle, shares });
-    await this._send("SIGN_COMPLETE", { attempt, sigHex: done.sigHex }, attempt);
-    this.state = "COMPLETED";
-    await this._persist("COMPLETED");
-    return { sigHex: done.sigHex, coalition };
-  }
-
-  // Transaction-level 2-of-3 signing; host supplies inputsHex, demo uses TEST_INPUT.
   async runTxCeremony({
     coalition: coalitionInput,
     recipient,
@@ -548,109 +465,4 @@ export class TradeRoomCeremony {
       depositAddress: this.depositAddress
     };
   }
-}
-
-// Full 3-party DKG and 2-of-3 CLSAG on one device; demo and Node test.
-export async function runLocalThreePartyCeremony({ signer, tradeId, coalition = [1, 2], journal = null, log = null }) {
-  const bus = new LocalRelayBus();
-  const roles = [1, 2, 3];
-  const parties = [];
-  for (const role of roles) {
-    const c = new TradeRoomCeremony({ tradeId, role, signer, transport: bus, journal });
-    await c.initRoomKey();
-    parties.push(c);
-  }
-  const peerList = parties.map((c) => ({ role: c.roleIndex, roomPubHex: c.roomPubHex }));
-  for (const c of parties) c.setPeers(peerList);
-
-  const dkg = await Promise.all(parties.map((c) => c.runDkg()));
-  if (log) log(`DKG finalized: ${dkg.map((d) => d.groupPubHex.slice(0, 16)).join(",")}`);
-
-  const signers = parties.filter((c) => coalition.includes(c.roleIndex));
-  const sigs = await Promise.all(signers.map((c) => c.runSigning(coalition)));
-  const sigHex = sigs[0].sigHex;
-  const allEqual = sigs.every((s) => s.sigHex === sigHex);
-
-  return {
-    tradeId,
-    groupPubHex: dkg[0].groupPubHex,
-    groupPubsAgree: dkg.every((d) => d.groupPubHex === dkg[0].groupPubHex),
-    viewScalarsAgree: dkg.every((d) => d.viewScalarHex === dkg[0].viewScalarHex),
-    keysLen: dkg[0].keysHex.length / 2,
-    sigHex,
-    sigHexBytes: hexToBytes(sigHex).length,
-    coalition,
-    sigsAgree: allEqual,
-    parties
-  };
-}
-
-// Full local trade-room run; TEST_INPUT fixture unless host supplies inputsHex.
-export async function runThreePartyTxCeremony({
-  signer,
-  tradeId,
-  coalition = [1, 2],
-  recipient,
-  tip = PROTOCOL_FEE_ADDRESS,
-  tipBps = PROTOCOL_FEE_BPS_NUM,
-  feeRouting = "PROTOCOL",
-  inputSeed = 42,
-  ovkHex = randomHex32(),
-  journal = null,
-  onPayoutReview = null,
-  transportFactory = null
-}) {
-  const sharedBus = transportFactory ? null : new LocalRelayBus();
-  const parties = [];
-  for (const role of [1, 2, 3]) {
-    const transport = transportFactory ? transportFactory(role) : sharedBus;
-    if (!transport || typeof transport.publish !== "function" || typeof transport.subscribe !== "function") {
-      throw new Error("TRANSPORT_UNAVAILABLE");
-    }
-    const c = new TradeRoomCeremony({ tradeId, role, signer, transport, journal, tipBps, onPayoutReview, feeRouting });
-    await c.initRoomKey();
-    parties.push(c);
-  }
-  const peerList = parties.map((c) => ({ role: c.roleIndex, roomPubHex: c.roomPubHex }));
-  for (const c of parties) c.setPeers(peerList);
-
-  const dkg = await Promise.all(parties.map((c) => c.runDkg()));
-  const groupPubHex = dkg[0].groupPubHex;
-  const depositAddress = parties[0].depositAddress;
-  const { inputsHex } = await signer("TEST_INPUT", { groupPubHex, seed: inputSeed });
-
-  const signers = parties.filter((c) => coalition.includes(c.roleIndex));
-  const signed = await Promise.all(
-    signers.map((c) =>
-      c.runTxCeremony({ coalition, recipient, tip, tipBps, inputsHex, ovkHex })
-    )
-  );
-  const first = signed[0];
-  return {
-    tradeId,
-    groupPubHex,
-    depositAddress,
-    depositAddressesAgree: dkg.every((_, i) => parties[i].depositAddress === depositAddress),
-    groupPubsAgree: dkg.every((d) => d.groupPubHex === groupPubHex),
-    viewScalarsAgree: dkg.every((d) => d.viewScalarHex === dkg[0].viewScalarHex),
-    coalition,
-    txidHex: first.txidHex,
-    txidAgree: signed.every((s) => s.txidHex === first.txidHex),
-    txHex: first.txHex,
-    txBytes: hexToBytes(first.txHex).length,
-    minerFee: first.minerFee,
-    principal: first.principal,
-    tip: first.tip,
-    tipAddress: tip,
-    tipBps,
-    feeRouting,
-    txKeys: first.txKeys,
-    txLockDigestHex: first.txLockDigestHex,
-    parties
-  };
-}
-
-/** Back-compat wrapper: local in-memory relay bus unless called with transportFactory. */
-export async function runLocalThreePartyTxCeremony(opts) {
-  return runThreePartyTxCeremony(opts);
 }

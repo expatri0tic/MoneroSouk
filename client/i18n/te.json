@@ -58,7 +58,7 @@
   "adv_node_b": "Monero నోడ్ సెట్ B (బ్రాడ్‌కాస్ట్, కామా/కొత్త లైన్)",
   "adv_clearnet": "Clearnet (డిఫాల్ట్)",
   "adv_tor": "VPN / Tor SOCKS5 యాక్టివ్",
-  "backup_show": "12-పదాల రికవరీ బ్యాకప్ చూపించు",
+  "backup_show": "24-పదాల రికవరీ బ్యాకప్ చూపించు",
   "vault_fp": "ఎయిర్‌గ్యాప్డ్ వాల్ట్ ఫింగర్‌ప్రింట్",
   "arbiter_portal": "ఆర్బిటర్ పోర్టల్",
   "arbiter_handle_ph": "Public handle",

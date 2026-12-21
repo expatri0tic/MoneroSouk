@@ -1,5 +1,3 @@
-// Hostile-node Monero RPC guard: Set A lookup/verification vs Set B broadcast.
-// Single-shot get_outs builder and validator; zero retries on a faulty node.
 
 export const RING_SIZE = 16;
 export const CANDIDATES_PER_INPUT = 75;
@@ -19,8 +17,6 @@ export function assertDisjointNodeSets(sampleNodesA = [], broadcastNodesB = []) 
   return true;
 }
 
-// Mix real index into deduplicated candidates and sort before get_outs,
-// so remote nodes never observe draw order or pass-2 elimination.
 export function buildSortedSingleShotGetOutsBatch({ realOutputIndex, candidateIndices }) {
   const real = Number(realOutputIndex);
   if (!Number.isInteger(real) || real < 0) throw new Error("INVALID_REAL_OUTPUT_INDEX");
@@ -42,7 +38,6 @@ function isValidHex32Point(hexStr) {
   return typeof hexStr === "string" && /^[0-9a-fA-F]{64}$/.test(hexStr) && !/^0{64}$/.test(hexStr);
 }
 
-// Fail-closed get_outs validator; malformed or locked entries throw immediately.
 export function validateSingleShotGetOutsResponse({ requestedIndices, realOutputIndex, rpcOuts }) {
   if (!Array.isArray(rpcOuts) || rpcOuts.length === 0) {
     throw new Error("RPC_ABORT_EMPTY_GET_OUTS: Disconnect from faulty node (0 retries).");
@@ -77,7 +72,6 @@ export function validateSingleShotGetOutsResponse({ requestedIndices, realOutput
   return validUnlocked;
 }
 
-// At least two Set A nodes must agree on the final 16-member ring.
 export function verifyMultiNodeRingAgreement(ringSnapshotsPerNode) {
   if (!Array.isArray(ringSnapshotsPerNode) || ringSnapshotsPerNode.length < 2) {
     throw new Error("RING_QUORUM_REQUIRED: At least 2 independent Sample Set A nodes must verify ring.");

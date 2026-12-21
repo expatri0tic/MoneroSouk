@@ -58,7 +58,7 @@
   "adv_node_b": "Conjunto de nodos Monero B (difusión, coma/salto)",
   "adv_clearnet": "Clearnet (predeterminado)",
   "adv_tor": "VPN / Tor SOCKS5 activo",
-  "backup_show": "Mostrar copia de 12 palabras",
+  "backup_show": "Mostrar copia de 24 palabras",
   "vault_fp": "Huella de bóveda aislada",
   "arbiter_portal": "Portal de árbitro",
   "arbiter_handle_ph": "Public handle",

@@ -1,4 +1,3 @@
-// Persistent Nostr identity: recovery seed stays backup; key is domain-separated.
 import { sha256, bytesToHex, utf8Bytes } from "./ed25519.mjs";
 
 export async function deriveNostrSecretHex(identitySeedHex) {

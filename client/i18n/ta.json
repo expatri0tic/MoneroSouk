@@ -58,7 +58,7 @@
   "adv_node_b": "Monero நோட் தொகுப்பு B (ஒளிபரப்பு, கமா/புதிய வரி)",
   "adv_clearnet": "Clearnet (இயல்புநிலை)",
   "adv_tor": "VPN / Tor SOCKS5 செயலில்",
-  "backup_show": "12-சொல் மீட்பு காப்பைக் காட்டு",
+  "backup_show": "24-சொல் மீட்பு காப்பைக் காட்டு",
   "vault_fp": "ஏர்ஜாப்டு வால்ட் கைரேகை",
   "arbiter_portal": "நடுவர் போர்டல்",
   "arbiter_handle_ph": "Public handle",

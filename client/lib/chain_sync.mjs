@@ -10,6 +10,7 @@ import {
   confirmationsForHeight,
   confirmationStage
 } from "./monero_scan.mjs";
+import { hexToBytes } from "./ed25519.mjs";
 
 const DEFAULT_TIMEOUT_MS = 12_000;
 
@@ -34,7 +35,6 @@ function jsonHeaders() {
   return { "Content-Type": "application/json" };
 }
 
-// POST JSON to monerod; noCors returns an opaque response (broadcast only).
 export async function postRpc({
   url,
   path = "/json_rpc",
@@ -72,7 +72,6 @@ export async function getInfo(node, opts = {}) {
   return { ...info, url: n.url, operator: n.operator || null };
 }
 
-// Query all Set A nodes; fail closed on wrong chain or missing quorum.
 export async function getLookupPoolInfo(nodes, opts = {}) {
   const list = normalizeNodes(nodes);
   if (list.length < 2) throw new Error("RING_QUORUM_REQUIRED: Need at least 2 Lookup Set A nodes.");
@@ -98,7 +97,6 @@ export function selectRing16(unlocked, realOutputIndex) {
   }));
 }
 
-// One sorted get_outs request per node; malformed replies abort with zero retries.
 export async function fetchGetOutsSingleShotFromNode(node, {
   realOutputIndex,
   candidateIndices,
@@ -129,7 +127,6 @@ export async function fetchGetOutsSingleShotFromNode(node, {
   return selectRing16(unlocked, realOutputIndex);
 }
 
-// At least two Set A nodes must agree on every key, mask, and index.
 export async function fetchDecoyRingFromLookupNodes({
   lookupNodes,
   realOutputIndex,
@@ -170,7 +167,6 @@ export async function fetchTransactions(nodes, txids, {
   return results;
 }
 
-// Acceptance: txid in txs with in_pool/block_height, absent from missed_tx.
 export function verifyTxAccepted({ txid, response }) {
   const id = String(txid || "").toLowerCase();
   if (!/^[0-9a-f]{64}$/.test(id)) throw new Error("BAD_TXID");
@@ -198,8 +194,6 @@ export async function verifyBroadcastTx({
   return checks[0];
 }
 
-// Clearnet: primary Set A send + propagation; fail over to Set B on failure.
-// Tor: separate Set B broadcast/failover + Set A propagation verification.
 export async function broadcastSignedTx({
   txHex,
   txid,
@@ -266,7 +260,6 @@ export async function broadcastSignedTx({
   throw lastErr || new Error("TOR_BROADCAST_FAILED");
 }
 
-// Scan a decoded tx for group outputs; return 0/10 .. 10/10 confirmation stage.
 export function scanDepositTx({
   txRecord,
   txJson,
@@ -335,4 +328,103 @@ export async function waitForConfirmations({
     if (pollMs > 0 && i + 1 < maxPolls) await new Promise((r) => setTimeout(r, pollMs));
   }
   return last;
+}
+
+export async function fetchOutputIndices(nodes, txid, { fetchImpl = globalThis.fetch, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
+  const list = normalizeNodes(nodes);
+  if (!list.length) throw new Error("EMPTY_NODE");
+  const results = await Promise.all(list.map((n) =>
+    postRpc({
+      url: n.url,
+      path: "/get_o_indexes",
+      rawBody: JSON.stringify({ txid: String(txid).toLowerCase() }),
+      fetchImpl,
+      timeoutMs
+    })
+  ));
+  return results[0].o_indexes || [];
+}
+
+export async function prepareLiveDepositInput({
+  txid,
+  viewScalarHex,
+  spendPubHex,
+  groupPubHex,
+  lookupNodes,
+  requiredAtomic,
+  candidateIndices,
+  minConfirmations = 10,
+  signer,
+  fetchImpl = globalThis.fetch,
+  timeoutMs = DEFAULT_TIMEOUT_MS
+}) {
+  if (typeof signer !== "function") throw new Error("SIGNER_REQUIRED");
+  if (!Array.isArray(candidateIndices) || !candidateIndices.length) throw new Error("CANDIDATE_INDICES_REQUIRED");
+  const info = await getLookupPoolInfo(lookupNodes, { fetchImpl, timeoutMs });
+  const responses = await fetchTransactions(lookupNodes, [txid], { decodeAsJson: true, fetchImpl, timeoutMs });
+  const response = responses[0];
+  if (response.missed_tx && response.missed_tx.length) throw new Error("DEPOSIT_TX_MISSED");
+  const txRecord = (response.txs || []).find((t) => String(t.tx_hash || "").toLowerCase() === String(txid).toLowerCase());
+  if (!txRecord) throw new Error("DEPOSIT_TX_NOT_FOUND");
+  if (txRecord.in_pool) throw new Error("DEPOSIT_UNCONFIRMED");
+  const blockHeight = Number(txRecord.block_height || 0);
+  const confs = confirmationsForHeight({ blockHeight, chainHeight: info.height });
+  if (blockHeight <= 0 || confs < minConfirmations) throw new Error(`DEPOSIT_INSUFFICIENT_CONFS:${confs}`);
+  const txHex = String(txRecord.as_hex || "").toLowerCase();
+  if (!/^[0-9a-f]+$/.test(txHex)) throw new Error("DEPOSIT_RAW_TX_MISSING");
+  const txJson = typeof txRecord.as_json === "string" ? JSON.parse(txRecord.as_json) : null;
+  if (!txJson) throw new Error("DEPOSIT_TX_NOT_DECODED");
+  const scanned = scanTransactionOutputs({ tx: txJson, viewScalarHex, spendPubHex });
+  const match = scanned.matches?.[0];
+  if (!match) throw new Error("DEPOSIT_OUTPUT_NOT_FOUND");
+  const oIndexes = await fetchOutputIndices(lookupNodes, txid, { fetchImpl, timeoutMs });
+  const realOutputIndex = oIndexes[match.outputIndex];
+  if (!Number.isInteger(realOutputIndex)) throw new Error("DEPOSIT_OUTPUT_INDEX_MISSING");
+  if (!candidateIndices.includes(realOutputIndex)) throw new Error("REAL_OUTPUT_MISSING_FROM_CANDIDATES");
+  const ring = await fetchDecoyRingFromLookupNodes({
+    lookupNodes,
+    realOutputIndex,
+    candidateIndices,
+    fetchImpl,
+    timeoutMs
+  });
+  const realIndex = ring.findIndex((r) => r.index === realOutputIndex);
+  if (realIndex < 0) throw new Error("REAL_OUTPUT_MISSING_FROM_RING");
+  const ringBuf = new Uint8Array(4 + ring.length * 72 + 4);
+  const dv = new DataView(ringBuf.buffer);
+  dv.setUint32(0, ring.length, true);
+  let off = 4;
+  for (const r of ring) {
+    dv.setBigUint64(off, BigInt(r.index), true);
+    off += 8;
+    ringBuf.set(hexToBytes(r.key), off);
+    off += 32;
+    ringBuf.set(hexToBytes(r.mask), off);
+    off += 32;
+  }
+  dv.setUint32(off, realIndex, true);
+  let ringHex = "";
+  for (const b of ringBuf) ringHex += b.toString(16).padStart(2, "0");
+  const { inputsHex } = await signer("BUILD_LIVE_INPUT", {
+    txHex,
+    viewScalarHex,
+    spendPubHex,
+    ringHex
+  });
+  if (typeof inputsHex !== "string" || inputsHex.length < 16) throw new Error("BUILD_LIVE_INPUT_FAILED");
+  const raw = new Uint8Array(inputsHex.length / 2);
+  for (let i = 0; i < raw.length; i++) raw[i] = parseInt(inputsHex.slice(i * 2, i * 2 + 2), 16);
+  const amountView = new DataView(raw.buffer);
+  const amount = amountView.getBigUint64(raw.length - 8, true);
+  if (requiredAtomic != null && amount < BigInt(requiredAtomic)) throw new Error("DEPOSIT_AMOUNT_TOO_LOW");
+  return {
+    txid: String(txid).toLowerCase(),
+    txHex,
+    ringHex,
+    inputsHex,
+    amountAtomic: amount.toString(),
+    realOutputIndex,
+    confirmations: confs,
+    groupPubHex
+  };
 }

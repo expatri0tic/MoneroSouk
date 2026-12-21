@@ -58,7 +58,7 @@
   "adv_node_b": "Monero 节点集 B（广播，逗号/换行）",
   "adv_clearnet": "明网（默认）",
   "adv_tor": "VPN / Tor SOCKS5 已启用",
-  "backup_show": "显示 12 词恢复备份",
+  "backup_show": "显示 24 词恢复备份",
   "vault_fp": "隔离保险库指纹",
   "arbiter_portal": "仲裁人门户",
   "arbiter_handle_ph": "Public handle",

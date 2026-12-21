@@ -58,7 +58,7 @@
   "adv_node_b": "Monero Düğüm Kümesi B (Yayın, virgül/satır)",
   "adv_clearnet": "Clearnet (Varsayılan)",
   "adv_tor": "VPN / Tor SOCKS5 Etkin",
-  "backup_show": "12 Kelimelik Kurtarma Yedeğini Göster",
+  "backup_show": "24 Kelimelik Kurtarma Yedeğini Göster",
   "vault_fp": "Hava Boşluklu Kasa Parmak İzi",
   "arbiter_portal": "Hakem Portalı",
   "arbiter_handle_ph": "Public handle",

@@ -58,7 +58,7 @@
   "adv_node_b": "Ensemble de nœuds Monero B (diffusion, virgule/ligne)",
   "adv_clearnet": "Clearnet (par défaut)",
   "adv_tor": "VPN / Tor SOCKS5 actif",
-  "backup_show": "Afficher la sauvegarde 12 mots",
+  "backup_show": "Afficher la sauvegarde 24 mots",
   "vault_fp": "Empreinte du coffre isolé",
   "arbiter_portal": "Portail arbitre",
   "arbiter_handle_ph": "Public handle",

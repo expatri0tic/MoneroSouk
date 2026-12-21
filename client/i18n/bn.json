@@ -58,7 +58,7 @@
   "adv_node_b": "Monero নোড সেট B (ব্রডকাস্ট, কমা/নতুন লাইন)",
   "adv_clearnet": "Clearnet (ডিফল্ট)",
   "adv_tor": "VPN / Tor SOCKS5 সক্রিয়",
-  "backup_show": "12-শব্দ পুনরুদ্ধার ব্যাকআপ দেখান",
+  "backup_show": "24-শব্দ পুনরুদ্ধার ব্যাকআপ দেখান",
   "vault_fp": "এয়ারগ্যাপড ভল্ট ফিঙ্গারপ্রিন্ট",
   "arbiter_portal": "আরবিটার পোর্টাল",
   "arbiter_handle_ph": "Public handle",

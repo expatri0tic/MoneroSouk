@@ -58,7 +58,7 @@
   "adv_node_b": "Monero-Node-Set B (Broadcast, Komma/Zeile)",
   "adv_clearnet": "Clearnet (Standard)",
   "adv_tor": "VPN / Tor SOCKS5 aktiv",
-  "backup_show": "12-Wörter-Wiederherstellungsbackup anzeigen",
+  "backup_show": "24-Wörter-Wiederherstellungsbackup anzeigen",
   "vault_fp": "Fingerabdruck des isolierten Tresors",
   "arbiter_portal": "Arbiter-Portal",
   "arbiter_handle_ph": "Public handle",

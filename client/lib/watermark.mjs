@@ -1,4 +1,3 @@
-// Trade-reference receipt overlay for dispute evidence; not proof of timing or reuse resistance.
 
 export function formatWatermarkText(
   tradeId,

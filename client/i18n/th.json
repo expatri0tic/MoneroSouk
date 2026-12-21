@@ -58,7 +58,7 @@
   "adv_node_b": "ชุดโหนด Monero B (ออกอากาศ, คอมมา/ขึ้นบรรทัด)",
   "adv_clearnet": "Clearnet (ค่าเริ่มต้น)",
   "adv_tor": "VPN / Tor SOCKS5 ใช้งาน",
-  "backup_show": "แสดงสำรอง 12 คำ",
+  "backup_show": "แสดงสำรอง 24 คำ",
   "vault_fp": "ลายนิ้วมือตู้เซฟแยก",
   "arbiter_portal": "พอร์ทัลผู้ไกล่เกลี่ย",
   "arbiter_handle_ph": "Public handle",

@@ -58,7 +58,7 @@
   "adv_node_b": "Bộ nút Monero B (phát sóng, phẩy/xuống dòng)",
   "adv_clearnet": "Clearnet (mặc định)",
   "adv_tor": "VPN / Tor SOCKS5 đang hoạt động",
-  "backup_show": "Hiện sao lưu 12 từ",
+  "backup_show": "Hiện sao lưu 24 từ",
   "vault_fp": "Dấu vân tay kho lưu trữ cách ly",
   "arbiter_portal": "Cổng trọng tài",
   "arbiter_handle_ph": "Public handle",

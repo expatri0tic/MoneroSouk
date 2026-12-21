@@ -58,7 +58,7 @@
   "adv_node_b": "Set Node Monero B (Broadcast, koma/baris)",
   "adv_clearnet": "Clearnet (Default)",
   "adv_tor": "VPN / Tor SOCKS5 Aktif",
-  "backup_show": "Tampilkan Cadangan 12 Kata",
+  "backup_show": "Tampilkan Cadangan 24 Kata",
   "vault_fp": "Sidik Vault Terisolasi",
   "arbiter_portal": "Portal Arbiter",
   "arbiter_handle_ph": "Public handle",

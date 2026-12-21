@@ -1,7 +1,7 @@
-// Pure C-ABI wrapper for monero_2of3.wasm. No DOM, no network.
-// Shared by the airgapped WebWorker (client/vault-worker.js) and the Node
-// trade-room integration test, so both drive the exact same code path.
-import { bytesToHex } from "./ed25519.mjs";
+
+function bytesToHex(bytes) {
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
 
 export const SIGNER_OPS = new Set([
   "DKG_ID_PUB",
@@ -9,19 +9,28 @@ export const SIGNER_OPS = new Set([
   "DKG_R2",
   "DKG_FINALIZE",
   "ENCODE_ADDRESS",
-  "TEST_RING",
-  "TEST_INPUT",
+  "BUILD_LIVE_INPUT",
   "BUILD_TX",
-  "SIGN_PREPROCESS",
-  "SIGN_SHARE",
-  "SIGN_COMPLETE",
   "TX_PREPROCESS",
   "TX_SHARE",
   "TX_COMPLETE",
   "SECP_XONLY_PUB",
   "BIP340_SIGN",
   "BIP340_VERIFY",
-  "SECP_ECDH"
+  "SECP_ECDH",
+  "ED25519_PUB",
+  "ED25519_SIGN",
+  "ED25519_VERIFY",
+  "ED25519_SCALAR_TO_POINT",
+  "ED25519_SCALAR_REDUCE",
+  "ED25519_POINT_SCALAR_MUL",
+  "ED25519_POINT_ADD",
+  "KECCAK256",
+  "NIP44_CONVERSATION_KEY",
+  "NIP44_MESSAGE_KEYS",
+  "NIP44_ENCRYPT",
+  "NIP44_DECRYPT",
+  "MONERO_DERIVE_OUTPUT_KEY"
 ]);
 
 function hexToBytes(hex) {
@@ -95,7 +104,6 @@ export function createSignerAbi(e) {
         try {
           e.xfree(p, len);
         } catch (_) {
-          // best-effort free
         }
       }
     }
@@ -140,22 +148,6 @@ export function createSignerAbi(e) {
         viewScalarHex: toHex(vs)
       };
     }
-    if (op === "TEST_RING") {
-      const groupPub = hexToBytes(payload.groupPubHex);
-      const out = abiCall([groupPub], 4096, (ex, p, o, cap) =>
-        ex.xmr_test_ring(p[0], 32, BigInt(payload.seed), o, cap)
-      );
-      const count = u32le(out, 0);
-      const ringEnd = 4 + count * 72;
-      return {
-        ringHex: toHex(out.subarray(0, ringEnd)),
-        maskHex: toHex(out.subarray(ringEnd, ringEnd + 32)),
-        pseudoHex: toHex(out.subarray(ringEnd + 32, ringEnd + 64)),
-        msgHex: toHex(out.subarray(ringEnd + 64, ringEnd + 96)),
-        realIndex: 3,
-        amount: "2395898000000"
-      };
-    }
     if (op === "ENCODE_ADDRESS") {
       const spend = hexToBytes(payload.spendPubHex);
       const view = hexToBytes(payload.viewScalarHex);
@@ -164,10 +156,15 @@ export function createSignerAbi(e) {
       );
       return { address: dec.decode(out) };
     }
-    if (op === "TEST_INPUT") {
-      const group = hexToBytes(payload.groupPubHex);
-      const out = abiCall([group], 4096, (ex, p, o, cap) =>
-        ex.xmr_test_input(p[0], 32, BigInt(payload.seed), o, cap)
+    if (op === "BUILD_LIVE_INPUT") {
+      const tx = hexToBytes(payload.txHex);
+      const view = hexToBytes(payload.viewScalarHex);
+      const spend = hexToBytes(payload.spendPubHex);
+      const ring = hexToBytes(payload.ringHex);
+      const out = abiCall([tx, view, spend, ring], 8192, (ex, p, o, cap) =>
+        ex.xmr_build_live_input(
+          p[0], tx.length, p[1], view.length, p[2], spend.length, p[3], ring.length, o, cap
+        )
       );
       return { inputsHex: toHex(out) };
     }
@@ -215,38 +212,6 @@ export function createSignerAbi(e) {
         txKeys,
         txLockDigestHex
       };
-    }
-    if (op === "SIGN_PREPROCESS") {
-      const keys = hexToBytes(payload.keysHex);
-      const ring = hexToBytes(payload.ringHex);
-      const mask = hexToBytes(payload.maskHex);
-      const pseudo = hexToBytes(payload.pseudoHex);
-      const msg = hexToBytes(payload.msgHex);
-      const seed = hexToBytes(payload.seedHex);
-      const amount = BigInt(payload.amount);
-      const out = abiCall([keys, ring, mask, pseudo, msg, seed], 4096, (ex, p, o, cap) =>
-        ex.xmr_sign_preprocess(
-          p[0], keys.length, p[1], ring.length, payload.realIndex,
-          p[2], mask.length, amount, p[3], pseudo.length,
-          p[4], msg.length, p[5], seed.length, o, cap
-        )
-      );
-      return { handle: u32le(out, 0), preprocessHex: toHex(out.subarray(4)) };
-    }
-    if (op === "SIGN_SHARE") {
-      const others = frameAll(payload.others || []);
-      const msg = hexToBytes(payload.msgHex);
-      const out = abiCall([others, msg], 1024, (ex, p, o, cap) =>
-        ex.xmr_sign_share(payload.handle, p[0], others.length, p[1], 32, o, cap)
-      );
-      return { shareHex: toHex(out) };
-    }
-    if (op === "SIGN_COMPLETE") {
-      const shares = frameAll(payload.shares || []);
-      const out = abiCall([shares], 4096, (ex, p, o, cap) =>
-        ex.xmr_sign_complete(payload.handle, p[0], shares.length, o, cap)
-      );
-      return { sigHex: toHex(out) };
     }
     if (op === "TX_PREPROCESS") {
       const keys = hexToBytes(payload.keysHex);
@@ -320,6 +285,116 @@ export function createSignerAbi(e) {
         ex.xmr_secp_ecdh(p[0], sk.length, p[1], peer.length, o, cap)
       );
       return { sharedHex: toHex(out) };
+    }
+    if (op === "ED25519_PUB") {
+      const seed = hexToBytes(payload.seedHex);
+      const out = abiCall([seed], 64, (ex, p, o, cap) => ex.xmr_ed25519_pub(p[0], seed.length, o, cap));
+      return { pubHex: toHex(out) };
+    }
+    if (op === "ED25519_SIGN") {
+      const seed = hexToBytes(payload.seedHex);
+      const msg = hexToBytes(payload.msgHex);
+      const out = abiCall([seed, msg], 128, (ex, p, o, cap) =>
+        ex.xmr_ed25519_sign(p[0], seed.length, p[1], msg.length, o, cap)
+      );
+      return { sigHex: toHex(out) };
+    }
+    if (op === "ED25519_VERIFY") {
+      const pub = hexToBytes(payload.pubHex);
+      const msg = hexToBytes(payload.msgHex);
+      const sig = hexToBytes(payload.sigHex);
+      const allocated = [];
+      const ptrs = [];
+      try {
+        for (const b of [pub, msg, sig]) {
+          if (!b.length) { ptrs.push(0); continue; }
+          const p = e.xalloc(b.length);
+          if (!p) throw new Error("XALLOC_FAILED");
+          allocated.push([p, b.length]);
+          new Uint8Array(e.memory.buffer, p, b.length).set(b);
+          ptrs.push(p);
+        }
+        const r = e.xmr_ed25519_verify(ptrs[0], pub.length, ptrs[1], msg.length, ptrs[2], sig.length);
+        if (r < 0) throw new Error(`WASM_ABI_ERROR:${r}`);
+        return { valid: r === 1 };
+      } finally {
+        for (const [p, len] of allocated) {
+          try { e.xfree(p, len); } catch (_) { /* best-effort free */ }
+        }
+      }
+    }
+    if (op === "ED25519_SCALAR_TO_POINT") {
+      const s = hexToBytes(payload.scalarHex);
+      const out = abiCall([s], 64, (ex, p, o, cap) => ex.xmr_ed25519_scalar_to_point(p[0], s.length, o, cap));
+      return { pointHex: toHex(out) };
+    }
+    if (op === "ED25519_SCALAR_REDUCE") {
+      const s = hexToBytes(payload.bytesHex);
+      const out = abiCall([s], 64, (ex, p, o, cap) => ex.xmr_ed25519_scalar_reduce(p[0], s.length, o, cap));
+      return { scalarHex: toHex(out) };
+    }
+    if (op === "ED25519_POINT_SCALAR_MUL") {
+      const point = hexToBytes(payload.pointHex);
+      const scalar = hexToBytes(payload.scalarHex);
+      const out = abiCall([point, scalar], 64, (ex, p, o, cap) =>
+        ex.xmr_ed25519_point_scalar_mul(p[0], point.length, p[1], scalar.length, o, cap)
+      );
+      return { pointHex: toHex(out) };
+    }
+    if (op === "ED25519_POINT_ADD") {
+      const a = hexToBytes(payload.aHex);
+      const b = hexToBytes(payload.bHex);
+      const out = abiCall([a, b], 64, (ex, p, o, cap) =>
+        ex.xmr_ed25519_point_add(p[0], a.length, p[1], b.length, o, cap)
+      );
+      return { pointHex: toHex(out) };
+    }
+    if (op === "KECCAK256") {
+      const data = hexToBytes(payload.dataHex);
+      const out = abiCall([data], 64, (ex, p, o, cap) => ex.xmr_keccak256(p[0], data.length, o, cap));
+      return { hashHex: toHex(out) };
+    }
+    if (op === "NIP44_CONVERSATION_KEY") {
+      const shared = hexToBytes(payload.sharedHex);
+      const out = abiCall([shared], 64, (ex, p, o, cap) => ex.xmr_nip44_conversation_key(p[0], shared.length, o, cap));
+      return { keyHex: toHex(out) };
+    }
+    if (op === "NIP44_MESSAGE_KEYS") {
+      const ck = hexToBytes(payload.ckHex);
+      const nonce = hexToBytes(payload.nonceHex);
+      const out = abiCall([ck, nonce], 128, (ex, p, o, cap) =>
+        ex.xmr_nip44_message_keys(p[0], ck.length, p[1], nonce.length, o, cap)
+      );
+      return { keysHex: toHex(out) };
+    }
+    if (op === "NIP44_ENCRYPT") {
+      const pt = hexToBytes(payload.plaintextHex);
+      const ck = hexToBytes(payload.ckHex);
+      const nonce = hexToBytes(payload.nonceHex);
+      const out = abiCall([pt, ck, nonce], 131072, (ex, p, o, cap) =>
+        ex.xmr_nip44_encrypt(p[0], pt.length, p[1], ck.length, p[2], nonce.length, o, cap)
+      );
+      return { payloadHex: toHex(out) };
+    }
+    if (op === "NIP44_DECRYPT") {
+      const payloadBytes = hexToBytes(payload.payloadHex);
+      const ck = hexToBytes(payload.ckHex);
+      const out = abiCall([payloadBytes, ck], 131072, (ex, p, o, cap) =>
+        ex.xmr_nip44_decrypt(p[0], payloadBytes.length, p[1], ck.length, o, cap)
+      );
+      return { plaintextHex: toHex(out) };
+    }
+    if (op === "MONERO_DERIVE_OUTPUT_KEY") {
+      const txPub = hexToBytes(payload.txPubKeyHex);
+      const view = hexToBytes(payload.viewScalarHex);
+      const spend = hexToBytes(payload.spendPubHex);
+      const out = abiCall([txPub, view, spend], 64, (ex, p, o, cap) =>
+        ex.xmr_monero_derive_output_key(
+          p[0], txPub.length, p[1], view.length, p[2], spend.length,
+          payload.outputIndex, o, cap
+        )
+      );
+      return { keyHex: toHex(out) };
     }
     throw new Error(`UNKNOWN_SIGNER_OP: ${op}`);
   }
