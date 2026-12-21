@@ -1,5 +1,5 @@
 // Offline-First 3G Service Worker
-const CACHE = "monerosouk-v2.0.11";
+const CACHE = "monerosouk-v2.0.12";
 const CORE_ASSETS = [
   "./",
   "./index.html",
@@ -27,12 +27,8 @@ const CORE_ASSETS = [
   "./lib/identity.mjs",
   "./lib/receipt.mjs",
   "./lib/badges.mjs",
-  "./i18n/en.json",
-  "./i18n/es.json",
-  "./i18n/pt.json",
-  "./i18n/id.json",
-  "./i18n/th.json",
-  "./i18n/sw.json"
+  "./lib/rtl.mjs",
+  "./i18n/en.json"
 ];
 
 self.addEventListener("install", (e) => {

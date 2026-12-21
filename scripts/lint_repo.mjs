@@ -24,15 +24,30 @@ for (const name of fs.readdirSync(path.join(ROOT, "client/lib"))) {
 }
 
 let totalGzBytes = 0;
-function scanClient(dir) {
+let localeCount = 0;
+let maxLocaleGzBytes = 0;
+const LOCALE_GATE_BYTES = 2500;
+function scanClient(dir, relBase = "") {
   for (const name of fs.readdirSync(dir)) {
     const full = path.join(dir, name);
+    const rel = relBase ? `${relBase}/${name}` : name;
     const st = fs.statSync(full);
     if (st.isDirectory()) {
-      scanClient(full);
+      scanClient(full, rel);
     } else if (st.isFile()) {
       const buf = fs.readFileSync(full);
-      totalGzBytes += zlib.gzipSync(buf, { level: 9 }).length;
+      const gzBytes = zlib.gzipSync(buf, { level: 9 }).length;
+      const isLocale = relBase === "i18n" && name.endsWith(".json");
+      if (isLocale) {
+        localeCount += 1;
+        if (gzBytes > maxLocaleGzBytes) maxLocaleGzBytes = gzBytes;
+        if (gzBytes >= LOCALE_GATE_BYTES) {
+          throw new Error(`LINT_FAIL: locale ${rel} gzipped size ${gzBytes} B exceeds ${LOCALE_GATE_BYTES} B cap.`);
+        }
+        if (name === "en.json") totalGzBytes += gzBytes;
+      } else {
+        totalGzBytes += gzBytes;
+      }
       if (full.endsWith(".js") || full.endsWith(".mjs") || full.endsWith(".html")) {
         const txt = buf.toString("utf8");
         for (const banned of ["innerHTML", "outerHTML", "insertAdjacentHTML", "eval("]) {
@@ -46,6 +61,7 @@ function scanClient(dir) {
 scanClient(path.join(ROOT, "client"));
 const SIZE_GATE_BYTES = 260000;
 if (totalGzBytes >= SIZE_GATE_BYTES) {
-  throw new Error(`LINT_FAIL: client/ gzipped size ${totalGzBytes} exceeds ${SIZE_GATE_BYTES} B PR-1 size gate.`);
+  throw new Error(`LINT_FAIL: client core gzipped size ${totalGzBytes} exceeds ${SIZE_GATE_BYTES} B PR-1 size gate.`);
 }
-console.log(`LINT PASS: 0 NPM deps, 0 XSS sinks, airgapped worker verified, client bundle ${totalGzBytes} B gzipped (< ${SIZE_GATE_BYTES} B).`);
+if (!localeCount) throw new Error("LINT_FAIL: no client/i18n/*.json locale files found.");
+console.log(`LINT PASS: 0 NPM deps, 0 XSS sinks, airgapped worker verified, client core bundle ${totalGzBytes} B gzipped (< ${SIZE_GATE_BYTES} B); ${localeCount} locales, max ${maxLocaleGzBytes} B gzipped (< ${LOCALE_GATE_BYTES} B).`);

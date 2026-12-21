@@ -132,6 +132,7 @@ import {
   rateForCurrency,
   selectSpotPrice
 } from "../client/lib/price_oracle.mjs";
+import { RTL_LANGS, dirForLang, applyDocumentDirection } from "../client/lib/rtl.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const CATALOG = JSON.parse(fs.readFileSync(path.join(ROOT, "client/data/rails.json"), "utf8"));
@@ -1403,4 +1404,106 @@ test("20: price oracle median, 5% band, single-feed, FX fallback, fail-open and 
   const third = await getPriceOracle({ fetchImpl: cachedFetch, now: 1000 + ORACLE_CACHE_MS });
   assert.equal(third.ok, true);
   assert.equal(count, 8);
+});
+
+test("21: all 29 currencies, 18 locale files, RTL helper and warning-gate onion link", async () => {
+  const expectedCurrencies = [
+    "THB", "IDR", "VND", "PHP", "JPY", "KRW", "KES", "ZAR", "NGN",
+    "EUR", "VES", "PEN", "PYG", "UYU", "BRL", "USD", "USDT", "BTC",
+    "INR", "MXN", "EGP", "PKR", "BDT", "CNY", "GTQ", "UZS", "NPR", "MAD", "COP"
+  ];
+  assert.equal(Object.keys(CATALOG.currencies).length, 29);
+  for (const code of expectedCurrencies) {
+    const meta = CATALOG.currencies[code];
+    assert.ok(meta, `Missing currency ${code}`);
+    assert.ok(Array.isArray(meta.rails) && meta.rails.length > 0, `${code} rails`);
+    assert.equal(typeof meta.sampleRate, "number");
+    assert.ok(meta.sampleRate > 0, `${code} sampleRate`);
+  }
+  const expectedRails = {
+    INR: ["UPI", "IMPS"],
+    MXN: ["SPEI"],
+    EGP: ["InstaPay Egypt", "Vodafone Cash"],
+    PKR: ["Raast", "Easypaisa", "JazzCash"],
+    BDT: ["bKash", "Nagad", "Rocket"],
+    CNY: ["Alipay", "WeChat Pay"],
+    GTQ: ["ACH / Banrural", "Tigo Money"],
+    UZS: ["Uzcard / Humo", "Payme", "Click"],
+    NPR: ["eSewa", "Khalti", "connectIPS"],
+    MAD: ["Bank Transfer", "CIH"],
+    COP: ["Nequi", "Bancolombia", "Bre-B"]
+  };
+  for (const [code, names] of Object.entries(expectedRails)) {
+    assert.deepEqual(CATALOG.currencies[code].rails.map((r) => r.name), names, `${code} rails`);
+  }
+  assert.equal(CATALOG.currencies.UZS.decimals, 0);
+  assert.equal(CATALOG.currencies.COP.decimals, 0);
+  for (const code of ["INR", "MXN", "EGP", "PKR", "BDT", "CNY", "GTQ", "NPR", "MAD"]) {
+    assert.equal(CATALOG.currencies[code].decimals, 2, `${code} decimals`);
+  }
+  const covered = new Set(CATALOG.defaultArbiters.flatMap((a) => a.currencies));
+  for (const code of expectedCurrencies) assert.ok(covered.has(code), `${code} needs a default arbiter`);
+
+  const fxRates = {
+    inr: 92.36, mxn: 20.12, egp: 54.15, pkr: 276.28, bdt: 124.72,
+    cny: 6.70, gtq: 7.65, uzs: 12119.53, npr: 147.85, mad: 10.35, cop: 3433.09
+  };
+  const oracle = await fetchPriceOracle({
+    fetchImpl: async (url) => {
+      if (url === PRICE_ENDPOINTS.coingecko) return jsonResponse({ monero: { usd: 100 } });
+      if (url === PRICE_ENDPOINTS.kraken) return jsonResponse({ result: { XXMRZUSD: { c: ["101"] } } });
+      if (url === PRICE_ENDPOINTS.htx) return jsonResponse({ status: "ok", tick: { close: 102 } });
+      if (url === PRICE_ENDPOINTS.fxPrimary) return jsonResponse({ date: "2026-12-21", usd: fxRates });
+      throw new Error(`unexpected fetch ${url}`);
+    },
+    now: 1234567890000
+  });
+  assert.equal(oracle.ok, true);
+  for (const code of ["INR", "MXN", "EGP", "PKR", "BDT", "CNY", "GTQ", "UZS", "NPR", "MAD", "COP"]) {
+    const r = rateForCurrency(oracle, code);
+    assert.ok(r && r.rate > 0, `${code} oracle rate`);
+    assert.equal(r.rate, 101 * fxRates[code.toLowerCase()]);
+  }
+
+  const expectedLocales = ["en", "es", "id", "pt", "sw", "th", "zh", "hi", "ar", "fr", "bn", "ur", "ru", "de", "ja", "pcm", "vi", "tl"].sort();
+  const i18nDir = path.join(ROOT, "client/i18n");
+  const files = fs.readdirSync(i18nDir).filter((f) => f.endsWith(".json")).sort();
+  assert.deepEqual(files, expectedLocales.map((l) => `${l}.json`));
+  const en = JSON.parse(fs.readFileSync(path.join(i18nDir, "en.json"), "utf8"));
+  const enKeys = Object.keys(en).sort();
+  for (const locale of expectedLocales) {
+    const data = JSON.parse(fs.readFileSync(path.join(i18nDir, `${locale}.json`), "utf8"));
+    assert.deepEqual(Object.keys(data).sort(), enKeys, `${locale}.json key parity`);
+    for (const key of enKeys) {
+      assert.equal(typeof data[key], "string", `${locale}.${key} type`);
+      assert.ok(data[key].trim().length > 0, `${locale}.${key} empty`);
+    }
+  }
+
+  const html = fs.readFileSync(path.join(ROOT, "client/index.html"), "utf8");
+  const langSelect = html.match(/<select id="sel-lang"[\s\S]*?<\/select>/)[0];
+  const langValues = [...langSelect.matchAll(/value="([a-z]+)"/g)].map((m) => m[1]).sort();
+  assert.deepEqual(langValues, expectedLocales);
+  assert.ok(html.includes('href="http://nkkfytyloksrf77iewwwyiwhcnbybvo5uezu5r3wdxtxk5wnnd2cpofad.onion/app/"'));
+  assert.equal(html.includes("not live yet"), false);
+
+  assert.deepEqual([...RTL_LANGS].sort(), ["ar", "ur"]);
+  for (const lang of ["ar", "ur"]) assert.equal(dirForLang(lang), "rtl");
+  for (const lang of ["en", "es", "zh", "ja", "pcm"]) assert.equal(dirForLang(lang), "ltr");
+  const fakeDoc = { documentElement: { dir: "ltr", lang: "en" } };
+  assert.equal(applyDocumentDirection(fakeDoc, "ar"), "rtl");
+  assert.equal(fakeDoc.documentElement.dir, "rtl");
+  assert.equal(fakeDoc.documentElement.lang, "ar");
+  assert.equal(applyDocumentDirection(fakeDoc, "en"), "ltr");
+  assert.equal(fakeDoc.documentElement.dir, "ltr");
+});
+
+test("22: service worker v2.0.12 lazy-loads non-English locales", () => {
+  const sw = fs.readFileSync(path.join(ROOT, "client/sw.js"), "utf8");
+  assert.ok(sw.includes('const CACHE = "monerosouk-v2.0.12";'));
+  assert.ok(sw.includes('"./i18n/en.json"'));
+  assert.ok(sw.includes('"./lib/rtl.mjs"'));
+  for (const locale of ["zh", "hi", "ar", "fr", "bn", "ur", "ru", "de", "ja", "pcm", "vi", "tl", "es", "pt", "id", "sw", "th"]) {
+    assert.equal(sw.includes(`./i18n/${locale}.json`), false, `${locale} must be lazy-loaded`);
+  }
 });

@@ -39,6 +39,7 @@ import {
 } from "./lib/trade_room.mjs";
 import { watermarkAndCompressReceiptImage } from "./lib/watermark.mjs";
 import { bytesToHex } from "./lib/ed25519.mjs";
+import { applyDocumentDirection } from "./lib/rtl.mjs";
 
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("./sw.js").catch(() => {});
@@ -58,6 +59,7 @@ let settledTradesCount = Number(localStorage.getItem("xmr_settled_count") || 0);
 let gateDismissed = false;
 let priceOracle = null;
 let recalcSeq = 0;
+const isOnionHost = location.hostname.endsWith(".onion");
 
 const $ = (id) => document.getElementById(id);
 
@@ -214,6 +216,7 @@ function showView(viewId) {
 async function loadLocale(lang) {
   const res = await fetch(`./i18n/${lang}.json`);
   strings = await res.json();
+  applyDocumentDirection(document, lang);
   const bind = [
     ["tab-take", "tab_take"], ["tab-make", "tab_make"],
     ["btn-side-buy", "side_buy"], ["btn-side-sell", "side_sell"],
@@ -383,6 +386,8 @@ async function recalcQuote() {
 
 function renderRoom(rec) {
   $("room-badge").textContent = `State: ${rec.state}`;
+  const backupBox = $("room-onion-backup");
+  if (backupBox) backupBox.classList.toggle("hidden", !isOnionHost);
   if ($("room-ceremony")) {
     const c = rec.ceremony || {};
     const lines = [
@@ -701,6 +706,56 @@ $("btn-close-room").onclick = async () => {
   showView("view-take");
 };
 
+async function encryptTradeBackup(payload, passphrase) {
+  const enc = new TextEncoder();
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const baseKey = await crypto.subtle.importKey("raw", enc.encode(passphrase), "PBKDF2", false, ["deriveKey"]);
+  const key = await crypto.subtle.deriveKey(
+    { name: "PBKDF2", salt, iterations: 210000, hash: "SHA-256" },
+    baseKey,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt"]
+  );
+  const ciphertext = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, enc.encode(JSON.stringify(payload)));
+  return {
+    format: "monerosouk-trade-backup-v1",
+    kdf: "PBKDF2-SHA256",
+    iterations: 210000,
+    salt: bytesToHex(salt),
+    iv: bytesToHex(iv),
+    ciphertext: bytesToHex(new Uint8Array(ciphertext))
+  };
+}
+
+$("btn-export-room-backup").onclick = async () => {
+  try {
+    if (!activeTrade) throw new Error("NO_ACTIVE_TRADE");
+    const passphrase = globalThis.prompt("Set a backup passphrase (min 8 characters):");
+    if (!passphrase || passphrase.length < 8) throw new Error("BACKUP_PASSPHRASE_TOO_SHORT");
+    const checkpoint = await journal.loadCheckpoint(activeTrade.tradeId);
+    const box = await encryptTradeBackup({
+      exportedAt: new Date().toISOString(),
+      tradeId: activeTrade.tradeId,
+      trade: activeTrade,
+      checkpoint
+    }, passphrase);
+    const blob = new Blob([JSON.stringify(box)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = `monerosouk-trade-${activeTrade.tradeId}.backup.json`;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    $("out-room-backup").textContent = `Encrypted backup exported: ${anchor.download}`;
+  } catch (err) {
+    $("out-room-backup").textContent = `Backup failed: ${String(err && err.message ? err.message : err)}`;
+  }
+};
+
 $("btn-dispute").onclick = async () => {
   try {
     if (!activeTrade) return;
@@ -852,7 +907,7 @@ $("btn-warn-continue").onclick = enterApp;
   await loadLocale("en");
   populateCurrencies();
 
-  if (location.hostname.endsWith(".onion")) {
+  if (isOnionHost) {
     enterApp();
     return;
   }
