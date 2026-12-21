@@ -5,7 +5,7 @@
 <h3 align="center">Direct, non-custodial fiat &harr; XMR swaps in your browser.</h3>
 
 <p align="center">
-  <strong>Zero accounts &middot; Zero backend servers &middot; 2-of-3 FROST + CLSAG in WASM &middot; Makers pay 0%; takers pay a flat 50 bps (0.50%) on settlement &mdash; normal trades fund the protocol, disputed trades pay the arbiter</strong>
+  <strong>Zero accounts &middot; Zero backend servers &middot; 2-of-3 FROST + CLSAG in WASM &middot; Makers pay 0%. Takers pay a flat 50 bps (0.50%) on settlement: normal trades fund the protocol, and disputed trades route that 0.50% to the arbiter (supported in the ABI/trade-room; dispute UI wiring in Milestone 3)</strong>
 </p>
 
 ---
