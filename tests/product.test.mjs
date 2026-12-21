@@ -46,7 +46,10 @@ import {
   parseArbiterProfileEvent,
   mergeOfferBook,
   MakerOfferLockCoordinator,
-  createZeroMetadataWakeupPing
+  createZeroMetadataWakeupPing,
+  filterVouchedArbiters,
+  parseActiveArbiterList,
+  BOOTSTRAP_OWNER_PUBKEY
 } from "../client/lib/nostr_client.mjs";
 import { deriveNostrSecretHex } from "../client/lib/identity.mjs";
 import {
@@ -133,6 +136,26 @@ import {
   selectSpotPrice
 } from "../client/lib/price_oracle.mjs";
 import { RTL_LANGS, dirForLang, applyDocumentDirection } from "../client/lib/rtl.mjs";
+import {
+  generateArbiterKeyfile,
+  unlockArbiterKeyfile,
+  createNip07Signer,
+  createNip46Signer,
+  parseBunkerUri,
+  buildNostrConnectUri,
+  decodeNpub
+} from "../client/lib/arbiter_auth.mjs";
+import {
+  OWNER_NPUB,
+  OWNER_PUBKEY,
+  buildMainnetArbiterProfileTemplate,
+  buildActiveArbiterListTemplate,
+  buildArbiterVouchAwardTemplate,
+  publishArbiterProfile,
+  approveArbiterApplication,
+  revokeArbiter,
+  parseApplicationPacket
+} from "../client/lib/arbiter_portal.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const CATALOG = JSON.parse(fs.readFileSync(path.join(ROOT, "client/data/rails.json"), "utf8"));
@@ -1484,7 +1507,7 @@ test("21: all 29 currencies, 18 locale files, RTL helper and warning-gate onion 
   const langSelect = html.match(/<select id="sel-lang"[\s\S]*?<\/select>/)[0];
   const langValues = [...langSelect.matchAll(/value="([a-z]+)"/g)].map((m) => m[1]).sort();
   assert.deepEqual(langValues, expectedLocales);
-  assert.ok(html.includes('href="http://nkkfytyloksrf77iewwwyiwhcnbybvo5uezu5r3wdxtxk5wnnd2cpofad.onion/app/"'));
+  assert.ok(html.includes('href="http://kkfytyloksrf77iewwwyiwhcnbybvo5uezu5r3wdxtxk5wnnd2cpofad.onion/app/"'));
   assert.equal(html.includes("not live yet"), false);
 
   assert.deepEqual([...RTL_LANGS].sort(), ["ar", "ur"]);
@@ -1498,12 +1521,201 @@ test("21: all 29 currencies, 18 locale files, RTL helper and warning-gate onion 
   assert.equal(fakeDoc.documentElement.dir, "ltr");
 });
 
-test("22: service worker v2.0.12 lazy-loads non-English locales", () => {
+test("22: service worker v2.0.13 lazy-loads non-English locales", () => {
   const sw = fs.readFileSync(path.join(ROOT, "client/sw.js"), "utf8");
-  assert.ok(sw.includes('const CACHE = "monerosouk-v2.0.12";'));
+  assert.ok(sw.includes('const CACHE = "monerosouk-v2.0.13";'));
   assert.ok(sw.includes('"./i18n/en.json"'));
   assert.ok(sw.includes('"./lib/rtl.mjs"'));
   for (const locale of ["zh", "hi", "ar", "fr", "bn", "ur", "ru", "de", "ja", "pcm", "vi", "tl", "es", "pt", "id", "sw", "th"]) {
     assert.equal(sw.includes(`./i18n/${locale}.json`), false, `${locale} must be lazy-loaded`);
   }
+  for (const lazy of ["arbiter_auth.mjs", "arbiter_portal.mjs"]) {
+    assert.equal(sw.includes(`./lib/${lazy}`), false, `${lazy} must be lazy-loaded`);
+  }
+});
+
+test("23: exact onion hostname and encrypted arbiter keyfile round-trip", async () => {
+  const host = "kkfytyloksrf77iewwwyiwhcnbybvo5uezu5r3wdxtxk5wnnd2cpofad.onion";
+  assert.equal(host.split(".")[0].length, 56);
+  assert.equal(host.length, 62);
+  const html = fs.readFileSync(path.join(ROOT, "client/index.html"), "utf8");
+  assert.ok(html.includes(`http://${host}/app/`));
+
+  const wasm = fs.readFileSync(path.join(ROOT, "client", "monero_2of3.wasm"));
+  const { instance } = await WebAssembly.instantiate(wasm, {});
+  const abi = createSignerAbi(instance.exports);
+  const signer = async (op, payload) => abi.call(op, payload);
+  const derivePubkey = async (skHex) => (await signer("SECP_XONLY_PUB", { skHex })).pubHex;
+  const secretHex = "11".repeat(32);
+  const expectedPub = await derivePubkey(secretHex);
+  const keyfile = await generateArbiterKeyfile({
+    passphrase: "correct horse battery",
+    secretHex,
+    derivePubkey,
+    handle: "alice",
+    iterations: 10000,
+    now: Date.UTC(2026, 11, 21)
+  });
+  assert.equal(keyfile.format, "monerosouk-arbiter-keyfile-v1");
+  assert.equal(keyfile.kdf, "PBKDF2-SHA256");
+  assert.equal(keyfile.cipher, "AES-256-GCM");
+  assert.equal(keyfile.pubkey, expectedPub);
+  assert.equal(JSON.stringify(keyfile).includes(secretHex), false);
+
+  const roundTripped = JSON.parse(JSON.stringify(keyfile));
+  const unlocked = await unlockArbiterKeyfile(roundTripped, "correct horse battery", derivePubkey);
+  assert.equal(unlocked.secretHex, secretHex);
+  assert.equal(unlocked.pubkey, expectedPub);
+  assert.equal(unlocked.handle, "alice");
+  await assert.rejects(
+    () => unlockArbiterKeyfile(roundTripped, "wrong passphrase", derivePubkey),
+    /KEYFILE_BAD_PASSPHRASE/
+  );
+  await assert.rejects(
+    () => unlockArbiterKeyfile({ ...roundTripped, pubkey: "00".repeat(32) }, "correct horse battery", derivePubkey),
+    /KEYFILE_PUBKEY_MISMATCH/
+  );
+});
+
+test("24: NIP-07 and NIP-46 mock adapters, mainnet profile publish, NIP-58 owner vouches", async () => {
+  assert.equal(decodeNpub(OWNER_NPUB), OWNER_PUBKEY);
+  assert.equal(OWNER_PUBKEY, BOOTSTRAP_OWNER_PUBKEY);
+  const mockPub = "ab".repeat(32);
+  const nip07Calls = [];
+  const nip07 = await createNip07Signer({
+    getPublicKey: async () => mockPub,
+    signEvent: async (ev) => ({ ...ev, pubkey: mockPub, id: "cd".repeat(32), sig: "ef".repeat(64) }),
+    nip44: {
+      encrypt: async (peer, plain) => { nip07Calls.push(["encrypt", peer, plain]); return `enc:${plain}`; },
+      decrypt: async (peer, cipher) => { nip07Calls.push(["decrypt", peer, cipher]); return "plain"; }
+    }
+  });
+  assert.equal(nip07.mode, "nip07");
+  assert.equal(nip07.pubkey, mockPub);
+  const signed7 = await nip07.signEvent({ kind: 8, tags: [], content: "" });
+  assert.equal(signed7.sig, "ef".repeat(64));
+  assert.equal(await nip07.nip44Encrypt("12".repeat(32), "hello"), "enc:hello");
+  assert.equal(await nip07.nip44Decrypt("12".repeat(32), "cipher"), "plain");
+  assert.equal(nip07Calls.length, 2);
+
+  const rpcCalls = [];
+  const nip46 = createNip46Signer({
+    pubkey: mockPub,
+    rpc: async (method, params) => {
+      rpcCalls.push([method, params]);
+      if (method === "sign_event") return JSON.stringify({ ...JSON.parse(params[0]), pubkey: mockPub, id: "aa".repeat(32), sig: "bb".repeat(64) });
+      if (method === "nip44_encrypt") return "cipher46";
+      if (method === "nip44_decrypt") return "plain46";
+      throw new Error("unexpected method");
+    }
+  });
+  assert.equal(nip46.mode, "nip46");
+  const signed46 = await nip46.signEvent({ kind: 8, tags: [], content: "" });
+  assert.equal(signed46.kind, 8);
+  assert.equal(await nip46.nip44Encrypt("12".repeat(32), "hello"), "cipher46");
+  assert.equal(await nip46.nip44Decrypt("12".repeat(32), "cipher"), "plain46");
+  assert.deepEqual(rpcCalls.map((c) => c[0]), ["sign_event", "nip44_encrypt", "nip44_decrypt"]);
+
+  const bunker = parseBunkerUri(`bunker://${OWNER_PUBKEY}?relay=${encodeURIComponent("wss://relay.example")}&secret=s1&perms=sign_event,nip44_encrypt`);
+  assert.equal(bunker.remotePubkey, OWNER_PUBKEY);
+  assert.deepEqual(bunker.relays, ["wss://relay.example"]);
+  assert.equal(bunker.secret, "s1");
+  assert.deepEqual(bunker.perms, ["sign_event", "nip44_encrypt"]);
+  const connectUri = buildNostrConnectUri({ clientPubkey: mockPub, relays: ["wss://relay.example"], secret: "s2", perms: ["sign_event"] });
+  assert.ok(connectUri.startsWith(`nostrconnect://${mockPub}?`));
+  assert.ok(connectUri.includes("relay=wss%3A%2F%2Frelay.example"));
+  assert.ok(connectUri.includes("secret=s2"));
+
+  const applicant = "12".repeat(32);
+  const baseProfile = {
+    pubHex: applicant,
+    handle: "Alice",
+    moneroAddress: MAINNET_RECIPIENT,
+    languages: ["en", "es"],
+    timezone: "UTC+7",
+    hours: "09:00 to 22:00",
+    proofLinks: { stackerNews: "https://stacker.news/alice", github: "https://github.com/alice", moneroResearchLab: "", site: "" },
+    pgpFingerprint: "ABCD EF01",
+    pgpProofUrl: "https://example.org/pgp",
+    status: "active"
+  };
+  const profileTemplate = buildMainnetArbiterProfileTemplate(baseProfile);
+  assert.equal(profileTemplate.kind, 30078);
+  assert.ok(profileTemplate.tags.some((t) => t[0] === "net" && t[1] === "mainnet"));
+  const parsedProfile = parseArbiterProfileEvent({ ...profileTemplate, id: "p1", pubkey: applicant, created_at: 10 });
+  assert.deepEqual(parsedProfile.networks, ["mainnet"]);
+  assert.equal(parsedProfile.moneroAddress, MAINNET_RECIPIENT);
+  assert.equal(parsedProfile.handle, "Alice");
+  assert.equal(parsedProfile.status, "active");
+  assert.deepEqual(parsedProfile.proofLinks.github, "https://github.com/alice");
+  assert.throws(() => buildMainnetArbiterProfileTemplate({ ...baseProfile, moneroAddress: "54SYHiF6rYd6ZxrxBFzobgXRVWeMvwCXvdPREvGNb6X5N5LrYdBM2mSJhzPo9SR2VzXPJPRv1wBsu8AbZFAfc8wQNqC78Et" }), /BAD_ARBITER_ADDRESS/);
+
+  let published = null;
+  const applicantSigner = {
+    pubkey: applicant,
+    async signEvent(ev) { return { ...ev, pubkey: applicant, id: "11".repeat(32), sig: "22".repeat(64) }; }
+  };
+  const mockRelay = { async publish(ev) { published = ev; return { relaysSent: 1, relaysTotal: 1 }; } };
+  const pubRes = await publishArbiterProfile({ signer: applicantSigner, relayClient: mockRelay, profile: { ...baseProfile } });
+  assert.equal(pubRes.event.kind, 30078);
+  assert.equal(published.id, pubRes.event.id);
+  assert.equal(pubRes.event.pubkey, applicant);
+
+  const profileEvent = { ...profileTemplate, id: "p1", pubkey: applicant, created_at: 10 };
+  const awardTemplate = buildArbiterVouchAwardTemplate({ applicantPubHex: applicant, profileEventId: "p1" });
+  assert.equal(awardTemplate.kind, 8);
+  const awardEvent = { ...awardTemplate, id: "a1", pubkey: OWNER_PUBKEY, created_at: 20, sig: "33".repeat(64) };
+  const listTemplate = buildActiveArbiterListTemplate({ pubkeys: [applicant] });
+  const listEvent = { ...listTemplate, id: "l1", pubkey: OWNER_PUBKEY, created_at: 21, sig: "44".repeat(64) };
+  assert.deepEqual(parseActiveArbiterList(listEvent).arbiters, [applicant]);
+  const active = await filterVouchedArbiters({ profiles: [profileEvent], events: [awardEvent, listEvent] });
+  assert.equal(active.length, 1);
+  assert.equal(active[0].pubHex, applicant);
+  assert.equal((await filterVouchedArbiters({ profiles: [profileEvent], events: [listEvent] })).length, 0);
+  const pausedEvent = { ...buildMainnetArbiterProfileTemplate({ ...baseProfile, status: "paused" }), id: "p2", pubkey: applicant, created_at: 30 };
+  assert.equal((await filterVouchedArbiters({ profiles: [pausedEvent], events: [awardEvent, listEvent] })).length, 0);
+  const forgedEvent = { ...profileTemplate, id: "p3", pubkey: "99".repeat(32), created_at: 40 };
+  assert.equal((await filterVouchedArbiters({ profiles: [forgedEvent], events: [awardEvent, listEvent] })).length, 0);
+  const revokedList = { ...buildActiveArbiterListTemplate({ pubkeys: [] }), id: "l2", pubkey: OWNER_PUBKEY, created_at: 31, sig: "55".repeat(64) };
+  assert.equal((await filterVouchedArbiters({ profiles: [profileEvent], events: [awardEvent, listEvent, revokedList] })).length, 0);
+
+  const ownerSigner = {
+    pubkey: OWNER_PUBKEY,
+    async signEvent(ev) { return { ...ev, pubkey: OWNER_PUBKEY, id: "66".repeat(32), sig: "77".repeat(64) }; }
+  };
+  const relayPublishes = [];
+  const ownerRelay = { async publish(ev) { relayPublishes.push(ev); return { relaysSent: 1, relaysTotal: 1 }; } };
+  const approved = await approveArbiterApplication({ applicantPubHex: applicant, profileEventId: "p1", ownerSigner, relayClient: ownerRelay, activePubkeys: [] });
+  assert.deepEqual(approved.activePubkeys, [applicant]);
+  assert.deepEqual(relayPublishes.map((e) => e.kind), [8, 30008]);
+  await assert.rejects(
+    () => approveArbiterApplication({ applicantPubHex: applicant, ownerSigner: { ...ownerSigner, pubkey: applicant }, relayClient: ownerRelay }),
+    /NOT_BOOTSTRAP_OWNER/
+  );
+  const revoked = await revokeArbiter({ applicantPubHex: applicant, ownerSigner, relayClient: ownerRelay, activePubkeys: [applicant] });
+  assert.deepEqual(revoked.activePubkeys, []);
+  assert.equal(relayPublishes[2].kind, 30008);
+
+  const packet = parseApplicationPacket({ format: "monerosouk-arbiter-application-v1", handle: "Alice", arbiterPubkey: applicant, npub: "", pgp: {} });
+  assert.equal(packet.applicantPubkey, applicant);
+  assert.throws(() => parseApplicationPacket({ handle: "Alice", arbiterPubkey: "bad" }), /BAD_APPLICANT_PUBKEY/);
+});
+
+test("25: arbitrate page is static, dash-free, no XSS sinks, and carries keyfile and dispatch controls", () => {
+  const html = fs.readFileSync(path.join(ROOT, "site/arbitrate.html"), "utf8");
+  assert.ok(html.includes('href="style.css"'));
+  assert.ok(html.includes("Generate Encrypted Arbiter Keyfile"));
+  assert.ok(html.includes("monerosouk-arbiter-keyfile.json"));
+  assert.ok(html.includes("PGP signed challenge text"));
+  assert.ok(html.includes("Build Application Packet"));
+  assert.ok(html.includes("/app/#arbiter-apply"));
+  assert.equal(html.includes("innerHTML"), false);
+  assert.equal(html.includes("outerHTML"), false);
+  assert.equal(html.includes("insertAdjacentHTML"), false);
+  assert.equal(html.includes("eval("), false);
+  assert.equal(html.includes("\u2013"), false);
+  assert.equal(html.includes("\u2014"), false);
+  const app = fs.readFileSync(path.join(ROOT, "client/app.js"), "utf8");
+  assert.ok(app.includes('import("./lib/arbiter_portal.mjs")'));
+  assert.equal(/from "\.\/lib\/arbiter_(?:auth|portal)\.mjs"/.test(app), false);
 });

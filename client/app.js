@@ -19,7 +19,10 @@ import {
   buildLowDataOfferFilter,
   fetchOffersOnceLowData,
   mergeOfferBook,
-  deriveTwoKeyIdentitySplit
+  deriveTwoKeyIdentitySplit,
+  parseArbiterProfileEvent,
+  filterVouchedArbiters,
+  BOOTSTRAP_OWNER_PUBKEY
 } from "./lib/nostr_client.mjs";
 import {
   NostrRelayClient,
@@ -59,7 +62,16 @@ let settledTradesCount = Number(localStorage.getItem("xmr_settled_count") || 0);
 let gateDismissed = false;
 let priceOracle = null;
 let recalcSeq = 0;
+let arbiterDirectory = [];
 const isOnionHost = location.hostname.endsWith(".onion");
+const OWNER_DEFAULT_ARBITER = Object.freeze({
+  id: "expatri0tic",
+  label: "expatri0tic (temporary default)",
+  pubHex: BOOTSTRAP_OWNER_PUBKEY,
+  currencies: ["*"],
+  languages: ["*"],
+  feeAddress: PROTOCOL_FEE_ADDRESS
+});
 
 const $ = (id) => document.getElementById(id);
 
@@ -206,11 +218,37 @@ async function initSignerWasm() {
 }
 
 function showView(viewId) {
-  for (const id of ["view-take", "view-room", "view-make", "view-gear"]) {
+  for (const id of ["view-take", "view-room", "view-make", "view-gear", "view-arbiter"]) {
     $(id).classList.toggle("hidden", id !== viewId);
   }
   $("tab-take").classList.toggle("active", viewId === "view-take");
   $("tab-make").classList.toggle("active", viewId === "view-make");
+}
+
+function arbiterPool() {
+  const rows = [
+    OWNER_DEFAULT_ARBITER,
+    ...arbiterDirectory.map((p) => ({
+      id: p.arbiterId,
+      label: `${p.handle || p.arbiterId} [${p.pubHex.slice(0, 12)}]`,
+      pubHex: p.pubHex,
+      currencies: ["*"],
+      languages: p.languages,
+      feeAddress: p.feeAddress || p.moneroAddress
+    }))
+  ];
+  const seen = new Set();
+  return rows.filter((a) => {
+    if (seen.has(a.id)) return false;
+    seen.add(a.id);
+    return true;
+  });
+}
+
+function findArbiter(id) {
+  return arbiterPool().find((a) => a.id === id)
+    || (catalog?.defaultArbiters || []).find((a) => a.id === id)
+    || null;
 }
 
 async function loadLocale(lang) {
@@ -280,14 +318,16 @@ function syncTakeCurrency() {
     o.textContent = r.name;
     $("sel-rail").appendChild(o);
   }
+  const selected = $("sel-arbiter").value;
   $("sel-arbiter").textContent = "";
-  const matchingArbs = catalog.defaultArbiters.filter((a) => a.currencies.includes(code));
+  const matchingArbs = arbiterPool().filter((a) => a.currencies.includes("*") || a.currencies.includes(code));
   for (const a of matchingArbs) {
     const o = document.createElement("option");
     o.value = a.id;
     o.textContent = `${a.label} [${a.id}]`;
     $("sel-arbiter").appendChild(o);
   }
+  if ([...$("sel-arbiter").options].some((o) => o.value === selected)) $("sel-arbiter").value = selected;
   $("inp-amount").value = String(Math.min(meta.starterLimit, meta.maxTrade));
   recalcQuote();
 }
@@ -763,7 +803,7 @@ $("btn-dispute").onclick = async () => {
     if (!principal) throw new Error("MISSING_PRINCIPAL_PICONERO");
     const payoutOut = activeTrade.split.outputs.find((o) => o.role === "BUYER_RECIPIENT" || o.role === "MAKER_RECIPIENT");
     if (!payoutOut) throw new Error("MISSING_RECIPIENT_ADDRESS");
-    const arb = (catalog.defaultArbiters || []).find((a) => a.id === activeTrade.arbiterId);
+    const arb = findArbiter(activeTrade.arbiterId);
     // Beta protocol fee uses the reserved mainnet fee address.
     const arbiterFeeAddress = (arb && arb.feeAddress) || PROTOCOL_FEE_ADDRESS;
     activeTrade.split = computeArbiterDisputeSplit({
@@ -803,8 +843,7 @@ $("btn-publish").onclick = async () => {
     const min = Number($("mk-min").value || 0);
     const max = Number($("mk-max").value || 0);
     if (!(min > 0) || !(max >= min)) throw new Error("INVALID_OFFER_RANGE");
-    const arb = (catalog.defaultArbiters || []).find((a) => a.id === $("sel-arbiter").value)
-      || (catalog.defaultArbiters || [])[0];
+    const arb = findArbiter($("sel-arbiter").value) || arbiterPool()[0];
     const rnd = new Uint8Array(6);
     crypto.getRandomValues(rnd);
     const template = buildOfferEventTemplate({
@@ -869,11 +908,69 @@ $("btn-refresh-offers").onclick = async () => {
 
 let appBooted = false;
 
+async function verifyNostrEvent(ev) {
+  try {
+    const r = await callWorker("BIP340_VERIFY", { pubHex: ev.pubkey, msgHex: ev.id, sigHex: ev.sig });
+    return Boolean(r && r.ok && r.valid === true);
+  } catch (_) {
+    return false;
+  }
+}
+
+async function loadArbiterDirectory() {
+  const relays = relayList();
+  if (!relays.length) return;
+  const client = new NostrRelayClient({ relays });
+  try {
+    const profileEvents = await client.queryOnce({
+      filter: { kinds: [30078], "#t": ["monerosouk-v1"], limit: 50 },
+      timeoutMs: 2500
+    });
+    const vouchEvents = await client.queryOnce({
+      filter: { authors: [BOOTSTRAP_OWNER_PUBKEY], kinds: [8, 30008], limit: 50 },
+      timeoutMs: 2500
+    });
+    const profiles = await filterVouchedArbiters({
+      profiles: profileEvents,
+      events: vouchEvents,
+      verifyEvent: verifyNostrEvent
+    });
+    arbiterDirectory = profiles;
+    syncTakeCurrency();
+  } catch (_) {
+    // keep the temporary default arbiter when relays are unreachable
+  } finally {
+    client.close();
+  }
+}
+
+let arbiterPortalMod = null;
+
+async function openArbiterRoute() {
+  const hash = location.hash || "";
+  if (!gateDismissed || !hash.startsWith("#arbiter")) return;
+  if (!arbiterPortalMod) arbiterPortalMod = await import("./lib/arbiter_portal.mjs");
+  showView("view-arbiter");
+  await arbiterPortalMod.mountArbiterPortal({
+    root: $("arbiter-root"),
+    route: hash,
+    signer: ceremonySigner,
+    derivePubkey: async (skHex) => (await ceremonySigner("SECP_XONLY_PUB", { skHex })).pubHex,
+    ensureSigner: async () => {
+      if (!wasmInfo || !wasmInfo.ready) await initSignerWasm();
+      return wasmInfo;
+    },
+    relays: relayList,
+    onPublished: () => { void loadArbiterDirectory(); }
+  });
+}
+
 async function bootApp() {
   if (appBooted) return;
   appBooted = true;
   await initSignerWasm();
   await loadNostrIdentity();
+  void loadArbiterDirectory();
 
   const fp = await callWorker("FINGERPRINT_ADDR", { address: $("inp-dest").value.trim() });
   if (fp.ok) $("out-vault").textContent = `Airgapped Vault Fingerprint: ${fp.fingerprint}`;
@@ -893,9 +990,21 @@ function enterApp() {
   showView("view-take");
   void bootApp();
   void recalcQuote();
+  if (location.hash.startsWith("#arbiter")) void openArbiterRoute();
 }
 
 $("btn-warn-continue").onclick = enterApp;
+$("btn-arbiter-login").onclick = () => {
+  if (location.hash === "#arbiter") void openArbiterRoute();
+  else location.hash = "#arbiter";
+};
+$("btn-arbiter-close").onclick = () => {
+  history.replaceState(null, "", location.pathname + location.search);
+  showView("view-take");
+};
+window.addEventListener("hashchange", () => {
+  if (location.hash.startsWith("#arbiter")) void openArbiterRoute();
+});
 
 (async () => {
   const nodeSets = nodeSetsForHost(location.hostname);

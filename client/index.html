@@ -16,7 +16,7 @@
       <h1 id="warn-title">Clearnet warning</h1>
       <p class="sub">You are visiting over clearnet (<code>monerosouk.com</code>), not Tor. Your ISP, GitHub Pages, and relays can observe your IP address. Use a trusted VPN or switch to Tor Browser before real trades.</p>
       <button id="btn-warn-continue" class="btn-primary" type="button">Continue to MoneroSouk</button>
-      <a id="link-tor" class="btn-ghost tor-link" href="http://nkkfytyloksrf77iewwwyiwhcnbybvo5uezu5r3wdxtxk5wnnd2cpofad.onion/app/" target="_blank" rel="noopener noreferrer">Open Tor .onion mirror</a>
+      <a id="link-tor" class="btn-ghost tor-link" href="http://kkfytyloksrf77iewwwyiwhcnbybvo5uezu5r3wdxtxk5wnnd2cpofad.onion/app/" target="_blank" rel="noopener noreferrer">Open Tor .onion mirror</a>
       <p class="sub">Tor Browser is required for the .onion mirror.</p>
     </section>
 
@@ -46,6 +46,7 @@
         </select>
         <button id="tab-take" class="tab active" type="button">Buy / Sell</button>
         <button id="tab-make" class="tab" type="button">Post Offer</button>
+        <button id="btn-arbiter-login" class="tab" type="button">Arbiter Login</button>
         <button id="btn-gear" class="gear" type="button" aria-label="Advanced Settings">&#9881;</button>
       </div>
     </header>
@@ -215,6 +216,15 @@
 
       <button id="btn-reveal-words" class="btn-ghost" type="button">Show 12-Word Recovery Backup</button>
       <pre id="box-words" class="summary mono hidden" dir="ltr"></pre>
+    </section>
+
+    <!-- ARBITER PORTAL: LAZY-LOADED ON #arbiter -->
+    <section id="view-arbiter" class="card hidden">
+      <div class="gear-head">
+        <strong>Arbiter Portal</strong>
+        <button id="btn-arbiter-close" class="btn-ghost small" type="button">Close</button>
+      </div>
+      <div id="arbiter-root"></div>
     </section>
     </div>
   </main>
