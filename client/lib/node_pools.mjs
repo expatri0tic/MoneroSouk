@@ -35,22 +35,11 @@ export const CLEARNET_NODE_SETS = Object.freeze({
 });
 
 export const TOR_NODE_SETS = Object.freeze({
-  lookup: Object.freeze([
-    Object.freeze({
-      id: "boldsuck-stagenet-onion",
-      url: "http://ct36dsbe3oubpbebpxmiqz4uqk6zb6nhmkhoekileo4fts23rvuse2qd.onion:38081",
-      operator: "boldsuck.org",
-      cors: false,
-      tor: true
-    }),
-    Object.freeze({
-      id: "plowsof-stagenet-onion-a",
-      url: "http://plowsof3t5hogddwabaeiyrno25efmzfxyro2vligremt7sxpsclfaid.onion:38089",
-      operator: "plowsof",
-      cors: false,
-      tor: true
-    })
-  ]),
+  // Probed 2026-12-21: the .onion stagenet lookup nodes return no ACAO, so
+  // Tor Browser cannot read /get_outs or /get_transactions from them.
+  // Lookup uses the CORS-enabled clearnet Set A over the Tor exit; broadcast
+  // stays on .onion and uses no-cors. This leaks lookup queries to an exit.
+  lookup: CLEARNET_NODE_SETS.lookup,
   broadcast: Object.freeze([
     Object.freeze({
       id: "ditatompel-stagenet-onion",

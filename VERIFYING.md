@@ -73,7 +73,7 @@ If you clone the repository to audit or rebuild the WASM signer from source:
 ```
 git clone https://github.com/expatri0tic/MoneroSouk.git
 cd MoneroSouk
-git tag -v v0.1.0-alpha.1
+git tag -v v0.1.0-beta.1
 ```
 
 Confirm `Good signature` from `4A72 3993 EA02 5855 E799 A0C1 CF39 A7C1 D2E1 C8EC` before building.

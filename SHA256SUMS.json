@@ -15,7 +15,7 @@
     "lib/ed25519.mjs": "41477e04bd48cf8527b042b26a99df82520b9d4555bee9e6f14689dba86582e3",
     "lib/monero_scan.mjs": "c906e27baff6070e165131950699f5474411b73f2604dbd58316fb05fc11e316",
     "lib/nip44.mjs": "948858860879c8d43aad9f183f9e5a6f897877e965a75b2d5d82d691acf38ec2",
-    "lib/node_pools.mjs": "159970189b1bcff3e77021073a86a763a966451f6bb30acee9836b03500c07ca",
+    "lib/node_pools.mjs": "a5e4e9e3a2fbc634737fabf73c8446af613c209895bcc2feecc218c88c57cecd",
     "lib/nostr_client.mjs": "a4f8aed0e4ada00fe77204c480def114ba2091aedd2461169de6c13f13e3bd08",
     "lib/nostr_transport.mjs": "5ddf80748d773d4ae6bb90f621e0dc68c31171b962ea0eb5b0b8574a582befb4",
     "lib/protocol.mjs": "dc8660ec038d0f545b97114aa1d86ddfa44f7c6819cb239785223b41e7754506",

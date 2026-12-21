@@ -10,7 +10,7 @@
 
 ---
 
-> **ALPHA / STAGENET PREVIEW:** MoneroSouk is early open-source software under active development and has **not** received an independent security audit. **Do not use with mainnet XMR.** Verify all release artifacts with GPG ([`VERIFYING.md`](VERIFYING.md)) before running.
+> **BETA / STAGENET PREVIEW:** MoneroSouk is early open-source software under active development and has **not** received an independent security audit. **Do not use with mainnet XMR.** Verify all release artifacts with GPG ([`VERIFYING.md`](VERIFYING.md)) before running.
 
 ## Why MoneroSouk?
 
@@ -22,7 +22,7 @@ Custodial P2P markets become honeypots and shut down under pressure. Desktop-onl
 - **Zero-Backend Nostr Transport:** Signed offers, NIP-59 gift-wrapped envelopes, and NIP-44 v2 encrypted trade rooms move across interchangeable Nostr relays. Nothing to seize, no email/KYC database, and ephemeral per-trade identities by default.
 - **Pluggable Arbiters, Offline on Happy Path:** Buyer and Seller co-sign normal releases directly (2-of-3). The chosen arbiter stays offline unless a dispute or timeout refund is opened. *(Trust model note: any 2-of-3 quorum holds full spend power by design; keeping the arbiter dispute-only is protocol policy backed by pinned arbiter profiles, not cryptographic magic.)*
 - **Remote-Node Privacy Guardrails:** Single-shot fail-closed `get_outs` decoy selection matching [`monerostar/monero-decoy-vectors`](https://github.com/monerostar/monero-decoy-vectors) 8/8 with zero retry fingerprinting.
-- **Zero Dependencies in Client:** 0 `npm` runtime/dev dependencies, strict CSP, crash-safe IndexedDB round checkpoints, and localized strings (`en`, `es`, `id`, `pt`, `sw`, `th`).
+- **Zero Dependencies in Client:** 0 `npm` runtime/dev dependencies, strict CSP, crash-safe IndexedDB round checkpoints, localized strings (`en`, `es`, `id`, `pt`, `sw`, `th`), and about **243 KB gzipped** for the full client bundle including the WASM signer.
 
 ## Current Status & Live Receipts
 
@@ -34,6 +34,17 @@ Custodial P2P markets become honeypots and shut down under pressure. Desktop-onl
 | **Live Nostr Relay Transport (`kind 1059`)** | Implemented (PR2 core) | Native WebSocket relay client, kind 30078 offers/arbiter profiles, NIP-44 v2 pairwise rooms, per-recipient R2 split; 3-client WebSocket ceremony test passes |
 | **Browser Chain Scan + Broadcast** | Implemented (PR2 core) | Curated disjoint community stagenet pools (`node_pools.mjs`), view+spend output scan (`monero_scan.mjs`), single-shot sorted `/get_outs` with >=2 Set A agreement (`chain_sync.mjs`), Set B `/send_raw_transaction` + Set A `/get_transactions` verification; 0/10 to 10/10 conf stages |
 | **Tor `.onion` + Reproducible Android APK** | Planned (Beta) | `.onion` mirror + GPG-signed APK for Obtainium, Zapstore, and F-Droid |
+| **Milestone 3 / Beta** | In progress | Live offer book UI, volunteer arbiter onboarding, NIP-58 Silver/Gold medals, and 90-day maintainer-arbiter sunset |
+
+## Beta Status & Volunteer Arbiters
+
+MoneroSouk is in **stagenet beta**. During initial beta, **`expatri0tic` is the bootstrap Slot #3 arbiter**. Release/code authority and Slot #3 dispute authority are concentrated in one person; Slot #3 alone is 1-of-3 and cannot spend without a second key.
+
+- **Beta exit gate:** at least 3 independent volunteer arbiters active; the maintainer steps down from the default arbiter list within **90 days of beta launch**.
+- **Volunteers wanted:** no server, Docker stack, or personal Monero node required. The target onboarding flow requires a persistent Nostr identity, verifiable beta-era participation, and WoT credentials meeting the minimum threshold or a signed vouch from an existing arbiter/maintainer.
+- Until the one-screen onboarding flow lands, volunteer through the project issue tracker or reply to the maintainer's Nostr call for arbiters.
+
+See [`SECURITY.md`](SECURITY.md) for the arbiter trust model and [`VERIFYING.md`](VERIFYING.md) for GPG verification steps (`4A72 3993 EA02 5855 E799 A0C1 CF39 A7C1 D2E1 C8EC`).
 
 ## Security Tiers
 

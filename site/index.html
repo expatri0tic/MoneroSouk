@@ -35,6 +35,7 @@
     <a href="#what">What it is</a>
     <a href="#how">How it works</a>
     <a href="#security">Security</a>
+    <a href="#arbiters">Arbiters</a>
     <a href="#download">Download</a>
     <a href="verify.html">Verify</a>
     <a href="https://github.com/expatri0tic/MoneroSouk">GitHub</a>
@@ -68,7 +69,7 @@
       </div>
       <div class="card">
         <h3>Built for slow and hostile networks</h3>
-        <p>Total client bundle is about <strong>241 KB gzipped</strong> including the WASM signer, which is fetched at boot today; lazy-loading the signer to cut first paint is on the roadmap. Crash-safe local trade checkpoints keep a killed mobile tab from derailing a swap.</p>
+        <p>Total client bundle is about <strong>243 KB gzipped</strong> including the WASM signer, which is fetched at boot today; lazy-loading the signer to cut first paint is on the roadmap. Crash-safe local trade checkpoints keep a killed mobile tab from derailing a swap.</p>
       </div>
       <div class="card">
         <h3>0.50% taker-pays protocol fee</h3>
@@ -86,7 +87,7 @@
       <li><strong>Send fiat peer-to-peer.</strong> Payment details travel strictly over end-to-end encrypted trade chat. Fiat moves directly between buyer and seller outside the app.</li>
       <li><strong>Release directly to the buyer.</strong> Once fiat clears, Buyer and Seller co-sign the release transaction straight to the buyer's wallet. The arbiter stays offline unless a dispute or timeout refund is opened.</li>
     </ol>
-    <p class="note">Note: this is the target design. The current preview runs trade rooms on a local test relay; live Nostr relay transport is the next milestone. See status in the <a href="#download">download section</a>.</p>
+    <p class="note">Current stagenet beta: live Nostr relay transport, kind 30078 offers, and stagenet chain sync are implemented. Mainnet trading is not enabled; wait for a signed beta release and audit.</p>
   </section>
 
   <section id="security">
@@ -112,13 +113,23 @@
     </div>
   </section>
 
+  <section id="arbiters">
+    <h2 class="section-title">Arbiters wanted — beta bootstrap disclosure</h2>
+    <p class="lead">During initial beta, <strong>expatri0tic is the bootstrap Slot #3 arbiter</strong>. Release/code authority and Slot #3 dispute authority sit with one person; Slot #3 alone is 1-of-3 and cannot spend without a second key.</p>
+    <div class="card warn">
+      <p>We are looking for independent volunteer arbiters. No server, Docker stack, or personal Monero node is required. Target onboarding requires a persistent Nostr identity, verifiable beta-era participation, and WoT credentials meeting the minimum threshold or a signed vouch from an existing arbiter or maintainer.</p>
+      <p><strong>Beta exit gate:</strong> at least 3 independent volunteer arbiters active; the maintainer steps down from the default arbiter list within <strong>90 days of beta launch</strong>.</p>
+      <p>Until the one-screen onboarding flow lands, reply to the maintainer's Nostr call for arbiters or open a <a href="https://github.com/expatri0tic/MoneroSouk/issues">GitHub issue</a>.</p>
+    </div>
+  </section>
+
   <section id="download">
     <h2 class="section-title">Get MoneroSouk (Beta)</h2>
     <p class="lead">Choose the route that fits your threat model. Always verify signatures before installing.</p>
     <div class="grid-2">
       <div class="card">
         <h3>Web App (Clearnet PWA) <span class="tag now">now</span></h3>
-        <p><code>https://monerosouk.com/app/</code> — early preview. Stagenet and small tests only; no live mainnet trading until the live transport release.</p>
+        <p><code>https://monerosouk.com/app/</code> — early stagenet beta. Small tests only; mainnet trading is not enabled until a signed beta release and audit.</p>
         <p><a href="./app/">Open the app →</a></p>
       </div>
       <div class="card">

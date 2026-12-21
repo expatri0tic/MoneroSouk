@@ -898,8 +898,12 @@ test("15: curated stagenet pools are disjoint, community-only, and USDT rails ar
     assert.equal(n.noCorsBroadcast, true);
     assert.equal(lookupOps.has(n.operator), false, "Set B must not share a Set A operator");
   }
-  for (const set of [TOR_NODE_SETS.lookup, TOR_NODE_SETS.broadcast]) {
-    for (const n of set) assert.match(n.url, /^http:\/\/[a-z2-7]+\.onion:\d+$/);
+  for (const n of TOR_NODE_SETS.lookup) {
+    assert.match(n.url, /^https:\/\//);
+    assert.equal(n.cors, true, "Tor lookup requires readable CORS headers");
+  }
+  for (const n of TOR_NODE_SETS.broadcast) {
+    assert.match(n.url, /^http:\/\/[a-z2-7]+\.onion:\d+$/);
   }
   assert.equal(nodeSetsForHost("monerosouk.com"), CLEARNET_NODE_SETS);
   assert.equal(nodeSetsForHost("abc.onion"), TOR_NODE_SETS);
