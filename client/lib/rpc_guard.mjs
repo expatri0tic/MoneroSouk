@@ -1,6 +1,5 @@
-// Hostile-Node Monero RPC Guard
-// 1. Node Set A (decoy sampling & multi-node final ring agreement) vs. Node Set B (tx broadcast)
-// 2. Single-shot, fail-closed get_outs batch builder & response validator (0 retries on faulty node)
+// Hostile-node Monero RPC guard: Set A lookup/verification vs Set B broadcast.
+// Single-shot get_outs builder and validator; zero retries on a faulty node.
 
 export const RING_SIZE = 16;
 export const CANDIDATES_PER_INPUT = 75;
@@ -20,10 +19,8 @@ export function assertDisjointNodeSets(sampleNodesA = [], broadcastNodesB = []) 
   return true;
 }
 
-/**
- * Mixes the real spent output index into the deduplicated candidate draw and sorts ascending
- * BEFORE sending get_outs so the remote node never observes draw order or pass-2 elimination.
- */
+// Mix real index into deduplicated candidates and sort before get_outs,
+// so remote nodes never observe draw order or pass-2 elimination.
 export function buildSortedSingleShotGetOutsBatch({ realOutputIndex, candidateIndices }) {
   const real = Number(realOutputIndex);
   if (!Number.isInteger(real) || real < 0) throw new Error("INVALID_REAL_OUTPUT_INDEX");
@@ -45,11 +42,7 @@ function isValidHex32Point(hexStr) {
   return typeof hexStr === "string" && /^[0-9a-fA-F]{64}$/.test(hexStr) && !/^0{64}$/.test(hexStr);
 }
 
-/**
- * Fail-closed validator for a single remote monerod get_outs response.
- * Any empty array, length mismatch, missing real output, locked real output, or malformed key/mask
- * immediately throws so the caller disconnects and switches nodes with ZERO retries on that node.
- */
+// Fail-closed get_outs validator; malformed or locked entries throw immediately.
 export function validateSingleShotGetOutsResponse({ requestedIndices, realOutputIndex, rpcOuts }) {
   if (!Array.isArray(rpcOuts) || rpcOuts.length === 0) {
     throw new Error("RPC_ABORT_EMPTY_GET_OUTS: Disconnect from faulty node (0 retries).");
@@ -84,9 +77,7 @@ export function validateSingleShotGetOutsResponse({ requestedIndices, realOutput
   return validUnlocked;
 }
 
-/**
- * Requires >= 2 independent Sample Set A nodes to return identical keys & commitments for the final 16-member ring.
- */
+// At least two Set A nodes must agree on the final 16-member ring.
 export function verifyMultiNodeRingAgreement(ringSnapshotsPerNode) {
   if (!Array.isArray(ringSnapshotsPerNode) || ringSnapshotsPerNode.length < 2) {
     throw new Error("RING_QUORUM_REQUIRED: At least 2 independent Sample Set A nodes must verify ring.");

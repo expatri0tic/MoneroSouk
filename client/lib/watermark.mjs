@@ -1,13 +1,23 @@
-// Trade-reference receipt overlay for dispute evidence.
-// Stamps "MoneroSouk | <TRADE_ID> | <UTC_DATE>" as a trade marker; it does
-// not prove when the receipt was photographed or prevent reuse. For paper
-// receipts, use a receiver-chosen physical code.
+// Trade-reference receipt overlay for dispute evidence; not proof of timing or reuse resistance.
 
-export function formatWatermarkText(tradeId, isoDate = new Date().toISOString().slice(0, 19) + "Z") {
-  return `MoneroSouk | ${tradeId} | ${isoDate}`;
+export function formatWatermarkText(
+  tradeId,
+  isoDateOrOptions = new Date().toISOString().slice(0, 19) + "Z",
+  verificationCodeArg = null
+) {
+  let isoDate = isoDateOrOptions;
+  let verificationCode = verificationCodeArg;
+  if (isoDateOrOptions && typeof isoDateOrOptions === "object") {
+    isoDate = isoDateOrOptions.isoDate || new Date().toISOString().slice(0, 19) + "Z";
+    verificationCode = isoDateOrOptions.verificationCode || null;
+  }
+  const base = `MoneroSouk | ${tradeId} | ${isoDate}`;
+  return verificationCode ? `${base} | CODE ${verificationCode}` : base;
 }
 
-export async function watermarkAndCompressReceiptImage(fileBlob, tradeId, maxEdgePx = 960) {
+export async function watermarkAndCompressReceiptImage(fileBlob, tradeId, options = {}) {
+  const maxEdgePx = typeof options === "number" ? options : Number(options.maxEdgePx || 960);
+  const verificationCode = options && typeof options === "object" ? options.verificationCode || null : null;
   if (typeof document === "undefined") {
     throw new Error("CANVAS_BROWSER_ONLY");
   }
@@ -22,7 +32,10 @@ export async function watermarkAndCompressReceiptImage(fileBlob, tradeId, maxEdg
   const ctx = canvas.getContext("2d");
   ctx.drawImage(bmp, 0, 0, w, h);
 
-  const stamp = formatWatermarkText(tradeId);
+  const stamp = formatWatermarkText(tradeId, {
+    isoDate: new Date().toISOString().slice(0, 19) + "Z",
+    verificationCode
+  });
   ctx.save();
   ctx.translate(w / 2, h / 2);
   ctx.rotate(-Math.PI / 6);

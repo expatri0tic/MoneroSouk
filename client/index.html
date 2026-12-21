@@ -78,7 +78,7 @@
 
       <button id="btn-start" class="btn-primary" type="button">Start 2-of-3 Escrow</button>
       <button id="btn-refresh-offers" class="btn-ghost small" type="button">Refresh Offers (Nostr, EOSE-close)</button>
-      <pre id="offer-list" class="summary mono"></pre>
+      <div id="offer-list" class="summary" aria-live="polite"></div>
     </section>
 
     <!-- SCREEN 2: CRASH-RESUMABLE 2-OF-3 TRADE ROOM -->
@@ -87,15 +87,19 @@
       <pre id="room-summary" class="summary mono"></pre>
       <pre id="room-payout" class="summary mono"></pre>
       <pre id="room-ceremony" class="summary mono"></pre>
+      <div id="room-verify" class="summary mono hidden"></div>
       <div id="room-pay" class="paybox hidden"></div>
 
       <label id="wrap-receipt" class="fld hidden">Trade-Reference Receipt Overlay (&lt;80 KB)
         <input id="inp-receipt" type="file" accept="image/*" />
+        <input id="inp-verify-code" type="text" placeholder="Receiver fiat code (optional)" spellcheck="false" />
         <small id="out-watermark" class="sub mono"></small>
       </label>
+      <button id="btn-receipt-code" class="btn-ghost small hidden" type="button">Generate Receiver Fiat Code</button>
 
       <button id="btn-conf" class="btn-primary" type="button">1. Verify 10/10 Deposit Confs</button>
       <button id="btn-paid" class="btn-primary hidden" type="button">2. I Have Paid (Lock Cancel)</button>
+      <button id="btn-dispute" class="btn-ghost hidden" type="button">Open Dispute (Arbiter 0.50%)</button>
       <button id="btn-release" class="btn-primary hidden" type="button">3. Co-Sign 2-of-3 Release</button>
       <button id="btn-close-room" class="btn-ghost" type="button">Close / New Trade</button>
     </section>
@@ -134,7 +138,25 @@
           <input id="mk-floor" type="number" placeholder="Optional" />
         </label>
       </div>
+      <div class="row2">
+        <label class="fld">Min Amount (fiat)
+          <input id="mk-min" type="number" value="100" min="0" step="any" />
+        </label>
+        <label class="fld">Max Amount (fiat)
+          <input id="mk-max" type="number" value="5000" min="0" step="any" />
+        </label>
+      </div>
       <button id="btn-publish" class="btn-primary" type="button">Publish Offer (0 XMR Locked)</button>
+      <pre id="out-offer-status" class="summary mono"></pre>
+
+      <h3>Volunteer Arbiter Onboarding</h3>
+      <p class="sub">One screen: persistent Nostr identity, beta-era trades, and a vouch/WoT check. Onboarding data here is a local checklist; issuers verify vouches separately.</p>
+      <div id="ob-summary" class="summary mono"></div>
+      <label class="fld">Stagenet Arbiter Fee Address (0.50% dispute payout)
+        <input id="ob-fee-address" type="text" placeholder="5... stagenet address" spellcheck="false" />
+      </label>
+      <button id="btn-arbiter-profile" class="btn-ghost" type="button">Publish Volunteer Arbiter Profile (kind 30078)</button>
+      <pre id="out-arbiter-profile" class="summary mono"></pre>
     </section>
 
     <!-- GEAR ICON: ADVANCED SETTINGS -->
@@ -167,6 +189,7 @@
       <div class="summary mono">
         <div><span>Protocol Fee (taker pays, 0% maker)</span><strong>0.50% (50 bps)</strong></div>
         <div><span>Stagenet Fee Address</span><strong style="word-break:break-all">54SYHiF6rYd6ZxrxBFzobgXRVWeMvwCXvdPREvGNb6X5N5LrYdBM2mSJhzPo9SR2VzXPJPRv1wBsu8AbZFAfc8wQNqC78Et</strong></div>
+        <div><span>Nostr Identity (persistent)</span><strong id="out-identity" style="word-break:break-all">loading...</strong></div>
         <div><span>Payment Proof Verifier</span><strong>https://localmonero.co/blocks</strong></div>
         <div><span>Signer (monero_2of3.wasm)</span><strong id="out-wasm">loading...</strong></div>
       </div>
