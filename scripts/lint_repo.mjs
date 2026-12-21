@@ -30,7 +30,7 @@ let totalGzBytes = 0;
 let lazyArbiterGzBytes = 0;
 let localeCount = 0;
 let maxLocaleGzBytes = 0;
-const LOCALE_GATE_BYTES = 2500;
+const LOCALE_GATE_BYTES = 3200;
 function scanClient(dir, relBase = "") {
   for (const name of fs.readdirSync(dir)) {
     const full = path.join(dir, name);

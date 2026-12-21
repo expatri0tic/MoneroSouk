@@ -146,7 +146,11 @@ import {
   buildNostrConnectUri,
   decodeNpub,
   startNip46Pairing,
-  NIP46_CONNECT_TIMEOUT
+  NIP46_CONNECT_TIMEOUT,
+  saveNip46Session,
+  loadNip46Session,
+  clearNip46Session,
+  restoreNip46Signer
 } from "../client/lib/arbiter_auth.mjs";
 import {
   OWNER_NPUB,
@@ -1528,9 +1532,9 @@ test("21: all 29 currencies, 26 locale files, RTL helper and warning-gate onion 
   assert.equal(fakeDoc.documentElement.dir, "ltr");
 });
 
-test("22: service worker v2.0.16 lazy-loads non-English locales", () => {
+test("22: service worker v2.0.17 lazy-loads non-English locales", () => {
   const sw = fs.readFileSync(path.join(ROOT, "client/sw.js"), "utf8");
-  assert.ok(sw.includes('const CACHE = "monerosouk-v2.0.16";'));
+  assert.ok(sw.includes('const CACHE = "monerosouk-v2.0.17";'));
   assert.ok(sw.includes('"./i18n/en.json"'));
   assert.ok(sw.includes('"./lib/rtl.mjs"'));
   for (const locale of ["zh", "hi", "ar", "fr", "bn", "ur", "ru", "de", "ja", "pcm", "vi", "tl", "es", "pt", "id", "sw", "th"]) {
@@ -1641,7 +1645,7 @@ test("24: NIP-07 and NIP-46 mock adapters, mainnet profile publish, NIP-58 owner
     languages: ["en", "es"],
     timezone: "UTC+7",
     hours: "09:00 to 22:00",
-    proofLinks: { stackerNews: "https://stacker.news/alice", github: "https://github.com/alice", moneroResearchLab: "", site: "" },
+    proofLinks: { stasherNews: "https://stasher.news/alice", github: "https://github.com/alice", moneroResearchLab: "", site: "" },
     pgpFingerprint: "ABCD EF01",
     pgpProofUrl: "https://example.org/pgp",
     status: "active"
@@ -1990,6 +1994,20 @@ test("29: Amber nostrconnect uses separate remote signer pubkey and resumes visi
   assert.ok(statuses.includes("fetching"));
   assert.ok(statuses.includes("connected"));
   assert.ok(seenUri.length >= 1);
+  const mem = new Map();
+  globalThis.localStorage = { getItem: (k) => (mem.has(k) ? mem.get(k) : null), setItem: (k, v) => mem.set(k, String(v)), removeItem: (k) => mem.delete(k) };
+  assert.equal(saveNip46Session({ clientPrivkey: pair.clientPrivkey, remoteSignerPubkey: adapter.remotePubkey, userPubkey: adapter.pubkey, relays: ["wss://relay.example"] }), true);
+  const saved = loadNip46Session();
+  assert.equal(saved.clientPrivkey, pair.clientPrivkey);
+  assert.equal(saved.remoteSignerPubkey, remoteSignerPub);
+  assert.equal(saved.userPubkey, userPub);
+  const restored = await restoreNip46Signer({ session: saved, signer, relayClient: mockRelay });
+  assert.equal(restored.pubkey, userPub);
+  assert.equal(restored.remotePubkey, remoteSignerPub);
+  await restored.close();
+  clearNip46Session();
+  assert.equal(loadNip46Session(), null);
+  delete globalThis.localStorage;
   await adapter.close();
 });
 
@@ -2015,10 +2033,14 @@ test("31: Tor defaults, onion mode sync, favicon and early-boot guards", () => {
     "wss://relay.damus.io",
     "wss://nos.lol",
     "wss://relay.primal.net",
-    "wss://nostr.mom"
+    "wss://nostr.mom",
+    "wss://nostr.bitcoiner.social",
+    "wss://relay.snort.social"
   ]);
   const index = fs.readFileSync(path.join(ROOT, "client/index.html"), "utf8");
-  assert.ok(index.includes('rel="icon" type="image/svg+xml" href="./favicon.svg"'));
+  assert.ok(index.includes('href="../assets/favicon.png"'));
+  assert.ok(index.includes('href="../assets/emblem-192.png"'));
+  assert.equal(index.includes("favicon.svg"), false);
   assert.equal(index.includes('style="word-break'), false);
   assert.ok(index.includes('class="break-all"'));
   const app = fs.readFileSync(path.join(ROOT, "client/app.js"), "utf8");
@@ -2028,6 +2050,10 @@ test("31: Tor defaults, onion mode sync, favicon and early-boot guards", () => {
   assert.ok(app.includes("function lsSet("));
   for (const page of ["site/index.html", "site/arbitrate.html", "site/verify.html"]) {
     const html = fs.readFileSync(path.join(ROOT, page), "utf8");
-    assert.ok(html.includes('rel="icon" type="image/svg+xml" href="assets/favicon.svg"'), `${page} favicon`);
+    assert.ok(html.includes('href="assets/favicon.png"'), `${page} favicon`);
+    assert.ok(html.includes('href="assets/emblem-192.png"'), `${page} 192 icon`);
+    assert.equal(html.includes("favicon.svg"), false, `${page} generic icon`);
   }
+  const home = fs.readFileSync(path.join(ROOT, "site/index.html"), "utf8");
+  assert.equal(/the simple way|extra protection/i.test(home), false, "redundant safety cards removed");
 });

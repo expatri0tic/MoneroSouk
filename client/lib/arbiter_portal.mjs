@@ -20,7 +20,11 @@ import {
   connectNip46Bunker,
   startNip46Pairing,
   generateArbiterKeyfile,
-  decodeNpub
+  decodeNpub,
+  saveNip46Session,
+  loadNip46Session,
+  clearNip46Session,
+  restoreNip46Signer
 } from "./arbiter_auth.mjs";
 import { qrSvgElement } from "./arbiter_qr.mjs";
 
@@ -39,7 +43,7 @@ export const OWNER_PUBKEY = BOOTSTRAP_OWNER_PUBKEY;
 export const APPLICATION_STORAGE_KEY = "monerosouk_arbiter_application";
 export const APPLICATION_FORMAT = "monerosouk-arbiter-application-v1";
 
-const PROOF_KEYS = ["stackerNews", "moneroResearchLab", "github", "site"];
+const PROOF_KEYS = ["stasherNews", "moneroResearchLab", "github", "site"];
 const MAX_NOTE = 160;
 
 function cleanString(value, max = MAX_NOTE) {
@@ -110,7 +114,7 @@ export function buildMainnetArbiterProfileTemplate({
     ["lang", langs.join(",")],
     ["tz", body.timezone],
     ["hours", body.hours],
-    ["stacker_news", proofs.stackerNews],
+    ["stasher_news", proofs.stasherNews],
     ["mrl_lounge", proofs.moneroResearchLab],
     ["github", proofs.github],
     ["site", proofs.site],
@@ -279,6 +283,15 @@ async function setSigner(ctx, signer) {
   portalState.activePubkeys = [];
   portalState.deskOpen = false;
   portalState.notice = tr("arbiter_connected", "Connected");
+  if (signer.mode === "nip46" && signer.clientPrivkey && signer.remotePubkey) {
+    const relays = typeof ctx.relays === "function" ? ctx.relays() : (ctx.relays || []);
+    saveNip46Session({
+      clientPrivkey: signer.clientPrivkey,
+      remoteSignerPubkey: signer.remotePubkey,
+      userPubkey: signer.pubkey,
+      relays
+    });
+  }
   if (signer.pubkey === OWNER_PUBKEY) {
     void loadOwnerData(ctx);
   }
@@ -295,36 +308,36 @@ function profileForm(ctx) {
   const makeInput = (value, placeholder = "", id = null, type = "text") => el("input", {
     id, type, dir: "ltr", value: value ?? "", placeholder, spellcheck: "false"
   });
-  const handle = makeInput(p.handle || "", "Public handle", "arbiter-handle");
-  const address = makeInput(p.moneroAddress || "", "Mainnet Monero 4... or 8...", "arbiter-address");
+  const handle = makeInput(p.handle || "", tr("arbiter_handle_ph", "Public handle"), "arbiter-handle");
+  const address = makeInput(p.moneroAddress || "", tr("arbiter_address_ph", "Mainnet Monero 4... or 8..."), "arbiter-address");
   const languages = makeInput((p.languages || []).join(", "), "en, es, hi", "arbiter-languages");
-  const timezone = makeInput(p.timezone || "", "UTC+7", "arbiter-timezone");
-  const hours = makeInput(p.hours || "", "09:00 to 22:00 local", "arbiter-hours");
+  const timezone = makeInput(p.timezone || "", tr("arbiter_timezone_ph", "UTC+7"), "arbiter-timezone");
+  const hours = makeInput(p.hours || "", tr("arbiter_hours_ph", "09:00 to 22:00 local"), "arbiter-hours");
   const status = el("select", { id: "arbiter-status" },
-    el("option", { value: "active", selected: (p.status || "active") === "active" }, "active"),
-    el("option", { value: "paused", selected: p.status === "paused" }, "paused")
+    el("option", { value: "active", selected: (p.status || "active") === "active" }, tr("arbiter_status_active", "active")),
+    el("option", { value: "paused", selected: p.status === "paused" }, tr("arbiter_status_paused", "paused"))
   );
   const proofs = p.proofLinks || {};
-  const stacker = makeInput(proofs.stackerNews || "", "https://stacker.news/...", "arbiter-stacker");
-  const mrl = makeInput(proofs.moneroResearchLab || "", "https://...", "arbiter-mrl");
-  const github = makeInput(proofs.github || "", "https://github.com/...", "arbiter-github");
-  const site = makeInput(proofs.site || "", "https://...", "arbiter-site");
-  const pgp = makeInput(p.pgpFingerprint || "", "PGP fingerprint", "arbiter-pgp");
-  const pgpProof = makeInput(p.pgpProofUrl || "", "PGP proof URL", "arbiter-pgp-proof");
+  const stasher = makeInput(proofs.stasherNews || proofs.stackerNews || "", tr("arbiter_stasher_ph", "https://stasher.news/..."), "arbiter-stasher");
+  const mrl = makeInput(proofs.moneroResearchLab || "", tr("arbiter_url_ph", "https://..."), "arbiter-mrl");
+  const github = makeInput(proofs.github || "", tr("arbiter_url_ph", "https://..."), "arbiter-github");
+  const site = makeInput(proofs.site || "", tr("arbiter_url_ph", "https://..."), "arbiter-site");
+  const pgp = makeInput(p.pgpFingerprint || "", tr("arbiter_pgp_ph", "PGP fingerprint"), "arbiter-pgp");
+  const pgpProof = makeInput(p.pgpProofUrl || "", tr("arbiter_pgp_proof_ph", "PGP proof URL"), "arbiter-pgp-proof");
   const form = el("div", { class: "portal-form" },
     el("h3", {}, tr("arbiter_profile", "Arbiter Profile")),
     field(tr("arbiter_handle", "Display handle"), handle),
     field(tr("arbiter_address", "Mainnet Monero receive address"), address),
-    field("Spoken languages", languages),
-    field("Timezone", timezone),
-    field("Hours", hours),
-    field("Status", status),
-    field("Stacker News", stacker),
-    field("Monero Research Lab / Lounge", mrl),
-    field("GitHub", github),
-    field("Personal site", site),
-    field("PGP fingerprint", pgp),
-    field("PGP proof URL", pgpProof),
+    field(tr("arbiter_languages", "Spoken languages"), languages),
+    field(tr("arbiter_timezone", "Timezone"), timezone),
+    field(tr("arbiter_hours", "Hours"), hours),
+    field(tr("arbiter_status", "Status"), status),
+    field(tr("arbiter_stasher", "Stasher News"), stasher),
+    field(tr("arbiter_mrl", "Monero Research Lab / Lounge"), mrl),
+    field(tr("arbiter_github", "GitHub"), github),
+    field(tr("arbiter_site", "Personal site"), site),
+    field(tr("arbiter_pgp", "PGP fingerprint"), pgp),
+    field(tr("arbiter_pgp_proof", "PGP proof URL"), pgpProof),
     el("button", {
       class: "btn-primary",
       type: "button",
@@ -343,7 +356,7 @@ function profileForm(ctx) {
                 timezone: timezone.value,
                 hours: hours.value,
                 proofLinks: {
-                  stackerNews: stacker.value.trim(),
+                  stasherNews: stasher.value.trim(),
                   moneroResearchLab: mrl.value.trim(),
                   github: github.value.trim(),
                   site: site.value.trim()
@@ -363,7 +376,7 @@ function profileForm(ctx) {
         }
       }
     }, tr("arbiter_profile_publish", "Publish Mainnet Arbiter Profile")),
-    el("div", { class: "sub mono", dir: "ltr", text: `Profile ID: ${portalState.profile?.id || "pending"}` })
+    el("div", { class: "sub mono", dir: "ltr", text: `${tr("arbiter_profile_id", "Profile ID")}: ${portalState.profile?.id || tr("arbiter_pending", "pending")}` })
   );
   return form;
 }
@@ -422,7 +435,7 @@ async function loadOwnerData(ctx) {
 
 function ownerPanel(ctx) {
   if (!portalState.signer || portalState.signer.pubkey !== OWNER_PUBKEY) return null;
-  const paste = el("textarea", { id: "owner-application-paste", rows: 4, dir: "ltr", placeholder: "Paste application JSON packet" });
+  const paste = el("textarea", { id: "owner-application-paste", rows: 4, dir: "ltr", placeholder: tr("arbiter_paste_ph", "Paste application JSON packet") });
   const rows = (portalState.ownerApps || []).map(({ packet }) => {
     const approved = portalState.activePubkeys.includes(packet.applicantPubkey);
     return el("div", { class: "portal-app" },
@@ -472,8 +485,8 @@ function ownerPanel(ctx) {
   });
   return el("div", { class: "card" },
     el("h3", {}, tr("arbiter_owner", "Owner Vetting Panel")),
-    el("p", { class: "sub", text: "Incoming encrypted applications (kind 1059). Approve publishes kind 8 award and kind 30008 active arbiter list." }),
-    el("div", { class: "sub mono", text: `Active arbiters: ${(portalState.activePubkeys || []).length}` }),
+    el("p", { class: "sub", text: tr("arbiter_owner_desc", "Incoming encrypted applications (kind 1059). Approve publishes kind 8 award and kind 30008 active arbiter list.") }),
+    el("div", { class: "sub mono", text: `${tr("arbiter_active_arbiters", "Active arbiters")}: ${(portalState.activePubkeys || []).length}` }),
     el("div", {}, ...rows),
     field(tr("arbiter_paste_packet", "Paste Application Packet"), paste),
     el("button", {
@@ -493,12 +506,12 @@ function ownerPanel(ctx) {
 function applyPanel(ctx) {
   let saved = "";
   try { saved = (typeof localStorage !== "undefined" && localStorage.getItem(APPLICATION_STORAGE_KEY)) || ""; } catch (_) {}
-  const textarea = el("textarea", { id: "arbiter-apply-packet", rows: 6, dir: "ltr", placeholder: "Application packet JSON" });
+  const textarea = el("textarea", { id: "arbiter-apply-packet", rows: 6, dir: "ltr", placeholder: tr("arbiter_packet_ph", "Application packet JSON") });
   textarea.value = saved;
   return el("div", { class: "card" },
     el("h3", {}, tr("arbiter_send_application", "Send Encrypted Application")),
-    el("p", { class: "sub", text: "Dispatches the application as NIP-44 encrypted kind 1059 to expatri0tic's pubkey over Nostr relays." }),
-    field("Application packet", textarea),
+    el("p", { class: "sub", text: tr("arbiter_apply_desc", "Dispatches the application as NIP-44 encrypted kind 1059 to expatri0tic's pubkey over Nostr relays.") }),
+    field(tr("arbiter_packet_label", "Application packet"), textarea),
     el("button", {
       class: "btn-primary", type: "button",
       onclick: async () => {
@@ -523,7 +536,7 @@ function loginPanel(ctx) {
       : tr("arbiter_waiting", "Waiting for signer approval...");
     out.push(el("div", { class: "nudge", text: label }));
   }
-  out.push(el("p", { class: "sub", text: "Choose one self-custody signer. No account, password, or database is stored on a server." }));
+  out.push(el("p", { class: "sub", text: tr("arbiter_login_desc", "Choose one self-custody signer. No account, password, or database is stored on a server.") }));
   out.push(el("button", {
     class: "btn-primary", type: "button",
     onclick: async () => {
@@ -534,7 +547,7 @@ function loginPanel(ctx) {
     }
   }, tr("arbiter_login_nip07", "Login with NIP-07 Extension")));
   const bunker = el("input", { id: "arbiter-bunker-uri", dir: "ltr", placeholder: "bunker://<64-hex-pubkey>?relay=wss://..." });
-  out.push(field("Amber / NIP-46 Bunker URI", bunker));
+  out.push(field(tr("arbiter_bunker_label", "Amber / NIP-46 Bunker URI"), bunker));
   out.push(el("button", {
     class: "btn-ghost", type: "button",
     onclick: async () => {
@@ -611,9 +624,9 @@ function loginPanel(ctx) {
     ));
   }
   const keyFile = el("input", { id: "arbiter-keyfile-file", type: "file", accept: "application/json" });
-  const pass = el("input", { id: "arbiter-keyfile-pass", type: "password", dir: "ltr", placeholder: "Keyfile passphrase (min 8 chars)" });
-  out.push(field("Encrypted Keyfile JSON", keyFile));
-  out.push(field("Keyfile Passphrase", pass));
+  const pass = el("input", { id: "arbiter-keyfile-pass", type: "password", dir: "ltr", placeholder: tr("arbiter_keyfile_pass_ph", "Keyfile passphrase (min 8 chars)") });
+  out.push(field(tr("arbiter_keyfile_label", "Encrypted Keyfile JSON"), keyFile));
+  out.push(field(tr("arbiter_keyfile_pass_label", "Keyfile Passphrase"), pass));
   out.push(el("button", {
     class: "btn-ghost", type: "button",
     onclick: async () => {
@@ -657,6 +670,42 @@ function loginPanel(ctx) {
   return el("div", { class: "card" }, ...out);
 }
 
+let restoringSession = false;
+
+function disconnectPortal() {
+  clearNip46Session();
+  if (portalState.pairing && portalState.pairing.close) {
+    try { portalState.pairing.close(); } catch (_) {}
+  }
+  portalState.signer = null;
+  portalState.pairing = null;
+  portalState.pairUri = "";
+  portalState.pairStatus = "";
+  portalState.notice = "";
+  renderPortal();
+}
+
+async function tryRestoreNip46(ctx) {
+  if (portalState.signer || restoringSession) return;
+  const saved = loadNip46Session();
+  if (!saved) return;
+  restoringSession = true;
+  portalState.pairStatus = "fetching";
+  renderPortal();
+  try {
+    await ctx.ensureSigner();
+    const signer = await restoreNip46Signer({ session: saved, signer: ctx.signer });
+    portalState.pairStatus = "connected";
+    await setSigner(ctx, signer);
+  } catch (_) {
+    portalState.pairStatus = "";
+    portalState.notice = tr("arbiter_restore_failed", "Stored Amber session unavailable. Reconnect with QR or URI.");
+    renderPortal();
+  } finally {
+    restoringSession = false;
+  }
+}
+
 function renderPortal() {
   if (!portalRoot || !portalState || !portalCtx) return;
   portalRoot.textContent = "";
@@ -664,8 +713,8 @@ function renderPortal() {
   if (portalState.notice) parts.push(el("div", { class: "nudge", text: portalState.notice }));
   if (portalState.signer) {
     parts.push(el("div", { class: "summary mono", dir: "ltr" },
-      el("div", {}, el("span", {}, "Mode"), el("strong", { text: portalState.signer.mode })),
-      el("div", {}, el("span", {}, "Arbiter Pubkey"), el("strong", { dir: "ltr", text: portalState.signer.pubkey }))
+      el("div", {}, el("span", {}, tr("arbiter_mode", "Mode")), el("strong", { text: portalState.signer.mode })),
+      el("div", {}, el("span", {}, tr("arbiter_pubkey", "Arbiter Pubkey")), el("strong", { dir: "ltr", text: portalState.signer.pubkey }))
     ));
     parts.push(profileForm(portalCtx));
     const owner = ownerPanel(portalCtx);
@@ -676,7 +725,7 @@ function renderPortal() {
     }, portalState.deskOpen ? tr("arbiter_close_desk", "Close Arbiter Desk") : tr("arbiter_open_desk", "Open Arbiter Desk")));
     if (portalState.deskOpen) parts.push(el("div", { id: "arbiter-desk-host" }));
     parts.push(applyPanel(portalCtx));
-    parts.push(el("button", { class: "btn-ghost small", type: "button", onclick: () => { portalState.signer = null; portalState.notice = ""; renderPortal(); } }, tr("arbiter_disconnect", "Disconnect")));
+    parts.push(el("button", { class: "btn-ghost small", type: "button", onclick: disconnectPortal }, tr("arbiter_disconnect", "Disconnect")));
   } else {
     parts.push(loginPanel(portalCtx));
   }
@@ -705,5 +754,6 @@ export async function mountArbiterPortal(ctx) {
   if (!portalState) portalState = { signer: null, notice: "", profile: null, ownerApps: [], activePubkeys: [], pairUri: "", pairing: null, deskOpen: false };
   if (ctx.route) portalState.route = ctx.route;
   renderPortal();
+  void tryRestoreNip46(ctx);
   return { render: renderPortal };
 }

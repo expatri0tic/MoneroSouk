@@ -1,4 +1,3 @@
-// Live mainnet chain ops. Lookup Set A: get_outs + verification; broadcast Set B only.
 import {
   CANDIDATES_PER_INPUT,
   RING_SIZE,

@@ -331,7 +331,7 @@ export async function mountArbiterDesk({ root, authSigner, signerCall, relays = 
   const desk = {
     trades: new Map(),
     tickets: new Map(),
-    status: "Listening for encrypted trade invites and dispute tickets.",
+    status: deskTr("arbiter_desk_listening", "Listening for encrypted trade invites and dispute tickets."),
     destroy() {}
   };
   activeDesk = desk;
@@ -352,21 +352,21 @@ export async function mountArbiterDesk({ root, authSigner, signerCall, relays = 
               pubkey: authSigner.pubkey,
               records
             });
-            desk.status = `Encrypted backup exported (${records.length} trade records).`;
+            desk.status = `${deskTr("arbiter_desk_backup_exported", "Encrypted backup exported")} (${records.length})`;
             render();
           } catch (err) { desk.status = `Backup failed: ${String(err?.message || err)}`; render(); }
         }
       }, deskTr("arbiter_export_backup", "Export Encrypted Backup"))
     ));
     const tradeRows = [...desk.trades.values()].map((t) => el("div", { class: "portal-app" },
-      el("strong", { text: `Trade ${t.tradeId}` }),
+      el("strong", { text: `${deskTr("arbiter_desk_trade", "Trade")} ${t.tradeId}` }),
       el("span", { class: "sub mono", dir: "ltr", text: t.depositAddress || t.status }),
-      el("span", { class: "sub", text: t.keysHex ? "Slot #3 share stored encrypted in IndexedDB" : "DKG in progress" })
+      el("span", { class: "sub", text: t.keysHex ? deskTr("arbiter_desk_dkg_stored", "Slot #3 share stored encrypted in IndexedDB") : deskTr("arbiter_desk_dkg_progress", "DKG in progress") })
     ));
     if (tradeRows.length) root.append(el("div", {}, el("h4", {}, deskTr("arbiter_trades", "Arbiter Trades")), ...tradeRows));
     const ticketRows = [...desk.tickets.values()].map((ticket) => el("div", { class: "portal-app" },
-      el("strong", { text: `Dispute ${ticket.trade_id}` }),
-      el("span", { class: "sub", text: `Opened by role ${ticket.disputedByRole || "?"}` }),
+      el("strong", { text: `${deskTr("arbiter_desk_dispute", "Dispute")} ${ticket.trade_id}` }),
+      el("span", { class: "sub", text: `${deskTr("arbiter_desk_opened_by", "Opened by role")} ${ticket.disputedByRole || "?"}` }),
       el("span", { class: "sub mono", dir: "ltr", text: ticket.payoutRecipient || "" }),
       el("div", { class: "actions" },
         el("button", {
@@ -385,7 +385,7 @@ export async function mountArbiterDesk({ root, authSigner, signerCall, relays = 
   async function resolveTicket(ticket, side) {
     const trade = desk.trades.get(ticket.trade_id);
     if (!trade || !trade.ceremony.keysHex) {
-      desk.status = `Dispute ${ticket.trade_id}: no finalized DKG share on this desk.`;
+      desk.status = `${deskTr("arbiter_desk_no_share", "Dispute has no finalized DKG share on this desk")}: ${ticket.trade_id}`;
       render();
       return;
     }
@@ -402,7 +402,7 @@ export async function mountArbiterDesk({ root, authSigner, signerCall, relays = 
         inputsHex,
         ovkHex: "ab".repeat(32)
       });
-      desk.status = `${side === "buyer" ? "Release" : "Refund"} co-signed: ${res.txidHex.slice(0, 16)}...`;
+      desk.status = `${side === "buyer" ? deskTr("arbiter_release_buyer", "Release to Buyer") : deskTr("arbiter_refund_seller", "Refund to Seller")}: ${res.txidHex.slice(0, 16)}...`;
       render();
     } catch (err) {
       desk.status = `Co-sign failed: ${String(err?.message || err)}`;
@@ -413,7 +413,7 @@ export async function mountArbiterDesk({ root, authSigner, signerCall, relays = 
   async function handleInvite(msg, ev) {
     if (desk.trades.has(msg.trade_id)) return;
     if (msg.arbiterPubHex && msg.arbiterPubHex.toLowerCase() !== authSigner.pubkey.toLowerCase()) return;
-    const trade = { tradeId: msg.trade_id, initiator: ev.pubkey, status: "Running Slot #3 DKG" };
+    const trade = { tradeId: msg.trade_id, initiator: ev.pubkey, status: deskTr("arbiter_desk_running_dkg", "Running Slot #3 DKG") };
     desk.trades.set(msg.trade_id, trade);
     render();
     try {
@@ -457,12 +457,12 @@ export async function mountArbiterDesk({ root, authSigner, signerCall, relays = 
       trade.depositAddress = ceremony.depositAddress;
       trade.keysHex = ceremony.keysHex;
       await persistEncryptedShare(authSigner, ceremony, trade);
-      trade.status = "DKG finalized; share encrypted in IndexedDB";
-      desk.status = `Slot #3 DKG finalized for ${msg.trade_id}: ${ceremony.depositAddress}`;
+      trade.status = deskTr("arbiter_desk_dkg_stored", "Slot #3 share stored encrypted in IndexedDB");
+      desk.status = `${deskTr("arbiter_desk_finalized", "Slot #3 DKG finalized")}: ${ceremony.depositAddress}`;
       render();
     } catch (err) {
-      trade.status = `DKG failed: ${String(err?.message || err)}`;
-      desk.status = `Slot #3 DKG failed for ${msg.trade_id}: ${String(err?.message || err)}`;
+      trade.status = `${deskTr("arbiter_desk_failed", "DKG failed")}: ${String(err?.message || err)}`;
+      desk.status = `${deskTr("arbiter_desk_failed", "DKG failed")}: ${String(err?.message || err)}`;
       render();
     }
   }
@@ -476,7 +476,7 @@ export async function mountArbiterDesk({ root, authSigner, signerCall, relays = 
         void handleInvite(msg, ev);
       } else if (msg.type === "trade-dispute" || msg.format === DISPUTE_FORMAT) {
         desk.tickets.set(msg.trade_id, msg);
-        desk.status = `Dispute ticket received for ${msg.trade_id}`;
+        desk.status = `${deskTr("arbiter_desk_dispute_received", "Dispute ticket received")}: ${msg.trade_id}`;
         render();
       }
     } catch (_) {}

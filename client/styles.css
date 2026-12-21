@@ -20,6 +20,8 @@ body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Ro
 input, select, textarea { background: #0d1117; color: #f0f6fc; border: 1px solid #30363d; border-radius: 10px; padding: 10px; font-size: 14px; width: 100%; }
 .summary { background: #0d1117; border: 1px solid #21262d; border-radius: 12px; padding: 12px; display: flex; flex-direction: column; gap: 7px; font-size: 13px; margin: 0; }
 .summary > div { display: flex; justify-content: space-between; gap: 8px; }
+.summary > div > span { flex-shrink: 0; word-break: normal; }
+.summary > div > strong { min-width: 0; word-break: break-all; }
 .summary .total { border-block-start: 1px solid #21262d; padding-block-start: 7px; font-size: 15px; }
 .green { color: #3fb950; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; white-space: pre-wrap; word-break: break-all; direction: ltr; unicode-bidi: isolate; }

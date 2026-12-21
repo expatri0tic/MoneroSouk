@@ -1,4 +1,3 @@
-// Zero-dependency mobile controller: strict textContent, IndexedDB-resumable.
 import {
   PICONERO,
   fmtXmr12,

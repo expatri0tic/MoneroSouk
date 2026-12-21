@@ -42,7 +42,7 @@ Custodial P2P markets become honeypots and shut down under pressure. Desktop-onl
 MoneroSouk is in **Mainnet Beta** (`v0.2.0-beta.2`), unaudited and capped at **1 XMR per trade**. During initial beta, **`expatri0tic` is the bootstrap Slot #3 arbiter**. Release/code authority and Slot #3 dispute authority are concentrated in one person; Slot #3 alone is 1-of-3 and cannot spend without a second key. The live Arbiter Portal and remote Slot #3 desk run at `/app/#arbiter`.
 
 - **Beta exit gate:** at least 3 independent volunteer arbiters active; the maintainer steps down from the default arbiter list within **90 days of beta launch**.
-- **Volunteers wanted:** no server, Docker stack, or personal Monero node required. Apply at [`site/arbitrate.html`](site/arbitrate.html) or `/arbitrate.html`. No Nostr account is required; a PGP-signed public proof is accepted for Stacker News, Monero Research Lab/Lounge, GitHub, personal site, X, Matrix, Telegram, or Signal.
+- **Volunteers wanted:** no server, Docker stack, or personal Monero node required. Apply at [`site/arbitrate.html`](site/arbitrate.html) or `/arbitrate.html`. No Nostr account is required; a PGP-signed public proof is accepted for Stasher News, Monero Research Lab/Lounge, GitHub, personal site, X, Matrix, Telegram, or Signal.
 
 See [`SECURITY.md`](SECURITY.md) for the arbiter trust model and [`VERIFYING.md`](VERIFYING.md) for GPG verification steps (`4A72 3993 EA02 5855 E799 A0C1 CF39 A7C1 D2E1 C8EC`).
 

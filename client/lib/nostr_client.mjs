@@ -106,7 +106,7 @@ export function parseArbiterProfileEvent(ev) {
     timezone: String(body.timezone ?? tag("tz") ?? ""),
     hours: String(body.hours ?? tag("hours") ?? ""),
     proofLinks: {
-      stackerNews: String(proofLinks.stackerNews ?? tag("stacker_news") ?? ""),
+      stasherNews: String(proofLinks.stasherNews || proofLinks.stackerNews || tag("stasher_news") || tag("stacker_news") || ""),
       moneroResearchLab: String(proofLinks.moneroResearchLab ?? tag("mrl_lounge") ?? ""),
       github: String(proofLinks.github ?? tag("github") ?? ""),
       site: String(proofLinks.site ?? tag("site") ?? "")

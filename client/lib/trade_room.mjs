@@ -1,7 +1,3 @@
-// Trade-room engine: per-party 2-of-3 DKG + CLSAG over sealed relay bus.
-// Envelope: kind 1059 gift-wrap shape, one ["p", peerRoomPub] tag, NIP-44 v2.
-// Inner rumor: kind 24200 JSON with d/round/from tags and a payload object.
-// R2 packets are sent one per recipient, never as a shared-room blob.
 import { bytesToHex, hexToBytes, sha256, utf8Bytes } from "./ed25519.mjs";
 import { conversationKeyFromSigner, encrypt as nip44Encrypt, decrypt as nip44Decrypt } from "./nip44.mjs";
 import { PROTOCOL_FEE_BPS_NUM, PROTOCOL_FEE_ADDRESS } from "./protocol.mjs";
