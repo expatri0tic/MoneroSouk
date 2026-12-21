@@ -43,16 +43,13 @@ import { watermarkAndCompressReceiptImage } from "./lib/watermark.mjs";
 import { bytesToHex } from "./lib/ed25519.mjs";
 import { ensureSignerAbi } from "./lib/wasm_signer_runtime.mjs";
 import { applyDocumentDirection } from "./lib/rtl.mjs";
-
 try {
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("./sw.js").catch(() => {});
 } catch (_) {}
-
 const worker = new Worker("./vault-worker.js", { type: "module" });
 const journal = new CrashSafeJournal();
 const pendingWorker = new Map();
 let workerSeq = 0;
-
 let catalog = null;
 let strings = {};
 let side = "MAKER_SELLS_XMR";
@@ -80,9 +77,7 @@ const OWNER_DEFAULT_ARBITER = Object.freeze({
   languages: ["*"],
   feeAddress: PROTOCOL_FEE_ADDRESS
 });
-
 const $ = (id) => document.getElementById(id);
-
 worker.onmessage = (e) => {
   const fn = pendingWorker.get(e.data.id);
   if (fn) {
@@ -90,7 +85,6 @@ worker.onmessage = (e) => {
     fn(e.data);
   }
 };
-
 function callWorker(op, payload = {}) {
   const id = ++workerSeq;
   return new Promise((resolve) => {
@@ -98,7 +92,6 @@ function callWorker(op, payload = {}) {
     worker.postMessage({ id, op, payload });
   });
 }
-
 function relayList() {
   return $("adv-relays").value
     .split(/\s+/)
@@ -106,7 +99,6 @@ function relayList() {
     .filter(Boolean)
     .slice(0, 5);
 }
-
 async function publishNostrTemplate(template) {
   const relays = relayList();
   if (!relays.length) throw new Error("NO_RELAYS_CONFIGURED");
@@ -120,7 +112,6 @@ async function publishNostrTemplate(template) {
     client.close();
   }
 }
-
 async function loadNostrIdentity() {
   const r = await callWorker("NOSTR_IDENTITY");
   if (r.ok) {
@@ -132,7 +123,6 @@ async function loadNostrIdentity() {
   }
   renderOnboarding();
 }
-
 function onboardingState() {
   const vouches = Number(lsGet("xmr_vouch_count") || 0);
   const wot = Number(lsGet("xmr_wot_score") || 0);
@@ -144,7 +134,6 @@ function onboardingState() {
   });
   return { vouches, wot, state };
 }
-
 function renderOnboarding() {
   if (!$("ob-summary")) return;
   const { vouches, wot, state } = onboardingState();
@@ -158,7 +147,6 @@ function renderOnboarding() {
   ].join("\n");
   $("btn-arbiter-profile").disabled = !state.eligible;
 }
-
 function renderOfferBook(offers) {
   const list = $("offer-list");
   list.textContent = "";
@@ -183,24 +171,86 @@ function renderOfferBook(offers) {
     list.appendChild(row);
   }
 }
-
+const UNIVERSAL_RAILS = [
+  { id: "GIFT_CARD", name: "Gift Card (Amazon / Apple / Steam / Prepaid)", tier: "INSTANT_PUSH", supportsMemo: false },
+  { id: "CASH_IN_PERSON", name: "Cash in Person (Local Meetup)", tier: "CASH_IN_PERSON", supportsMemo: false },
+  { id: "CASH_BY_MAIL", name: "Cash by Mail (Tracked)", tier: "CASH_BY_MAIL", supportsMemo: false },
+  { id: "GOODS_SERVICES", name: "Goods / Services / Barter", tier: "CASH_IN_PERSON", supportsMemo: false },
+  { id: "CUSTOM", name: "Custom / Other Payment Method...", tier: "INSTANT_PUSH", supportsMemo: true }
+];
+function cleanTicker(v) {
+  return String(v || "").toUpperCase().replace(/[^A-Z0-9_-]/g, "").slice(0, 12) || "CUSTOM";
+}
+function cleanCustomRail(v) {
+  return String(v || "").replace(/[\r\n\t]+/g, " ").trim().slice(0, 64);
+}
+function railsForCurrency(meta) {
+  const base = (meta && Array.isArray(meta.rails)) ? [...meta.rails] : [];
+  const seen = new Set(base.map((r) => r.id));
+  const tiers = new Set(base.map((r) => r.tier));
+  for (const u of UNIVERSAL_RAILS) {
+    if (seen.has(u.id)) continue;
+    if ((u.id === "CASH_IN_PERSON" || u.id === "CASH_BY_MAIL") && tiers.has(u.tier)) continue;
+    base.push(u);
+  }
+  return base;
+}
+function currencyMetaFor(code) {
+  if (catalog.currencies[code]) return catalog.currencies[code];
+  const usd = catalog.currencies.USD;
+  return { region: "GLOBAL", decimals: 2, jitterMode: "CENTS_01_89", sampleRate: usd ? usd.sampleRate : 260, starterLimit: 1e9, minTrade: 0.0001, maxTrade: 1e9, rails: [], custom: true };
+}
+function activeTakeCurrency() {
+  const raw = $("sel-currency").value;
+  return raw === "CUSTOM" ? cleanTicker($("inp-custom-cur")?.value) : raw;
+}
+function activeTakeRail(meta) {
+  const list = railsForCurrency(meta);
+  const railId = $("sel-rail").value;
+  if (railId === "CUSTOM") {
+    const label = cleanCustomRail($("inp-custom-rail")?.value) || "Custom Method";
+    return { id: `CUSTOM:${label}`, name: label, tier: "INSTANT_PUSH", supportsMemo: true };
+  }
+  return list.find((r) => r.id === railId) || list[0];
+}
+function toggleCustomInputs() {
+  const takeCur = $("sel-currency").value === "CUSTOM";
+  const takeRail = $("sel-rail").value === "CUSTOM";
+  if ($("wrap-custom-cur")) $("wrap-custom-cur").classList.toggle("hidden", !takeCur);
+  if ($("wrap-custom-rail")) $("wrap-custom-rail").classList.toggle("hidden", !takeRail);
+  if ($("wrap-custom-take")) $("wrap-custom-take").classList.toggle("hidden", !takeCur && !takeRail);
+  if ($("wrap-custom-rate")) $("wrap-custom-rate").classList.toggle("hidden", !takeCur);
+  const mkCur = $("mk-currency").value === "CUSTOM";
+  const mkRail = $("mk-rail").value === "CUSTOM";
+  if ($("wrap-mk-custom-cur")) $("wrap-mk-custom-cur").classList.toggle("hidden", !mkCur);
+  if ($("wrap-mk-custom-rail")) $("wrap-mk-custom-rail").classList.toggle("hidden", !mkRail);
+  if ($("wrap-custom-make")) $("wrap-custom-make").classList.toggle("hidden", !mkCur && !mkRail);
+}
 function applyOffer(offer) {
   side = String(offer.side || "").includes("BUY") ? "MAKER_BUYS_XMR" : "MAKER_SELLS_XMR";
   $("btn-side-buy").classList.toggle("active", side === "MAKER_SELLS_XMR");
   $("btn-side-sell").classList.toggle("active", side === "MAKER_BUYS_XMR");
-  const curr = [...$("sel-currency").options].some((o) => o.value === offer.currency);
-  if (curr) {
-    $("sel-currency").value = offer.currency;
-    syncTakeCurrency();
+  const curCode = String(offer.currency || "").toUpperCase();
+  if ([...$("sel-currency").options].some((o) => o.value === curCode)) {
+    $("sel-currency").value = curCode;
+  } else if (curCode) {
+    $("sel-currency").value = "CUSTOM";
+    if ($("inp-custom-cur")) $("inp-custom-cur").value = cleanTicker(curCode);
   }
-  if ([...$("sel-rail").options].some((o) => o.value === offer.rail)) $("sel-rail").value = offer.rail;
+  syncTakeCurrency();
+  const railVal = String(offer.rail || "");
+  if ([...$("sel-rail").options].some((o) => o.value === railVal)) {
+    $("sel-rail").value = railVal;
+  } else if (railVal) {
+    $("sel-rail").value = "CUSTOM";
+    if ($("inp-custom-rail")) $("inp-custom-rail").value = cleanCustomRail(railVal.replace(/^CUSTOM:/, ""));
+  }
+  toggleCustomInputs();
   const amount = offer.amountMax ?? offer.amountMin;
   if (amount != null) $("inp-amount").value = String(amount);
   recalcQuote();
 }
-
 let wasmInfo = null;
-
 function renderWasmStatus(st) {
   wasmInfo = st;
   const el = $("out-wasm");
@@ -211,7 +261,6 @@ function renderWasmStatus(st) {
     el.textContent = `unavailable: ${st && st.error ? st.error : "unknown"}`;
   }
 }
-
 async function initSignerWasm() {
   if (typeof WebAssembly === "undefined") {
     $("out-wasm").textContent = "WebAssembly is disabled. Enable it (or use Standard Tor Browser security) to use the signer.";
@@ -227,7 +276,6 @@ async function initSignerWasm() {
     renderWasmStatus({ ready: false, error: String(err && err.message ? err.message : err) });
   }
 }
-
 function showView(viewId) {
   for (const id of ["view-take", "view-room", "view-make", "view-gear", "view-arbiter"]) {
     $(id).classList.toggle("hidden", id !== viewId);
@@ -235,7 +283,6 @@ function showView(viewId) {
   $("tab-take").classList.toggle("active", viewId === "view-take");
   $("tab-make").classList.toggle("active", viewId === "view-make");
 }
-
 function arbiterPool() {
   const rows = [
     OWNER_DEFAULT_ARBITER,
@@ -255,13 +302,11 @@ function arbiterPool() {
     return true;
   });
 }
-
 function findArbiter(id) {
   return arbiterPool().find((a) => a.id === id)
     || (catalog?.defaultArbiters || []).find((a) => a.id === id)
     || null;
 }
-
 async function loadLocale(lang) {
   const res = await fetch(`./i18n/${lang}.json`);
   strings = await res.json();
@@ -284,7 +329,6 @@ async function loadLocale(lang) {
   }
   refreshNudgeBanner();
 }
-
 function refreshNudgeBanner() {
   if (!catalog) return;
   const cur = $("sel-currency").value || "THB";
@@ -307,7 +351,6 @@ function refreshNudgeBanner() {
     $("nudge-bar").classList.add("hidden");
   }
 }
-
 function populateCurrencies() {
   const codes = Object.keys(catalog.currencies);
   for (const sel of [$("sel-currency"), $("mk-currency")]) {
@@ -318,16 +361,20 @@ function populateCurrencies() {
       o.textContent = c;
       sel.appendChild(o);
     }
+    const other = document.createElement("option");
+    other.value = "CUSTOM";
+    other.textContent = "Other Currency / Asset...";
+    sel.appendChild(other);
   }
   syncTakeCurrency();
   syncMakeCurrency();
 }
-
 function syncTakeCurrency() {
-  const code = $("sel-currency").value;
-  const meta = catalog.currencies[code];
+  const raw = $("sel-currency").value;
+  const code = activeTakeCurrency();
+  const meta = currencyMetaFor(raw);
   $("sel-rail").textContent = "";
-  for (const r of meta.rails) {
+  for (const r of railsForCurrency(meta)) {
     const o = document.createElement("option");
     o.value = r.id;
     o.textContent = r.name;
@@ -335,55 +382,54 @@ function syncTakeCurrency() {
   }
   const selected = $("sel-arbiter").value;
   $("sel-arbiter").textContent = "";
-  const matchingArbs = arbiterPool().filter((a) => a.currencies.includes("*") || a.currencies.includes(code));
-  for (const a of matchingArbs) {
+  const pool = arbiterPool();
+  const matched = pool.filter((a) => a.currencies.includes("*") || a.currencies.includes(code));
+  for (const a of (matched.length ? matched : pool)) {
     const o = document.createElement("option");
     o.value = a.id;
     o.textContent = `${a.label} [${a.id}]`;
     $("sel-arbiter").appendChild(o);
   }
   if ([...$("sel-arbiter").options].some((o) => o.value === selected)) $("sel-arbiter").value = selected;
-  $("inp-amount").value = String(Math.min(meta.starterLimit, meta.maxTrade));
+  if (!meta.custom) $("inp-amount").value = String(Math.min(meta.starterLimit, meta.maxTrade));
+  toggleCustomInputs();
   recalcQuote();
 }
-
 function syncMakeCurrency() {
-  const meta = catalog.currencies[$("mk-currency").value];
+  const meta = currencyMetaFor($("mk-currency").value);
   $("mk-rail").textContent = "";
-  for (const r of meta.rails) {
+  for (const r of railsForCurrency(meta)) {
     const o = document.createElement("option");
     o.value = r.id;
     o.textContent = r.name;
     $("mk-rail").appendChild(o);
   }
+  toggleCustomInputs();
 }
-
 async function refreshOracle() {
   if (!gateDismissed) return null;
   const snap = await getPriceOracle();
   priceOracle = snap;
   return snap;
 }
-
 function piconeroForFiat(amountFiat, rateFiatPerXmr) {
   const amt = Number(amountFiat);
   const rate = Number(rateFiatPerXmr);
   const xmr = amt > 0 && rate > 0 ? amt / rate : 0;
   return BigInt(Math.max(50_000_000, Math.round(xmr * 1e6) * 1_000_000));
 }
-
 function quoteRateFor(code, meta) {
   const live = rateForCurrency(priceOracle, code);
   if (live && live.rate > 0) return { ...live, fallback: false };
+  const manual = Number($("inp-custom-rate")?.value || 0);
+  if (meta.custom && manual > 0) return { rate: manual, sources: ["manual"], fxSource: null, fallback: true };
   return { rate: Number(meta.sampleRate), sources: [], fxSource: null, fallback: true };
 }
-
 function formatRate(rate) {
   const n = Number(rate);
   if (!(n > 0)) return "--";
   return n >= 1000 ? n.toFixed(2) : n >= 1 ? n.toFixed(4) : n.toFixed(8);
 }
-
 function renderOracleNote(rateInfo) {
   const el = $("out-oracle");
   if (!el) return;
@@ -402,25 +448,22 @@ function renderOracleNote(rateInfo) {
   const fx = rateInfo.fxSource ? `FX ${rateInfo.fxSource}` : "FX n/a";
   el.textContent = `Live ${rateInfo.sources.join(", ")} | ${fx} | ${stamp}`;
 }
-
 async function recalcQuote() {
   const seq = ++recalcSeq;
   if (gateDismissed) {
     await refreshOracle();
     if (seq !== recalcSeq) return;
   }
-  const code = $("sel-currency").value;
-  const meta = catalog.currencies[code];
-  const railId = $("sel-rail").value;
-  const rail = meta.rails.find((r) => r.id === railId) || meta.rails[0];
+  const raw = $("sel-currency").value;
+  const code = activeTakeCurrency();
+  const meta = currencyMetaFor(raw);
+  const rail = activeTakeRail(meta);
   const tier = catalog.tiers[rail.tier];
   const winMins = tier.defaultWindowMinutes;
   $("out-window").textContent = winMins >= 1440 ? `${Math.round(winMins / 1440)} days` : `${winMins} min`;
-
   const amt = Number($("inp-amount").value || 0);
   const rateInfo = quoteRateFor(code, meta);
   const piconero = piconeroForFiat(amt, rateInfo.rate);
-
   try {
     enforceBetaTradeCap({ principalPiconero: piconero });
     const split = computeProtocolSplit({
@@ -438,7 +481,6 @@ async function recalcQuote() {
   renderOracleNote(rateInfo);
   refreshNudgeBanner();
 }
-
 function renderRoom(rec) {
   $("room-badge").textContent = `State: ${rec.state}`;
   const backupBox = $("room-onion-backup");
@@ -498,7 +540,6 @@ function renderRoom(rec) {
       $("room-verify").classList.add("hidden");
     }
   }
-
   const dkgDone = Boolean(rec.ceremony && rec.ceremony.depositReady && rec.ceremony.depositAddress);
   const awaitDeposit = rec.state === "AWAITING_ONCHAIN_DEPOSIT";
   const canReceipt = ["DEPOSIT_LOCKED_10_CONFS", "FIAT_MARKED_SENT", "DISPUTED"].includes(rec.state);
@@ -520,7 +561,6 @@ function renderRoom(rec) {
   $("btn-release").textContent = feeRouting === "ARBITER"
     ? "3. Co-Sign 2-of-3 Arbiter Release"
     : "3. Co-Sign 2-of-3 Release";
-
   if (rec.banner) {
     $("room-pay").textContent = rec.banner;
     $("room-pay").classList.remove("hidden");
@@ -528,18 +568,19 @@ function renderRoom(rec) {
     $("room-pay").classList.add("hidden");
   }
 }
-
 $("sel-lang").onchange = () => loadLocale($("sel-lang").value);
 $("tab-take").onclick = () => showView("view-take");
 $("tab-make").onclick = () => { showView("view-make"); renderOnboarding(); };
 $("btn-gear").onclick = () => showView("view-gear");
 $("btn-gear-close").onclick = () => showView("view-take");
 $("sel-currency").onchange = syncTakeCurrency;
-$("sel-rail").onchange = recalcQuote;
+$("sel-rail").onchange = () => { toggleCustomInputs(); recalcQuote(); };
 $("mk-currency").onchange = syncMakeCurrency;
+$("mk-rail").onchange = toggleCustomInputs;
+if ($("inp-custom-cur")) $("inp-custom-cur").oninput = recalcQuote;
+if ($("inp-custom-rate")) $("inp-custom-rate").oninput = recalcQuote;
 $("inp-amount").oninput = recalcQuote;
 $("adv-net").onchange = refreshNudgeBanner;
-
 $("btn-side-buy").onclick = () => {
   side = "MAKER_SELLS_XMR";
   $("btn-side-buy").classList.add("active");
@@ -552,26 +593,26 @@ $("btn-side-sell").onclick = () => {
   $("btn-side-buy").classList.remove("active");
   recalcQuote();
 };
-
 $("inp-dest").oninput = async () => {
   const r = await callWorker("FINGERPRINT_ADDR", { address: $("inp-dest").value.trim() });
   if (r.ok) $("out-vault").textContent = `${strings.vault_fp || "Airgapped Vault Fingerprint"}: ${r.fingerprint}`;
 };
-
 $("btn-start").onclick = async () => {
   try {
     assertDisjointNodeSets(parseNodeList($("adv-node-a").value), parseNodeList($("adv-node-b").value));
-    const code = $("sel-currency").value;
-    const meta = catalog.currencies[code];
-    const rail = meta.rails.find((r) => r.id === $("sel-rail").value) || meta.rails[0];
+    const raw = $("sel-currency").value;
+    const code = activeTakeCurrency();
+    const meta = currencyMetaFor(raw);
+    const rail = activeTakeRail(meta);
+    if ($("sel-rail").value === "CUSTOM" && !cleanCustomRail($("inp-custom-rail")?.value)) {
+      throw new Error("ENTER_CUSTOM_PAYMENT_METHOD");
+    }
     const amt = Number($("inp-amount").value);
-
     enforceNpubStarterLimit({
       amount: amt,
       currencyMeta: meta,
       takerSettledTrades: settledTradesCount
     });
-
     await refreshOracle();
     const rateInfo = quoteRateFor(code, meta);
     const piconero = piconeroForFiat(amt, rateInfo.rate);
@@ -583,7 +624,6 @@ $("btn-start").onclick = async () => {
       recipientAddr: $("inp-dest").value.trim(),
       feeAddress: PROTOCOL_FEE_ADDRESS
     });
-
     const rnd = new Uint8Array(3);
     crypto.getRandomValues(rnd);
     const tradeId = "TRD-" + bytesToHex(rnd).toUpperCase();
@@ -597,7 +637,6 @@ $("btn-start").onclick = async () => {
       currencyMeta: meta,
       railMeta: rail
     });
-
     activeTrade = {
       tradeId,
       code,
@@ -621,7 +660,6 @@ $("btn-start").onclick = async () => {
       state: "AWAITING_ONCHAIN_DEPOSIT",
       banner: null
     };
-
     activeTrade.ceremony = {
       role: side === "MAKER_SELLS_XMR" ? "BUYER" : "SELLER",
       roleIndex: localRole,
@@ -629,7 +667,6 @@ $("btn-start").onclick = async () => {
       depositReady: false,
       peers: []
     };
-
     try {
       const desk = await import("./lib/arbiter_desk.mjs");
       await desk.buildContractProposal({ activeTrade, nostrPubHex: nostrIdentityPubHex, signer: ceremonySigner });
@@ -637,7 +674,6 @@ $("btn-start").onclick = async () => {
     } catch (err) {
       activeTrade.banner = `Handshake setup failed: ${String(err && err.message ? err.message : err)}`;
     }
-
     await journal.saveCheckpoint(tradeId, activeTrade.state, activeTrade);
     renderRoom(activeTrade);
     showView("view-room");
@@ -645,13 +681,11 @@ $("btn-start").onclick = async () => {
     alert(err.message);
   }
 };
-
 async function signWorkerDigest(msgHex) {
   const r = await callWorker("NOSTR_SIGN_DIGEST", { msgHex });
   if (!r || !r.ok || !r.sigHex) throw new Error((r && r.error) || "NOSTR_SIGN_DIGEST_FAILED");
   return r.sigHex;
 }
-
 if ($("btn-apply-packet")) {
   $("btn-apply-packet").onclick = async () => {
     try {
@@ -684,7 +718,6 @@ if ($("btn-apply-packet")) {
     }
   };
 }
-
 $("btn-conf").onclick = async () => {
   try {
     if (!activeTrade || !activeTrade.ceremony || !activeTrade.ceremony.depositReady) {
@@ -720,7 +753,6 @@ $("btn-conf").onclick = async () => {
     renderRoom(activeTrade);
   }
 };
-
 $("inp-receipt").onchange = async (ev) => {
   const file = ev.target.files && ev.target.files[0];
   if (!file || !activeTrade) return;
@@ -730,14 +762,12 @@ $("inp-receipt").onchange = async (ev) => {
   });
   $("out-watermark").textContent = `Watermarked (${Math.round(res.byteLength / 1024)} KB): ${res.stamp}`;
 };
-
 $("btn-paid").onclick = async () => {
   markPaymentSentAndLockCancel(activeTrade, Math.floor(Date.now() / 1000));
   activeTrade.banner = "Payment marked sent. Seller timeout cancel is now LOCKED.";
   await journal.saveCheckpoint(activeTrade.tradeId, activeTrade.state, activeTrade);
   renderRoom(activeTrade);
 };
-
 async function ceremonySigner(op, payload) {
   const r = await callWorker(op, payload);
   if (!r || !r.ok) throw new Error((r && r.error) || `worker ${op} failed`);
@@ -748,7 +778,6 @@ async function ceremonySigner(op, payload) {
   }
   return out;
 }
-
 $("btn-release").onclick = async () => {
   const check = await callWorker("SIGN_RELEASE_CHECK");
   if (!check.ok) {
@@ -822,13 +851,11 @@ $("btn-release").onclick = async () => {
     renderRoom(activeTrade);
   }
 };
-
 $("btn-close-room").onclick = async () => {
   if (activeTrade) await journal.clearTrade(activeTrade.tradeId);
   activeTrade = null;
   showView("view-take");
 };
-
 async function encryptTradeBackup(payload, passphrase) {
   const enc = new TextEncoder();
   const salt = crypto.getRandomValues(new Uint8Array(16));
@@ -851,7 +878,6 @@ async function encryptTradeBackup(payload, passphrase) {
     ciphertext: bytesToHex(new Uint8Array(ciphertext))
   };
 }
-
 $("btn-export-room-backup").onclick = async () => {
   try {
     if (!activeTrade) throw new Error("NO_ACTIVE_TRADE");
@@ -878,7 +904,6 @@ $("btn-export-room-backup").onclick = async () => {
     $("out-room-backup").textContent = `Backup failed: ${String(err && err.message ? err.message : err)}`;
   }
 };
-
 $("btn-dispute").onclick = async () => {
   try {
     if (!activeTrade) return;
@@ -910,7 +935,6 @@ $("btn-dispute").onclick = async () => {
     alert(`Dispute failed: ${String(err && err.message ? err.message : err)}`);
   }
 };
-
 $("btn-receipt-code").onclick = async () => {
   try {
     if (!activeTrade) return;
@@ -924,7 +948,6 @@ $("btn-receipt-code").onclick = async () => {
     alert(`Receipt code failed: ${String(err && err.message ? err.message : err)}`);
   }
 };
-
 $("btn-publish").onclick = async () => {
   try {
     if (!nostrIdentityPubHex) throw new Error("NOSTR_IDENTITY_NOT_READY");
@@ -934,11 +957,15 @@ $("btn-publish").onclick = async () => {
     const arb = findArbiter($("sel-arbiter").value) || arbiterPool()[0];
     const rnd = new Uint8Array(6);
     crypto.getRandomValues(rnd);
+    const mkCur = $("mk-currency").value === "CUSTOM" ? cleanTicker($("mk-custom-cur")?.value) : $("mk-currency").value;
+    const mkCustomRail = cleanCustomRail($("mk-custom-rail")?.value);
+    if ($("mk-rail").value === "CUSTOM" && !mkCustomRail) throw new Error("ENTER_CUSTOM_PAYMENT_METHOD");
+    const mkRail = $("mk-rail").value === "CUSTOM" ? `CUSTOM:${mkCustomRail}` : $("mk-rail").value;
     const template = buildOfferEventTemplate({
       offerId: "OFF-" + bytesToHex(rnd).toUpperCase(),
       side: $("mk-side").value,
-      currency: $("mk-currency").value,
-      rail: $("mk-rail").value,
+      currency: mkCur,
+      rail: mkRail,
       amountMin: min,
       amountMax: max,
       arbiterPubHex: arb ? arb.pubHex : ""
@@ -949,7 +976,6 @@ $("btn-publish").onclick = async () => {
     $("out-offer-status").textContent = `Offer publish failed: ${String(err && err.message ? err.message : err)}`;
   }
 };
-
 $("btn-arbiter-profile").onclick = async () => {
   try {
     if (!nostrIdentityPubHex) throw new Error("NOSTR_IDENTITY_NOT_READY");
@@ -971,7 +997,6 @@ $("btn-arbiter-profile").onclick = async () => {
     $("out-arbiter-profile").textContent = `Profile publish failed: ${String(err && err.message ? err.message : err)}`;
   }
 };
-
 $("btn-reveal-words").onclick = async () => {
   const res = await callWorker("EXPORT_BACKUP");
   if (res.ok) {
@@ -982,7 +1007,6 @@ $("btn-reveal-words").onclick = async () => {
     $("box-words").classList.toggle("hidden");
   }
 };
-
 $("btn-restore-seed").onclick = async () => {
   try {
     const { mnemonicToSeedHex } = await import("./lib/seed_backup.mjs");
@@ -998,11 +1022,10 @@ $("btn-restore-seed").onclick = async () => {
     $("box-words").classList.remove("hidden");
   }
 };
-
 $("btn-refresh-offers").onclick = async () => {
   try {
     const relays = relayList();
-    const filter = buildLowDataOfferFilter({ currency: $("sel-currency").value, limit: 50 });
+    const filter = buildLowDataOfferFilter({ currency: activeTakeCurrency(), limit: 50 });
     $("offer-list").textContent = `Querying ${relays.length} relay(s), limit ${filter.limit}, closes on EOSE...`;
     const events = await fetchOffersOnceLowData({ relays, filter });
     const offers = mergeOfferBook(events, 50);
@@ -1011,9 +1034,7 @@ $("btn-refresh-offers").onclick = async () => {
     $("offer-list").textContent = `Offer fetch failed: ${String(err && err.message ? err.message : err)}`;
   }
 };
-
 let appBooted = false;
-
 async function verifyNostrEvent(ev) {
   try {
     const r = await callWorker("BIP340_VERIFY", { pubHex: ev.pubkey, msgHex: ev.id, sigHex: ev.sig });
@@ -1022,7 +1043,6 @@ async function verifyNostrEvent(ev) {
     return false;
   }
 }
-
 async function loadArbiterDirectory() {
   const relays = relayList();
   if (!relays.length) return;
@@ -1048,9 +1068,7 @@ async function loadArbiterDirectory() {
     client.close();
   }
 }
-
 let arbiterPortalMod = null;
-
 async function openArbiterRoute() {
   const hash = location.hash || "";
   if (!gateDismissed || !hash.startsWith("#arbiter")) return;
@@ -1092,7 +1110,6 @@ async function openArbiterRoute() {
     onPublished: () => { void loadArbiterDirectory(); }
   });
 }
-
 async function bootApp() {
   if (appBooted) return;
   appBooted = true;
@@ -1100,10 +1117,8 @@ async function bootApp() {
   await initSignerWasm();
   await loadNostrIdentity();
   void loadArbiterDirectory();
-
   const fp = await callWorker("FINGERPRINT_ADDR", { address: $("inp-dest").value.trim() });
   if (fp.ok) $("out-vault").textContent = `${strings.vault_fp || "Airgapped Vault Fingerprint"}: ${fp.fingerprint}`;
-
   const recoverable = await journal.listActiveTrades();
   if (recoverable.length > 0) {
     activeTrade = recoverable[0].snapshot;
@@ -1111,7 +1126,6 @@ async function bootApp() {
     showView("view-room");
   }
 }
-
 function enterApp() {
   gateDismissed = true;
   $("view-warn").classList.add("hidden");
@@ -1121,7 +1135,6 @@ function enterApp() {
   void recalcQuote();
   if (location.hash.startsWith("#arbiter")) void openArbiterRoute();
 }
-
 $("btn-warn-continue").onclick = enterApp;
 $("btn-arbiter-login").onclick = () => {
   if (location.hash === "#arbiter") void openArbiterRoute();
@@ -1134,7 +1147,6 @@ $("btn-arbiter-close").onclick = () => {
 window.addEventListener("hashchange", () => {
   if (location.hash.startsWith("#arbiter")) void openArbiterRoute();
 });
-
 (async () => {
   if (isOnionHost) {
     $("view-warn").classList.add("hidden");
@@ -1149,7 +1161,6 @@ window.addEventListener("hashchange", () => {
   catalog = await railsRes.json();
   await loadLocale("en");
   populateCurrencies();
-
   if (isOnionHost) {
     enterApp();
     return;

@@ -1388,7 +1388,7 @@ test("21: all 29 currencies, 26 locale files, RTL helper and warning-gate onion 
     "EUR", "VES", "PEN", "PYG", "UYU", "BRL", "USD", "USDT", "BTC",
     "INR", "MXN", "EGP", "PKR", "BDT", "CNY", "GTQ", "UZS", "NPR", "MAD", "COP"
   ];
-  assert.equal(Object.keys(CATALOG.currencies).length, 29);
+  assert.equal(Object.keys(CATALOG.currencies).length, 49);
   for (const code of expectedCurrencies) {
     const meta = CATALOG.currencies[code];
     assert.ok(meta, `Missing currency ${code}`);
@@ -1474,9 +1474,9 @@ test("21: all 29 currencies, 26 locale files, RTL helper and warning-gate onion 
   assert.equal(fakeDoc.documentElement.dir, "ltr");
 });
 
-test("22: service worker v2.0.17 lazy-loads non-English locales", () => {
+test("22: service worker v2.0.18 lazy-loads non-English locales", () => {
   const sw = fs.readFileSync(path.join(ROOT, "client/sw.js"), "utf8");
-  assert.ok(sw.includes('const CACHE = "monerosouk-v2.0.17";'));
+  assert.ok(sw.includes('const CACHE = "monerosouk-v2.0.18";'));
   assert.ok(sw.includes('"./i18n/en.json"'));
   assert.ok(sw.includes('"./lib/rtl.mjs"'));
   for (const locale of ["zh", "hi", "ar", "fr", "bn", "ur", "ru", "de", "ja", "pcm", "vi", "tl", "es", "pt", "id", "sw", "th"]) {
@@ -2141,4 +2141,23 @@ test("33: real output_indices, gamma candidates, authenticated dispute intake, a
   delete attackerSigned.disputeSignature;
   attackerSigned.disputedByNostrPub = (await signer("SECP_XONLY_PUB", { skHex: attackerSk })).pubHex;
   await assert.rejects(() => verifyDisputeTicket({ ticket: attackerSigned, trade: { contractDigestHex: b.digestHex }, signerCall: signer }), /DISPUTE_SIGNER_NOT_PARTY/);
+});
+
+
+test("34: GBP + global currencies, universal custom payment methods, and homepage tile cleanup", () => {
+  for (const code of ["GBP", "CAD", "AUD", "CHF", "PLN", "SEK", "NOK", "DKK", "NZD", "SGD", "HKD", "MYR", "TRY", "AED", "USDC", "LTC", "ETH", "BCH", "XAU", "XAG"]) {
+    const meta = CATALOG.currencies[code];
+    assert.ok(meta && meta.rails.length > 0 && meta.sampleRate > 0, `Missing ${code}`);
+  }
+  assert.ok(CATALOG.currencies.GBP.rails.some((r) => r.id === "UK_FPS"));
+  const covered = new Set(CATALOG.defaultArbiters.flatMap((a) => a.currencies));
+  for (const code of Object.keys(CATALOG.currencies)) {
+    assert.ok(covered.has(code), `${code} must have default arbiter coverage`);
+  }
+  const idx = fs.readFileSync(path.join(ROOT, "client/index.html"), "utf8");
+  assert.ok(idx.includes('id="inp-custom-rail"'));
+  assert.ok(idx.includes('id="inp-custom-cur"'));
+  assert.ok(idx.includes("script-src 'self' 'wasm-unsafe-eval'"), "CSP must permit WASM");
+  const home = fs.readFileSync(path.join(ROOT, "site/index.html"), "utf8");
+  assert.equal(home.includes("<h3>Open source</h3>"), false, "redundant Open source tile removed");
 });

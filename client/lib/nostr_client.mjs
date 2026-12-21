@@ -1,6 +1,5 @@
 import { ed25519Sign, ed25519Verify, bytesToHex, hexToBytes } from "./ed25519.mjs";
 import { canonicalJsonBytes, isMainnetAddress } from "./protocol.mjs";
-
 export const OFFER_NAMESPACE = "monerosouk-v1";
 export const KIND_RESTING_OFFER = 30078;
 export const KIND_ARBITER_PROFILE = 30078;
@@ -11,7 +10,6 @@ export const BOOTSTRAP_OWNER_NPUB = "npub138xw4ym33jw06g0u2mesxlmgj2esgecrpwnlrc
 export const BOOTSTRAP_OWNER_PUBKEY = "89ccea93718c9cfd21fc56f3037f6892b30467030ba7f1e085651f1bdf4e00b7";
 export const ACTIVE_ARBITER_LIST_D = `${OFFER_NAMESPACE}:active-arbiters`;
 export const ARBITER_VOUCH_BADGE = "arbiter-vouch";
-
 export const DEFAULT_RELAYS = [
   "wss://relay.damus.io",
   "wss://nos.lol",
@@ -19,7 +17,6 @@ export const DEFAULT_RELAYS = [
   "wss://relay.primal.net",
   "wss://nostr.wine"
 ];
-
 export function buildLowDataOfferFilter({ currency, side = null, limit = 50 }) {
   const capped = Math.min(Math.max(1, Number(limit || 50)), 50);
   const filter = {
@@ -31,7 +28,6 @@ export function buildLowDataOfferFilter({ currency, side = null, limit = 50 }) {
   if (side) filter["#s"] = [side];
   return filter;
 }
-
 export function buildArbiterProfileFilter({ limit = 50 } = {}) {
   return {
     kinds: [KIND_ARBITER_PROFILE],
@@ -39,7 +35,6 @@ export function buildArbiterProfileFilter({ limit = 50 } = {}) {
     limit: Math.min(Math.max(1, Number(limit || 50)), 50)
   };
 }
-
 export function parseOfferEvent(ev) {
   if (!ev || ev.kind !== KIND_RESTING_OFFER || !Array.isArray(ev.tags)) return null;
   if (typeof ev.content !== "string" || !ev.content) return null;
@@ -73,7 +68,6 @@ export function parseOfferEvent(ev) {
     fee: String(body.fee ?? (tag("fee") || "0.50% taker / 0% maker"))
   };
 }
-
 export function parseArbiterProfileEvent(ev) {
   if (!ev || ev.kind !== KIND_ARBITER_PROFILE || !Array.isArray(ev.tags)) return null;
   const tag = (name) => {
@@ -113,7 +107,6 @@ export function parseArbiterProfileEvent(ev) {
     status: String(body.status ?? tag("status") ?? "active").toLowerCase()
   };
 }
-
 export function parseActiveArbiterList(ev) {
   if (!ev || ev.kind !== 30008 || !Array.isArray(ev.tags)) return null;
   const d = ev.tags.find((t) => Array.isArray(t) && t[0] === "d");
@@ -121,7 +114,6 @@ export function parseActiveArbiterList(ev) {
   const arbiters = [...new Set(ev.tags.filter((t) => Array.isArray(t) && t[0] === "p" && /^[0-9a-f]{64}$/i.test(String(t[1] || ""))).map((t) => String(t[1]).toLowerCase()))];
   return { id: ev.id || null, pubkey: String(ev.pubkey || "").toLowerCase(), createdAt: Number(ev.created_at || 0), arbiters };
 }
-
 export async function filterVouchedArbiters({
   profiles = [],
   events = [],
@@ -170,7 +162,6 @@ export async function filterVouchedArbiters({
   }
   return [...byPub.values()].sort((a, b) => b.createdAt - a.createdAt);
 }
-
 export function mergeOfferBook(events, limit = 50) {
   const byKey = new Map();
   for (const ev of events || []) {
@@ -184,7 +175,6 @@ export function mergeOfferBook(events, limit = 50) {
     .sort((a, b) => b.createdAt - a.createdAt || String(a.offerId).localeCompare(String(b.offerId)))
     .slice(0, Math.min(Math.max(1, Number(limit || 50)), 50));
 }
-
 export function buildTradeRoomFilter({ ephemeralRoomPubHex }) {
   return {
     kinds: [KIND_TRADE_INTENT, KIND_MAKER_ACCEPT, 1059],
@@ -192,7 +182,6 @@ export function buildTradeRoomFilter({ ephemeralRoomPubHex }) {
     limit: 25
   };
 }
-
 export function deriveTwoKeyIdentitySplit() {
   const repSeed = new Uint8Array(32);
   const roomSeed = new Uint8Array(32);
@@ -203,12 +192,10 @@ export function deriveTwoKeyIdentitySplit() {
     ephemeralTradeRoomSeedHex: bytesToHex(roomSeed)
   };
 }
-
 export class MakerOfferLockCoordinator {
   constructor() {
     this.locks = new Map();
   }
-
   async acceptSingleTaker({ offerId, tradeId, takerRoomPubHex, makerSeed32 }) {
     if (this.locks.has(offerId)) {
       const cur = this.locks.get(offerId);
@@ -226,25 +213,21 @@ export class MakerOfferLockCoordinator {
     this.locks.set(offerId, packet);
     return packet;
   }
-
   async verifyMakerAccept({ packet, makerPubHex }) {
     const { sigHex, ...body } = packet;
     return ed25519Verify(hexToBytes(makerPubHex), canonicalJsonBytes(body), hexToBytes(sigHex));
   }
 }
-
 export function createZeroMetadataWakeupPing(offerId) {
   return {
     title: "MoneroSouk",
     body: `New trade request (${offerId})`
   };
 }
-
 export async function fetchOffersOnceLowData({ relays = DEFAULT_RELAYS, filter, timeoutMs = 3500 }) {
   if (typeof globalThis.WebSocket === "undefined") return [];
   const subId = "xmr-" + Math.random().toString(36).slice(2, 8);
   const eventsById = new Map();
-
   const perRelay = relays.slice(0, 5).map(
     (url) =>
       new Promise((resolve) => {
@@ -280,7 +263,6 @@ export async function fetchOffersOnceLowData({ relays = DEFAULT_RELAYS, filter, 
         }
       })
   );
-
   await Promise.all(perRelay);
   return [...eventsById.values()];
 }

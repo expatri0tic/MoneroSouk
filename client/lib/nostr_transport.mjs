@@ -1,9 +1,7 @@
 import { sha256, bytesToHex, utf8Bytes } from "./ed25519.mjs";
-
 export const OFFER_NAMESPACE = "monerosouk-v1";
 export const KIND_RESTING_OFFER = 30078;
 export const KIND_ARBITER_PROFILE = 30078;
-
 export const CLEARNET_RELAYS = [
   "wss://relay.damus.io",
   "wss://nos.lol",
@@ -13,7 +11,6 @@ export const CLEARNET_RELAYS = [
   "wss://nostr.bitcoiner.social",
   "wss://relay.snort.social"
 ];
-
 export const TOR_RELAYS = [
   "wss://relay.damus.io",
   "wss://nos.lol",
@@ -22,17 +19,14 @@ export const TOR_RELAYS = [
   "wss://nostr.bitcoiner.social",
   "wss://relay.snort.social"
 ];
-
 export function relayDefaultsForHost(hostname = "") {
   return String(hostname).toLowerCase().endsWith(".onion") ? TOR_RELAYS : CLEARNET_RELAYS;
 }
-
 function randomHex32() {
   const b = new Uint8Array(32);
   globalThis.crypto.getRandomValues(b);
   return bytesToHex(b);
 }
-
 export async function signNostrEvent({ event, skHex, signer }) {
   if (!signer) throw new Error("NOSTR_SIGNER_REQUIRED");
   if (!event || typeof event.kind !== "number" || typeof event.content !== "string") {
@@ -53,7 +47,6 @@ export async function signNostrEvent({ event, skHex, signer }) {
   })).sigHex;
   return { ...event, pubkey, created_at, tags, id, sig };
 }
-
 export function buildOfferEventTemplate({
   offerId,
   side,
@@ -83,7 +76,6 @@ export function buildOfferEventTemplate({
     content: JSON.stringify({ offerId, side, currency, rail, amountMin, amountMax, arbiterPubHex, fee })
   };
 }
-
 export function buildArbiterProfileTemplate({
   arbiterId,
   pubHex,
@@ -108,7 +100,6 @@ export function buildArbiterProfileTemplate({
     content: JSON.stringify({ arbiterId, pubHex, networks, bondPolicy, rails, feeAddress })
   };
 }
-
 export class NostrRelayClient {
   constructor({
     relays = CLEARNET_RELAYS,
@@ -130,7 +121,6 @@ export class NostrRelayClient {
     this.closed = false;
     for (const url of this.relays) this._connect(url);
   }
-
   _connect(url) {
     if (this.closed) return;
     let state = this.states.get(url);
@@ -176,13 +166,11 @@ export class NostrRelayClient {
       this._scheduleReconnect(state);
     };
   }
-
   _releaseWaiters(state, value) {
     const waiters = state.openWaiters;
     state.openWaiters = [];
     for (const resolve of waiters) resolve(value);
   }
-
   _scheduleReconnect(state) {
     if (this.closed || state.timer) return;
     state.attempt = Math.min(state.attempt + 1, 12);
@@ -196,7 +184,6 @@ export class NostrRelayClient {
     }, delay);
     if (state.timer && typeof state.timer.unref === "function") state.timer.unref();
   }
-
   _sendRaw(state, payload) {
     try {
       if (!state.ws || !state.open) return false;
@@ -206,7 +193,6 @@ export class NostrRelayClient {
       return false;
     }
   }
-
   _onMessage(state, raw) {
     let msg;
     try {
@@ -236,7 +222,6 @@ export class NostrRelayClient {
       }
     }
   }
-
   subscribe(pubHex, handler, { filter = null, subId = null } = {}) {
     if (!pubHex || typeof handler !== "function") throw new Error("BAD_SUBSCRIPTION");
     const id = subId || `xmr-sub-${Math.random().toString(36).slice(2, 10)}`;
@@ -259,7 +244,6 @@ export class NostrRelayClient {
       }
     };
   }
-
   _waitForOpen(state, timeoutMs = 5000) {
     if (state.open) return Promise.resolve(true);
     return new Promise((resolve) => {
@@ -276,7 +260,6 @@ export class NostrRelayClient {
       if (timer && typeof timer.unref === "function") timer.unref();
     });
   }
-
   async publish(event) {
     if (!event || !event.id || !event.sig || !event.pubkey) {
       throw new Error("NOSTR_EVENT_MUST_BE_SIGNED");
@@ -293,7 +276,6 @@ export class NostrRelayClient {
     if (count === 0) throw new Error("NOSTR_PUBLISH_FAILED");
     return { relaysSent: count, relaysTotal: states.length };
   }
-
   async queryOnce({ filter, timeoutMs = 3500 }) {
     const events = new Map();
     const subId = `xmr-query-${Math.random().toString(36).slice(2, 10)}`;
@@ -309,7 +291,6 @@ export class NostrRelayClient {
     unsub();
     return [...events.values()];
   }
-
   close() {
     this.closed = true;
     for (const state of this.states.values()) {

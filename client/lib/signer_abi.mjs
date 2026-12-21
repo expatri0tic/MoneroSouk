@@ -2,7 +2,6 @@
 function bytesToHex(bytes) {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 }
-
 export const SIGNER_OPS = new Set([
   "DKG_ID_PUB",
   "DKG_R1",
@@ -32,7 +31,6 @@ export const SIGNER_OPS = new Set([
   "NIP44_DECRYPT",
   "MONERO_DERIVE_OUTPUT_KEY"
 ]);
-
 function hexToBytes(hex) {
   if (typeof hex !== "string" || hex.length % 2 !== 0 || !/^[0-9a-fA-F]*$/.test(hex)) {
     throw new Error("BAD_HEX");
@@ -41,9 +39,7 @@ function hexToBytes(hex) {
   for (let i = 0; i < out.length; i++) out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
   return out;
 }
-
 const toHex = (b) => bytesToHex(b instanceof Uint8Array ? b : new Uint8Array(b));
-
 function frameAll(list) {
   const chunks = [];
   let total = 0;
@@ -64,18 +60,14 @@ function frameAll(list) {
   }
   return out;
 }
-
 function u32le(b, off) {
   return new DataView(b.buffer, b.byteOffset + off, 4).getUint32(0, true);
 }
-
 function u64le(b, off) {
   return new DataView(b.buffer, b.byteOffset + off, 8).getBigUint64(0, true);
 }
-
 const dec = new TextDecoder();
 const enc = new TextEncoder();
-
 export function createSignerAbi(e) {
   function abiCall(inBlobs, outCap, invoke) {
     const allocated = [];
@@ -108,7 +100,24 @@ export function createSignerAbi(e) {
       }
     }
   }
-
+  function verifyCall(blobs, invoke) {
+    const allocated = [], ptrs = [];
+    try {
+      for (const b of blobs) {
+        if (!b.length) { ptrs.push(0); continue; }
+        const p = e.xalloc(b.length);
+        if (!p) throw new Error("XALLOC_FAILED");
+        allocated.push([p, b.length]);
+        new Uint8Array(e.memory.buffer, p, b.length).set(b);
+        ptrs.push(p);
+      }
+      const r = invoke(e, ptrs);
+      if (r < 0) throw new Error(`WASM_ABI_ERROR:${r}`);
+      return { valid: r === 1 };
+    } finally {
+      for (const [p, len] of allocated) { try { e.xfree(p, len); } catch (_) {} }
+    }
+  }
   function call(op, payload = {}) {
     if (op === "DKG_ID_PUB") {
       const idPriv = hexToBytes(payload.idPrivHex);
@@ -255,28 +264,8 @@ export function createSignerAbi(e) {
       return { sigHex: toHex(out) };
     }
     if (op === "BIP340_VERIFY") {
-      const pub = hexToBytes(payload.pubHex);
-      const msg = hexToBytes(payload.msgHex);
-      const sig = hexToBytes(payload.sigHex);
-      const allocated = [];
-      const ptrs = [];
-      try {
-        for (const b of [pub, msg, sig]) {
-          if (!b.length) { ptrs.push(0); continue; }
-          const p = e.xalloc(b.length);
-          if (!p) throw new Error("XALLOC_FAILED");
-          allocated.push([p, b.length]);
-          new Uint8Array(e.memory.buffer, p, b.length).set(b);
-          ptrs.push(p);
-        }
-        const r = e.xmr_bip340_verify(ptrs[0], pub.length, ptrs[1], msg.length, ptrs[2], sig.length);
-        if (r < 0) throw new Error(`WASM_ABI_ERROR:${r}`);
-        return { valid: r === 1 };
-      } finally {
-        for (const [p, len] of allocated) {
-          try { e.xfree(p, len); } catch (_) { /* best-effort free */ }
-        }
-      }
+      const pub = hexToBytes(payload.pubHex), msg = hexToBytes(payload.msgHex), sig = hexToBytes(payload.sigHex);
+      return verifyCall([pub, msg, sig], (ex, p) => ex.xmr_bip340_verify(p[0], pub.length, p[1], msg.length, p[2], sig.length));
     }
     if (op === "SECP_ECDH") {
       const sk = hexToBytes(payload.skHex);
@@ -300,28 +289,8 @@ export function createSignerAbi(e) {
       return { sigHex: toHex(out) };
     }
     if (op === "ED25519_VERIFY") {
-      const pub = hexToBytes(payload.pubHex);
-      const msg = hexToBytes(payload.msgHex);
-      const sig = hexToBytes(payload.sigHex);
-      const allocated = [];
-      const ptrs = [];
-      try {
-        for (const b of [pub, msg, sig]) {
-          if (!b.length) { ptrs.push(0); continue; }
-          const p = e.xalloc(b.length);
-          if (!p) throw new Error("XALLOC_FAILED");
-          allocated.push([p, b.length]);
-          new Uint8Array(e.memory.buffer, p, b.length).set(b);
-          ptrs.push(p);
-        }
-        const r = e.xmr_ed25519_verify(ptrs[0], pub.length, ptrs[1], msg.length, ptrs[2], sig.length);
-        if (r < 0) throw new Error(`WASM_ABI_ERROR:${r}`);
-        return { valid: r === 1 };
-      } finally {
-        for (const [p, len] of allocated) {
-          try { e.xfree(p, len); } catch (_) { /* best-effort free */ }
-        }
-      }
+      const pub = hexToBytes(payload.pubHex), msg = hexToBytes(payload.msgHex), sig = hexToBytes(payload.sigHex);
+      return verifyCall([pub, msg, sig], (ex, p) => ex.xmr_ed25519_verify(p[0], pub.length, p[1], msg.length, p[2], sig.length));
     }
     if (op === "ED25519_SCALAR_TO_POINT") {
       const s = hexToBytes(payload.scalarHex);
@@ -398,7 +367,6 @@ export function createSignerAbi(e) {
     }
     throw new Error(`UNKNOWN_SIGNER_OP: ${op}`);
   }
-
   return {
     ops: SIGNER_OPS,
     call,

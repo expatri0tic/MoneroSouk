@@ -591,7 +591,7 @@ function loginPanel(ctx) {
           }
           void setSigner(ctx, signer);
         })
-          .catch((err) => setNotice(`NIP-46 pairing failed: ${String(err && err.message ? err.message : err)}`));
+          .catch((err) => { portalState.pairStatus = ""; setNotice(`NIP-46 pairing failed: ${String(err && err.message ? err.message : err)}`); });
         renderPortal();
       } catch (err) { setNotice(`NIP-46 pairing failed: ${String(err && err.message ? err.message : err)}`); }
     }
@@ -601,6 +601,7 @@ function loginPanel(ctx) {
     const qrWrap = el("div", { class: "qr-box", "aria-label": "nostrconnect QR code" });
     try { qrWrap.append(qrSvgElement(portalState.pairUri, document)); } catch (_) {}
     out.push(qrWrap);
+    out.push(el("p", { class: "sub", text: tr("arbiter_pair_hint", "Approve in Amber, then return to this tab and wait a few seconds (or tap I Approved, Check Connection).") }));
     out.push(el("div", { class: "actions" },
       el("a", { class: "btn-primary", href: portalState.pairUri, rel: "noopener" }, tr("arbiter_open_signer", "Open in Signer App")),
       el("button", {
@@ -620,7 +621,7 @@ function loginPanel(ctx) {
           portalState.pairing?.checkConnection();
           setNotice("Checking signer connection...");
         }
-      }, tr("arbiter_check", "Check Connection"))
+      }, tr("arbiter_check", "I Approved, Check Connection"))
     ));
   }
   const keyFile = el("input", { id: "arbiter-keyfile-file", type: "file", accept: "application/json" });

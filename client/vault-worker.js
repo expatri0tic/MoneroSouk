@@ -3,23 +3,19 @@ self.WebSocket = undefined;
 self.XMLHttpRequest = undefined;
 self.EventSource = undefined;
 self.BroadcastChannel = undefined;
-
 import { sha256, bytesToHex, utf8Bytes, ed25519GetPublicKey, ed25519Sign } from "./lib/ed25519.mjs";
 import { createSignerAbi } from "./lib/signer_abi.mjs";
 import { setSignerAbi } from "./lib/wasm_signer_runtime.mjs";
 import { deriveNostrSecretHex } from "./lib/identity.mjs";
 import { generateFiatVerificationCode } from "./lib/receipt.mjs";
 import { signNostrEvent } from "./lib/nostr_transport.mjs";
-
 let signerAbi = null;
 let repSeed32 = null;
 let repPubHex = null;
 let nostrSkHex = null;
-
 const IDENTITY_DB = "xmr_counter_identity_v1";
 const IDENTITY_STORE = "identity";
 const IDENTITY_KEY = "backup_seed_hex";
-
 function openIdentityDb() {
   if (typeof self.indexedDB === "undefined") return Promise.resolve(null);
   return new Promise((resolve) => {
@@ -37,7 +33,6 @@ function openIdentityDb() {
     }
   });
 }
-
 async function loadPersistedSeedHex() {
   const db = await openIdentityDb();
   if (!db) return null;
@@ -57,7 +52,6 @@ async function loadPersistedSeedHex() {
     }
   });
 }
-
 async function persistSeedHex(seedHex) {
   const db = await openIdentityDb();
   if (!db) return;
@@ -73,7 +67,6 @@ async function persistSeedHex(seedHex) {
     }
   });
 }
-
 const wasmState = {
   instance: null,
   ready: false,
@@ -87,7 +80,6 @@ const wasmState = {
   decoyBatchLen: 0,
   selfTestMs: null
 };
-
 function wasmStatus() {
   return {
     ready: wasmState.ready,
@@ -102,31 +94,11 @@ function wasmStatus() {
     selfTestMs: wasmState.selfTestMs
   };
 }
-
 function randomSeedU64() {
   const b = new Uint32Array(2);
   self.crypto.getRandomValues(b);
   return (BigInt(b[0]) << 32n) | BigInt(b[1]);
 }
-
-function hexToBytes(hex) {
-  if (typeof hex !== "string" || hex.length % 2 !== 0 || !/^[0-9a-fA-F]*$/.test(hex)) {
-    throw new Error("BAD_HEX");
-  }
-  const out = new Uint8Array(hex.length / 2);
-  for (let i = 0; i < out.length; i++) out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
-  return out;
-}
-
-function bytesToHexLocal(b) {
-  return bytesToHex(b instanceof Uint8Array ? b : new Uint8Array(b));
-}
-
-function wasmExports() {
-  if (!wasmState.instance) throw new Error(wasmState.error || "WASM_NOT_LOADED");
-  return wasmState.instance.exports;
-}
-
 async function initWasm(rawBytes) {
   if (wasmState.instance) return wasmStatus();
   try {
@@ -141,12 +113,10 @@ async function initWasm(rawBytes) {
     wasmState.threshold = e.xmr_threshold_t();
     wasmState.participants = e.xmr_participants_n();
     wasmState.feeBps = e.xmr_protocol_fee_bps();
-
     const t0 = Date.now();
     wasmState.signSelfTest = e.probe_2of3_sign_path(randomSeedU64());
     wasmState.selfTestMs = Date.now() - t0;
     wasmState.decoyBatchLen = e.probe_decoy_batch(7n, 500n);
-
     const paramsOk =
       wasmState.abiVersion >= 6 &&
       wasmState.threshold === 2 &&
@@ -161,7 +131,6 @@ async function initWasm(rawBytes) {
     return wasmStatus();
   }
 }
-
 async function ensureIdentity(seedHexOpt) {
   if (repSeed32) return;
   let seedHex = seedHexOpt && /^[0-9a-f]{64}$/i.test(seedHexOpt)
@@ -178,7 +147,6 @@ async function ensureIdentity(seedHexOpt) {
   repPubHex = bytesToHex(await ed25519GetPublicKey(repSeed32));
   nostrSkHex = await deriveNostrSecretHex(seedHex);
 }
-
 async function replaceIdentity(seedHex) {
   if (!/^[0-9a-f]{64}$/i.test(String(seedHex || ""))) throw new Error("BAD_RESTORE_SEED");
   const normalized = String(seedHex).toLowerCase();
@@ -189,7 +157,6 @@ async function replaceIdentity(seedHex) {
   await ensureIdentity(normalized);
   return { repPubHex, seedHex: normalized };
 }
-
 self.onmessage = async (e) => {
   const { id, op, payload } = e.data || {};
   try {
@@ -198,12 +165,10 @@ self.onmessage = async (e) => {
       self.postMessage({ id, ok: true, ...status });
       return;
     }
-
     if (op === "WASM_STATUS") {
       self.postMessage({ id, ok: true, ...wasmStatus() });
       return;
     }
-
     if (signerAbi && signerAbi.ops.has(op)) {
       try {
         const out = signerAbi.call(op, payload);
@@ -213,7 +178,6 @@ self.onmessage = async (e) => {
       }
       return;
     }
-
     if (op === "SIGN_RELEASE_CHECK") {
       if (!wasmState.ready) {
         self.postMessage({ id, ok: false, error: wasmState.error || "WASM_NOT_READY" });
@@ -230,9 +194,7 @@ self.onmessage = async (e) => {
       });
       return;
     }
-
     await ensureIdentity(payload && payload.seedHex);
-
     if (op === "FINGERPRINT_ADDR") {
       const digest = await sha256(utf8Bytes(payload.address || ""));
       self.postMessage({
@@ -243,7 +205,6 @@ self.onmessage = async (e) => {
       });
       return;
     }
-
     if (op === "EXPORT_BACKUP") {
       self.postMessage({
         id,
@@ -253,7 +214,6 @@ self.onmessage = async (e) => {
       });
       return;
     }
-
     if (op === "RESTORE_SEED") {
       const restored = await replaceIdentity(payload && payload.seedHex);
       self.postMessage({
@@ -265,13 +225,11 @@ self.onmessage = async (e) => {
       });
       return;
     }
-
     if (op === "SIGN_TRANSCRIPT") {
       const sig = await ed25519Sign(repSeed32, utf8Bytes(payload.canonicalJson));
       self.postMessage({ id, ok: true, sigHex: bytesToHex(sig), repPubHex });
       return;
     }
-
     if (op === "NOSTR_IDENTITY") {
       if (!signerAbi || !nostrSkHex) {
         self.postMessage({ id, ok: false, error: "WASM_NOT_READY" });
@@ -281,7 +239,6 @@ self.onmessage = async (e) => {
       self.postMessage({ id, ok: true, pubHex: pub.pubHex });
       return;
     }
-
     if (op === "NOSTR_SIGN_DIGEST") {
       if (!signerAbi || !nostrSkHex) {
         self.postMessage({ id, ok: false, error: "WASM_NOT_READY" });
@@ -298,7 +255,6 @@ self.onmessage = async (e) => {
       self.postMessage({ id, ok: true, sigHex: out.sigHex });
       return;
     }
-
     if (op === "NOSTR_SIGN_EVENT") {
       if (!signerAbi || !nostrSkHex) {
         self.postMessage({ id, ok: false, error: "WASM_NOT_READY" });
@@ -316,7 +272,6 @@ self.onmessage = async (e) => {
       self.postMessage({ id, ok: true, event: signed });
       return;
     }
-
     if (op === "RECEIPT_CODE") {
       if (!payload || !payload.tradeId) {
         self.postMessage({ id, ok: false, error: "TRADE_ID_REQUIRED" });
@@ -329,7 +284,6 @@ self.onmessage = async (e) => {
       self.postMessage({ id, ok: true, code });
       return;
     }
-
     self.postMessage({ id, ok: false, error: `UNKNOWN_WORKER_OP: ${op}` });
   } catch (err) {
     self.postMessage({ id, ok: false, error: String(err && err.message ? err.message : err) });
