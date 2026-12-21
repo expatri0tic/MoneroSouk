@@ -92,20 +92,23 @@ export function buildArbiterProfileTemplate({
   pubHex,
   networks = ["stagenet"],
   bondPolicy = "unspecified",
-  rails = ["*"]
+  rails = ["*"],
+  feeAddress = null
 }) {
   if (!arbiterId || !pubHex) throw new Error("ARBITER_PROFILE_MISSING_FIELDS");
+  const tags = [
+    ["d", `${OFFER_NAMESPACE}:arbiter:${arbiterId}`],
+    ["t", OFFER_NAMESPACE],
+    ["type", "arbiter-profile"],
+    ["p", pubHex],
+    ["net", networks.join(",")],
+    ["bond", bondPolicy]
+  ];
+  if (feeAddress) tags.push(["fee_address", String(feeAddress)]);
   return {
     kind: KIND_ARBITER_PROFILE,
-    tags: [
-      ["d", `${OFFER_NAMESPACE}:arbiter:${arbiterId}`],
-      ["t", OFFER_NAMESPACE],
-      ["type", "arbiter-profile"],
-      ["p", pubHex],
-      ["net", networks.join(",")],
-      ["bond", bondPolicy]
-    ],
-    content: JSON.stringify({ arbiterId, pubHex, networks, bondPolicy, rails })
+    tags,
+    content: JSON.stringify({ arbiterId, pubHex, networks, bondPolicy, rails, feeAddress })
   };
 }
 

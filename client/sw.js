@@ -1,5 +1,5 @@
 // Offline-First 3G Service Worker
-const CACHE = "monerosouk-v2.0.9";
+const CACHE = "monerosouk-v2.0.10";
 const CORE_ASSETS = [
   "./",
   "./index.html",
@@ -23,6 +23,9 @@ const CORE_ASSETS = [
   "./lib/rpc_guard.mjs",
   "./lib/storage_idb.mjs",
   "./lib/watermark.mjs",
+  "./lib/identity.mjs",
+  "./lib/receipt.mjs",
+  "./lib/badges.mjs",
   "./i18n/en.json",
   "./i18n/es.json",
   "./i18n/pt.json",

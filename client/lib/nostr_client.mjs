@@ -41,6 +41,87 @@ export function buildArbiterProfileFilter({ limit = 50 } = {}) {
   };
 }
 
+/**
+ * Parse a kind 30078 resting-offer event into the bounded offer-book shape.
+ * Signature verification is intentionally left to the caller (WASM BIP-340).
+ */
+export function parseOfferEvent(ev) {
+  if (!ev || ev.kind !== KIND_RESTING_OFFER || !Array.isArray(ev.tags)) return null;
+  if (typeof ev.content !== "string" || !ev.content) return null;
+  const tag = (name) => {
+    const hit = ev.tags.find((t) => Array.isArray(t) && t[0] === name);
+    return hit && hit[1] != null ? String(hit[1]) : "";
+  };
+  if (tag("t") !== OFFER_NAMESPACE || tag("type") !== "offer") return null;
+  let body;
+  try {
+    body = JSON.parse(ev.content);
+  } catch {
+    return null;
+  }
+  if (!body || typeof body !== "object") return null;
+  const offerId = String(body.offerId ?? tag("d").replace(`${OFFER_NAMESPACE}:offer:`, ""));
+  if (!offerId) return null;
+  const min = Number(body.amountMin ?? tag("min"));
+  const max = Number(body.amountMax ?? tag("max"));
+  return {
+    id: ev.id || null,
+    pubkey: ev.pubkey || null,
+    createdAt: Number(ev.created_at || 0),
+    offerId,
+    side: String(body.side ?? tag("s")),
+    currency: String(body.currency ?? tag("c")).toUpperCase(),
+    rail: String(body.rail ?? tag("rail")),
+    amountMin: Number.isFinite(min) ? min : null,
+    amountMax: Number.isFinite(max) ? max : null,
+    arbiterPubHex: String(body.arbiterPubHex ?? tag("arbiter")),
+    fee: String(body.fee ?? (tag("fee") || "0.50% taker / 0% maker"))
+  };
+}
+
+export function parseArbiterProfileEvent(ev) {
+  if (!ev || ev.kind !== KIND_ARBITER_PROFILE || !Array.isArray(ev.tags)) return null;
+  const tag = (name) => {
+    const hit = ev.tags.find((t) => Array.isArray(t) && t[0] === name);
+    return hit && hit[1] != null ? String(hit[1]) : "";
+  };
+  if (tag("t") !== OFFER_NAMESPACE || tag("type") !== "arbiter-profile") return null;
+  let body;
+  try { body = ev.content ? JSON.parse(ev.content) : {}; } catch { return null; }
+  const arbiterId = String(body.arbiterId ?? tag("d").replace(`${OFFER_NAMESPACE}:arbiter:`, ""));
+  const pubHex = String(body.pubHex ?? tag("p"));
+  if (!arbiterId || !/^[0-9a-f]{64}$/i.test(pubHex)) return null;
+  return {
+    id: ev.id || null,
+    pubkey: ev.pubkey || null,
+    createdAt: Number(ev.created_at || 0),
+    arbiterId,
+    pubHex,
+    networks: Array.isArray(body.networks) ? body.networks.map(String) : String(tag("net") || "stagenet").split(","),
+    bondPolicy: String(body.bondPolicy ?? (tag("bond") || "unspecified")),
+    rails: Array.isArray(body.rails) ? body.rails.map(String) : ["*"],
+    feeAddress: body.feeAddress ? String(body.feeAddress) : null
+  };
+}
+
+/**
+ * Deduplicate relay copies by offerId+maker, keeping the newest event.
+ * Bound result to `limit` (default 50) for low-data rendering.
+ */
+export function mergeOfferBook(events, limit = 50) {
+  const byKey = new Map();
+  for (const ev of events || []) {
+    const offer = parseOfferEvent(ev);
+    if (!offer) continue;
+    const key = `${offer.pubkey || ""}:${offer.offerId}`;
+    const prev = byKey.get(key);
+    if (!prev || offer.createdAt >= prev.createdAt) byKey.set(key, offer);
+  }
+  return [...byKey.values()]
+    .sort((a, b) => b.createdAt - a.createdAt || String(a.offerId).localeCompare(String(b.offerId)))
+    .slice(0, Math.min(Math.max(1, Number(limit || 50)), 50));
+}
+
 export function buildTradeRoomFilter({ ephemeralRoomPubHex }) {
   return {
     kinds: [KIND_TRADE_INTENT, KIND_MAKER_ACCEPT, 1059],

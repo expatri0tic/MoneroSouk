@@ -36,6 +36,63 @@ export function fmtXmr12(piconero) {
   return `${whole}.${frac}`;
 }
 
+function buildFeeSplit({
+  side,
+  principalPiconero,
+  recipientAddr,
+  minerFeePiconero,
+  feeAddress,
+  feeRole,
+  feeRouting
+}) {
+  const P = BigInt(principalPiconero);
+  const minerFee = BigInt(minerFeePiconero);
+  if (P <= minerFee) throw new Error("PRINCIPAL_BELOW_MINER_FEE");
+
+  const fee = (P * PROTOCOL_FEE_BPS) / 10_000n;
+  if (fee <= 0n) throw new Error("PROTOCOL_FEE_ZERO");
+
+  if (side === "MAKER_SELLS_XMR") {
+    const netBuyer = P - fee - minerFee;
+    if (netBuyer <= 0n) throw new Error("NET_OUTPUT_NON_POSITIVE");
+    return {
+      protocolFeePiconero: fee,
+      feePiconero: fee,
+      feeBps: PROTOCOL_FEE_BPS_NUM,
+      feePayer: "TAKER",
+      feeRouting,
+      feeRole,
+      feeAddress,
+      minerFeePiconero: minerFee,
+      depositRequiredPiconero: P,
+      outputs: [
+        { role: "BUYER_RECIPIENT", address: recipientAddr, amount: netBuyer },
+        { role: feeRole, address: feeAddress, amount: fee }
+      ]
+    };
+  }
+
+  if (side === "MAKER_BUYS_XMR") {
+    return {
+      protocolFeePiconero: fee,
+      feePiconero: fee,
+      feeBps: PROTOCOL_FEE_BPS_NUM,
+      feePayer: "TAKER",
+      feeRouting,
+      feeRole,
+      feeAddress,
+      minerFeePiconero: minerFee,
+      depositRequiredPiconero: P + fee + minerFee,
+      outputs: [
+        { role: "MAKER_RECIPIENT", address: recipientAddr, amount: P },
+        { role: feeRole, address: feeAddress, amount: fee }
+      ]
+    };
+  }
+
+  throw new Error(`UNKNOWN_SIDE: ${side}`);
+}
+
 /**
  * Mandatory 0.50% taker-pays protocol-fee split (50 bps, 0% maker, floor-rounded to piconero).
  * The fee output is fixed to PROTOCOL_FEE_ADDRESS; callers cannot supply
@@ -49,44 +106,41 @@ export function computeProtocolSplit({
   feeAddress = PROTOCOL_FEE_ADDRESS
 }) {
   if (feeAddress !== PROTOCOL_FEE_ADDRESS) throw new Error("BAD_FEE_ADDRESS");
-  const P = BigInt(principalPiconero);
-  const minerFee = BigInt(minerFeePiconero);
-  if (P <= minerFee) throw new Error("PRINCIPAL_BELOW_MINER_FEE");
+  return buildFeeSplit({
+    side,
+    principalPiconero,
+    recipientAddr,
+    minerFeePiconero,
+    feeAddress,
+    feeRole: "PROTOCOL_FEE",
+    feeRouting: "PROTOCOL"
+  });
+}
 
-  const fee = (P * PROTOCOL_FEE_BPS) / 10_000n;
-  if (fee <= 0n) throw new Error("PROTOCOL_FEE_ZERO");
-
-  if (side === "MAKER_SELLS_XMR") {
-    const netBuyer = P - fee - minerFee;
-    if (netBuyer <= 0n) throw new Error("NET_OUTPUT_NON_POSITIVE");
-    return {
-      protocolFeePiconero: fee,
-      feeBps: PROTOCOL_FEE_BPS_NUM,
-      feePayer: "TAKER",
-      minerFeePiconero: minerFee,
-      depositRequiredPiconero: P,
-      outputs: [
-        { role: "BUYER_RECIPIENT", address: recipientAddr, amount: netBuyer },
-        { role: "PROTOCOL_FEE", address: feeAddress, amount: fee }
-      ]
-    };
+/**
+ * Disputed-release split: same mandatory single 50 bps taker-pays output,
+ * routed directly to the chosen arbiter's fee address. The destination is
+ * validated as a Monero address and is bound into txLockDigest v2.
+ */
+export function computeArbiterDisputeSplit({
+  side,
+  principalPiconero,
+  recipientAddr,
+  minerFeePiconero = DEFAULT_MINER_FEE_PICONERO,
+  arbiterFeeAddress
+}) {
+  if (typeof arbiterFeeAddress !== "string" || !/^[1-9A-HJ-NP-Za-km-z]{95,106}$/.test(arbiterFeeAddress)) {
+    throw new Error("BAD_ARBITER_FEE_ADDRESS");
   }
-
-  if (side === "MAKER_BUYS_XMR") {
-    return {
-      protocolFeePiconero: fee,
-      feeBps: PROTOCOL_FEE_BPS_NUM,
-      feePayer: "TAKER",
-      minerFeePiconero: minerFee,
-      depositRequiredPiconero: P + fee + minerFee,
-      outputs: [
-        { role: "MAKER_RECIPIENT", address: recipientAddr, amount: P },
-        { role: "PROTOCOL_FEE", address: feeAddress, amount: fee }
-      ]
-    };
-  }
-
-  throw new Error(`UNKNOWN_SIDE: ${side}`);
+  return buildFeeSplit({
+    side,
+    principalPiconero,
+    recipientAddr,
+    minerFeePiconero,
+    feeAddress: arbiterFeeAddress,
+    feeRole: "ARBITER_FEE",
+    feeRouting: "ARBITER"
+  });
 }
 
 /**
