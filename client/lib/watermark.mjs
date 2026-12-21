@@ -1,7 +1,4 @@
-// Trade-reference receipt overlay for dispute evidence.
-// Stamps "MoneroSouk | <TRADE_ID> | <UTC_DATE>" as a trade marker; it does
-// not prove when the receipt was photographed or prevent reuse. For paper
-// receipts, use a receiver-chosen physical code.
+// Trade-reference receipt overlay for dispute evidence; not proof of timing or reuse resistance.
 
 export function formatWatermarkText(
   tradeId,

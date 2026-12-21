@@ -1,6 +1,4 @@
-// NIP-58 badge primitives for beta-era volunteer arbiters.
-// Definitions and awards are unsigned templates; the issuer signs them with
-// NIP-01 (kind 8 / 30009 / 30008). Recipients are named with a p tag.
+// NIP-58 badge templates for beta-era arbiters; issuer signs kind 8/30009/30008.
 
 export const KIND_BADGE_DEFINITION = 30009;
 export const KIND_BADGE_AWARD = 8;

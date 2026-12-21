@@ -1,4 +1,4 @@
-// Airgapped Crypto WebWorker: strip all network globals before touching keys or WASM memory
+// Airgapped crypto worker: network globals stripped before keys or wasm memory.
 self.fetch = undefined;
 self.WebSocket = undefined;
 self.XMLHttpRequest = undefined;
@@ -86,8 +86,8 @@ async function persistSeedHex(seedHex) {
   });
 }
 
-// monero_2of3.wasm: raw C-ABI exports. Bytes arrive from the main thread because
-// fetch is deleted above on purpose. No network code ever runs in this worker.
+// monero_2of3.wasm: raw C-ABI exports; bytes arrive from main thread.
+// fetch is deleted above; no network code runs in this worker.
 const wasmState = {
   instance: null,
   ready: false,

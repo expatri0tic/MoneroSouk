@@ -1,10 +1,5 @@
 // Per-trade-room envelope sealing (zero NPM, browser + Node).
-//
-// ed25519 ECDH -> HKDF-SHA256 -> ChaCha20 (RFC 8439, counter 1) -> HMAC-SHA256.
-// Envelope shape matches a NIP-59 gift wrap (kind 1059, single ["p", peer] tag)
-// but the wire crypto is NOT NIP-44 v2: NIP-44 is defined over secp256k1, and
-// this client has no secp256k1 stack. Interop with a real NIP-44 client would
-// need a secp256k1 port. Until then only this client can open these envelopes.
+// ed25519 ECDH -> HKDF-SHA256 -> ChaCha20 -> HMAC-SHA256; not NIP-44 v2.
 import { ed25519SharedSecret, bytesToHex, hexToBytes, utf8Bytes } from "./ed25519.mjs";
 
 const HKDF_SALT = utf8Bytes("xmr-counter-room-v1");
@@ -103,10 +98,7 @@ async function deriveKeys(mySeed32, peerPub32, info) {
   return { encKey: okm.subarray(0, 32), macKey: okm.subarray(32, 64) };
 }
 
-/**
- * Seal plaintext bytes to one peer. `info` binds the envelope to a trade/round
- * so a packet cannot be replayed into another room.
- */
+// Seal plaintext to one peer; `info` binds the envelope to a trade/round.
 export async function sealToPeer({ plaintext, mySeed32, peerPub32, info, nonce12 }) {
   const { encKey, macKey } = await deriveKeys(mySeed32, peerPub32, info);
   const nonce = nonce12 || globalThis.crypto.getRandomValues(new Uint8Array(12));

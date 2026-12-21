@@ -1,4 +1,4 @@
-// Zero-Dependency 3-Screen Mobile Controller (strict textContent, IndexedDB-resumable)
+// Zero-dependency mobile controller: strict textContent, IndexedDB-resumable.
 import {
   PICONERO,
   fmtXmr12,
@@ -10,7 +10,6 @@ import {
   enforceNpubStarterLimit,
   activatePaymentWindow,
   markPaymentSentAndLockCancel,
-  Pluggable2of3Session,
   evaluateDelayedPrivacyNudges
 } from "./lib/protocol.mjs";
 import {
@@ -49,7 +48,6 @@ let workerSeq = 0;
 let catalog = null;
 let strings = {};
 let side = "MAKER_SELLS_XMR";
-let activeSession = null;
 let activeTrade = null;
 let nostrIdentityPubHex = null;
 let settledTradesCount = Number(localStorage.getItem("xmr_settled_count") || 0);
@@ -106,8 +104,7 @@ async function loadNostrIdentity() {
   renderOnboarding();
 }
 
-function renderOnboarding() {
-  if (!$("ob-summary")) return;
+function onboardingState() {
   const vouches = Number(localStorage.getItem("xmr_vouch_count") || 0);
   const wot = Number(localStorage.getItem("xmr_wot_score") || 0);
   const state = evaluateArbiterOnboarding({
@@ -116,6 +113,12 @@ function renderOnboarding() {
     signedVouches: vouches,
     wotScore: wot
   });
+  return { vouches, wot, state };
+}
+
+function renderOnboarding() {
+  if (!$("ob-summary")) return;
+  const { vouches, wot, state } = onboardingState();
   $("ob-summary").textContent = [
     `Identity      : ${nostrIdentityPubHex ? nostrIdentityPubHex.slice(0, 20) + "..." : "not ready"}`,
     `Beta trades   : ${settledTradesCount}`,
@@ -180,8 +183,7 @@ function renderWasmStatus(st) {
   }
 }
 
-// Main thread fetches the wasm bytes (the worker has fetch deleted on boot)
-// and hands them over; instantiate + self-test run inside the airgapped worker.
+// Main thread fetches wasm bytes; worker has fetch deleted and runs self-test.
 async function initSignerWasm() {
   try {
     const res = await fetch("./monero_2of3.wasm");
@@ -454,8 +456,6 @@ $("btn-start").onclick = async () => {
     crypto.getRandomValues(rnd);
     const tradeId = "TRD-" + bytesToHex(rnd).toUpperCase();
     const arbiterId = $("sel-arbiter").value;
-    activeSession = new Pluggable2of3Session(tradeId, arbiterId);
-
     const jitter = await computeCurrencyJitter({
       tradeId,
       baseAmount: amt,
@@ -483,9 +483,7 @@ $("btn-start").onclick = async () => {
       banner: null
     };
 
-    // First pass: the browser tab is one role; peer room keys arrive over the
-    // relay once OFFER_ACCEPTED exchanges them. Until then the room shows
-    // OFFER_ACCEPTED and the local ceremony demo is available.
+    // First pass: tab is one role; peer room keys arrive after OFFER_ACCEPTED.
     activeTrade.ceremony = {
       role: side === "MAKER_SELLS_XMR" ? "BUYER" : "SELLER",
       roleIndex: side === "MAKER_SELLS_XMR" ? ROLE_INDEX.BUYER : ROLE_INDEX.SELLER,
@@ -648,8 +646,7 @@ $("btn-dispute").onclick = async () => {
     const payoutOut = activeTrade.split.outputs.find((o) => o.role === "BUYER_RECIPIENT" || o.role === "MAKER_RECIPIENT");
     if (!payoutOut) throw new Error("MISSING_RECIPIENT_ADDRESS");
     const arb = (catalog.defaultArbiters || []).find((a) => a.id === activeTrade.arbiterId);
-    // Beta maintainer arbiters use the stagenet fee address until a volunteer
-    // profile publishes its own arbiter fee address.
+    // Beta maintainers use the stagenet fee address until a volunteer publishes one.
     const arbiterFeeAddress = (arb && arb.feeAddress) || PROTOCOL_FEE_ADDRESS;
     activeTrade.split = computeArbiterDisputeSplit({
       side: activeTrade.side,
@@ -711,14 +708,7 @@ $("btn-publish").onclick = async () => {
 $("btn-arbiter-profile").onclick = async () => {
   try {
     if (!nostrIdentityPubHex) throw new Error("NOSTR_IDENTITY_NOT_READY");
-    const vouches = Number(localStorage.getItem("xmr_vouch_count") || 0);
-    const wot = Number(localStorage.getItem("xmr_wot_score") || 0);
-    const state = evaluateArbiterOnboarding({
-      hasPersistentIdentity: Boolean(nostrIdentityPubHex),
-      settledTrades: settledTradesCount,
-      signedVouches: vouches,
-      wotScore: wot
-    });
+    const { state } = onboardingState();
     if (!state.eligible) throw new Error(`ONBOARDING_INCOMPLETE: ${state.missing.join(", ")}`);
     const fee = $("ob-fee-address").value.trim() || PROTOCOL_FEE_ADDRESS;
     if (!/^[1-9A-HJ-NP-Za-km-z]{95,106}$/.test(fee)) throw new Error("BAD_ARBITER_FEE_ADDRESS");

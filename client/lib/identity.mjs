@@ -1,6 +1,4 @@
-// Persistent Nostr identity derivation (Milestone 3).
-// The recovery seed remains the single backup secret; the secp256k1 Nostr key
-// is domain-separated so it is never reused as the Ed25519 reputation key.
+// Persistent Nostr identity: recovery seed stays backup; key is domain-separated.
 import { sha256, bytesToHex, utf8Bytes } from "./ed25519.mjs";
 
 export async function deriveNostrSecretHex(identitySeedHex) {
@@ -11,8 +9,4 @@ export async function deriveNostrSecretHex(identitySeedHex) {
     utf8Bytes(`MONEROSOUK_NOSTR_IDENTITY_V1|${identitySeedHex.toLowerCase()}`)
   );
   return bytesToHex(digest);
-}
-
-export function isValidNostrPubHex(pubHex) {
-  return typeof pubHex === "string" && /^[0-9a-f]{64}$/i.test(pubHex);
 }

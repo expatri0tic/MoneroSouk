@@ -1,6 +1,4 @@
-// Live stagenet chain operations for MoneroSouk.
-// Lookup Set A: multi-node get_outs decoy fetch + tx verification.
-// Broadcast Set B: raw tx submission only. No hidden retries on a failed node.
+// Live stagenet chain ops. Lookup Set A: get_outs + verification; broadcast Set B only.
 import {
   CANDIDATES_PER_INPUT,
   RING_SIZE,
@@ -37,7 +35,7 @@ function jsonHeaders() {
   return { "Content-Type": "application/json" };
 }
 
-/** POST JSON to a monerod endpoint. noCors returns an opaque response (broadcast only). */
+// POST JSON to monerod; noCors returns an opaque response (broadcast only).
 export async function postRpc({
   url,
   path = "/json_rpc",
@@ -75,7 +73,7 @@ export async function getInfo(node, opts = {}) {
   return { ...info, url: n.url, operator: n.operator || null };
 }
 
-/** Query every Set A node; fail closed on wrong chain or missing quorum. */
+// Query all Set A nodes; fail closed on wrong chain or missing quorum.
 export async function getLookupPoolInfo(nodes, opts = {}) {
   const list = normalizeNodes(nodes);
   if (list.length < 2) throw new Error("RING_QUORUM_REQUIRED: Need at least 2 Lookup Set A nodes.");
@@ -101,7 +99,7 @@ export function selectRing16(unlocked, realOutputIndex) {
   }));
 }
 
-/** One sorted get_outs request per node; any malformed reply aborts (zero retries). */
+// One sorted get_outs request per node; malformed replies abort with zero retries.
 export async function fetchGetOutsSingleShotFromNode(node, {
   realOutputIndex,
   candidateIndices,
@@ -132,7 +130,7 @@ export async function fetchGetOutsSingleShotFromNode(node, {
   return selectRing16(unlocked, realOutputIndex);
 }
 
-/** >= 2 independent Set A nodes must agree on every key, mask, and index. */
+// At least two Set A nodes must agree on every key, mask, and index.
 export async function fetchDecoyRingFromLookupNodes({
   lookupNodes,
   realOutputIndex,
@@ -173,7 +171,7 @@ export async function fetchTransactions(nodes, txids, {
   return results;
 }
 
-/** Exact acceptance rule: txid in txs with in_pool/block_height, absent from missed_tx. */
+// Acceptance: txid in txs with in_pool/block_height, absent from missed_tx.
 export function verifyTxAccepted({ txid, response }) {
   const id = String(txid || "").toLowerCase();
   if (!/^[0-9a-f]{64}$/.test(id)) throw new Error("BAD_TXID");
@@ -201,7 +199,7 @@ export async function verifyBroadcastTx({
   return checks[0];
 }
 
-/** Broadcast strictly on Set B; verify on Set A (no retry loop). */
+// Broadcast strictly on Set B; verify on Set A (no retry loop).
 export async function broadcastSignedTx({
   txHex,
   txid,
@@ -228,7 +226,7 @@ export async function broadcastSignedTx({
   return { broadcastNode: node.url, verified };
 }
 
-/** Scan a decoded tx for group outputs and return 0/10 .. 10/10 confirmation stage. */
+// Scan a decoded tx for group outputs; return 0/10 .. 10/10 confirmation stage.
 export function scanDepositTx({
   txRecord,
   txJson,

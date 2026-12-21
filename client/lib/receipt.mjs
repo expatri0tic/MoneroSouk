@@ -1,5 +1,4 @@
-// Receiver-generated per-trade fiat verification code (Milestone 3).
-// Shown next to the receipt as a fresh handshake marker, not payment proof.
+// Receiver-generated per-trade fiat handshake marker; not payment proof.
 import { sha256, utf8Bytes } from "./ed25519.mjs";
 
 // Vowel-free 32-symbol alphabet; one byte maps uniformly onto 5 bits.

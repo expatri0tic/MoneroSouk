@@ -57,7 +57,6 @@ function buildFeeSplit({
     if (netBuyer <= 0n) throw new Error("NET_OUTPUT_NON_POSITIVE");
     return {
       protocolFeePiconero: fee,
-      feePiconero: fee,
       feeBps: PROTOCOL_FEE_BPS_NUM,
       feePayer: "TAKER",
       feeRouting,
@@ -75,7 +74,6 @@ function buildFeeSplit({
   if (side === "MAKER_BUYS_XMR") {
     return {
       protocolFeePiconero: fee,
-      feePiconero: fee,
       feeBps: PROTOCOL_FEE_BPS_NUM,
       feePayer: "TAKER",
       feeRouting,
@@ -93,11 +91,7 @@ function buildFeeSplit({
   throw new Error(`UNKNOWN_SIDE: ${side}`);
 }
 
-/**
- * Mandatory 0.50% taker-pays protocol-fee split (50 bps, 0% maker, floor-rounded to piconero).
- * The fee output is fixed to PROTOCOL_FEE_ADDRESS; callers cannot supply
- * an arbitrary destination or opt out.
- */
+// Mandatory 0.50% taker-pays split; fee destination fixed to PROTOCOL_FEE_ADDRESS.
 export function computeProtocolSplit({
   side,
   principalPiconero,
@@ -117,11 +111,7 @@ export function computeProtocolSplit({
   });
 }
 
-/**
- * Disputed-release split: same mandatory single 50 bps taker-pays output,
- * routed directly to the chosen arbiter's fee address. The destination is
- * validated as a Monero address and is bound into txLockDigest v2.
- */
+// Disputed release: same 50 bps output, routed to the chosen arbiter fee address.
 export function computeArbiterDisputeSplit({
   side,
   principalPiconero,
@@ -143,9 +133,7 @@ export function computeArbiterDisputeSplit({
   });
 }
 
-/**
- * Supports Floating Spot, Parallel/USDT Street FX Multiplier, Fixed Rate, and Crash-Guard Floors/Ceilings.
- */
+// Floating spot, USDT street FX, fixed rate, and crash-guard floors/ceilings.
 export function computeProtectedRate({
   side,
   pricingMode = "FLOATING_SPOT",
@@ -175,10 +163,7 @@ export function computeProtectedRate({
   return { effectiveRate: rawRate, floatingRate: rawRate, boundTriggered: null };
 }
 
-/**
- * New-npub Starter Limits:
- * Allows 0-XMR beginners to onboard up to starterLimit, while requiring settled npub trade receipts for size.
- */
+// New-npub starter cap; larger sizes need settled trade receipts.
 export function enforceNpubStarterLimit({
   amount,
   currencyMeta,
@@ -197,9 +182,7 @@ export function enforceNpubStarterLimit({
   return true;
 }
 
-/**
- * Currency-aware anti-triangulation jitter across 2-dp, 0-dp (IDR/JPY/KRW/PYG/VND), 8-dp (BTC), and memo-less rails.
- */
+// Currency-aware anti-triangulation jitter across 2-dp, 0-dp, 8-dp, and memo-less rails.
 export async function computeCurrencyJitter({ tradeId, baseAmount, currencyMeta, railMeta }) {
   const digest = await sha256(utf8Bytes(`JITTER_V2|${tradeId}`));
   const word = ((digest[0] << 24) | (digest[1] << 16) | (digest[2] << 8) | digest[3]) >>> 0;
@@ -240,10 +223,7 @@ export async function computeCurrencyJitter({ tradeId, baseAmount, currencyMeta,
   };
 }
 
-/**
- * Tiered Payment Window & FIAT_MARKED_SENT Cancel-Lock State Machine.
- * Handles 90m Instant Push, 60m Crypto Bridge, 24h Cash in Person, and 10d Cash by Mail.
- */
+// Tiered payment window and FIAT_MARKED_SENT cancel-lock state machine.
 export function activatePaymentWindow(tradeRecord, nowUnixSec, windowMinutes = 90) {
   if (tradeRecord.state !== "AWAITING_ONCHAIN_DEPOSIT") {
     throw new Error(`INVALID_TRANSITION: Cannot confirm deposit from [${tradeRecord.state}].`);
@@ -287,9 +267,7 @@ export function cancelExpiredUnpaidTrade(tradeRecord, nowUnixSec) {
   return tradeRecord;
 }
 
-/**
- * Pluggable Slot #3 Arbiter Announcement & Setup Transcript Authentication (RFC 8032 Ed25519).
- */
+// Pluggable Slot #3 arbiter announcement authentication (RFC 8032 Ed25519).
 export function canonicalJsonBytes(obj) {
   const keys = Object.keys(obj).sort();
   const normalized = {};
@@ -330,10 +308,7 @@ export async function verifyPluggableArbiter({
   return true;
 }
 
-/**
- * Pure 2-of-3 Threshold Session Model (BUYER=1, SELLER=2, CHOSEN_ARBITER=3, T=2).
- * Mirrors the wasm32 monero-oxide ClsagMultisig state transitions & single-burn nonce rule.
- */
+// Pure 2-of-3 session model (BUYER=1, SELLER=2, CHOSEN_ARBITER=3, T=2).
 export class Pluggable2of3Session {
   constructor(tradeId, chosenArbiterNpub) {
     this.tradeId = tradeId;
@@ -397,9 +372,7 @@ export class Pluggable2of3Session {
   }
 }
 
-/**
- * Progressive Non-Day-1 Privacy Warnings.
- */
+// Progressive non-day-1 privacy warnings.
 export function evaluateDelayedPrivacyNudges({
   accountAgeHours = 0,
   completedTrades = 0,

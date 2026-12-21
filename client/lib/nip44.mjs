@@ -1,9 +1,5 @@
-// NIP-44 v2 (secp256k1 ECDH + HKDF-SHA256 + ChaCha20 + HMAC-SHA256).
-// Zero NPM. The secp256k1 ECDH step comes from the wasm signer via the
-// injected `ecdh(sk, peer)` callback; everything else is WebCrypto/JS.
-//
-// Strict fail-closed: unknown version (# or != 2), short payloads, bad base64,
-// bad MAC, invalid padding, zero/non-zero suffix and bad UTF-8 all throw.
+// NIP-44 v2 (secp256k1 ECDH + HKDF-SHA256 + ChaCha20 + HMAC-SHA256), zero NPM.
+// Fail-closed: bad version, length, base64, MAC, padding, suffix, or UTF-8 throws.
 import { chacha20 } from "./room_seal.mjs";
 
 const V2 = 2;
@@ -123,7 +119,7 @@ export function unpad(padded) {
   return padded.subarray(prefixLen, prefixLen + n).slice();
 }
 
-/** HKDF-Extract(salt="nip44-v2", IKM=shared_x) — conversation key. */
+// HKDF-Extract(salt="nip44-v2", IKM=shared_x) -> conversation key.
 export async function conversationKeyFromShared(sharedX) {
   if (!(sharedX instanceof Uint8Array) || sharedX.length !== 32) {
     throw new Error("NIP44_BAD_SHARED_SECRET");
@@ -131,10 +127,7 @@ export async function conversationKeyFromShared(sharedX) {
   return hmacSha256(te.encode("nip44-v2"), sharedX);
 }
 
-/**
- * Derive the NIP-44 v2 conversation key. `ecdh(skBytes, peerXonlyBytes)` must
- * resolve to the 32-byte raw shared x-coordinate (ABI v6 `SECP_ECDH`).
- */
+// Derive conversation key; ecdh(sk, peer) must return 32-byte raw shared x.
 export async function getConversationKey(secretKey, peerPubXonly, ecdh) {
   if (typeof ecdh !== "function") throw new Error("NIP44_ECDH_REQUIRED");
   if (!(secretKey instanceof Uint8Array) || secretKey.length !== 32) {
