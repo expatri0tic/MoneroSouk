@@ -270,6 +270,7 @@ async function setSigner(ctx, signer) {
   portalState.profile = null;
   portalState.ownerApps = [];
   portalState.activePubkeys = [];
+  portalState.deskOpen = false;
   if (signer.pubkey === OWNER_PUBKEY) {
     void loadOwnerData(ctx);
   }
@@ -617,18 +618,38 @@ function renderPortal() {
     parts.push(profileForm(portalCtx));
     const owner = ownerPanel(portalCtx);
     if (owner) parts.push(owner);
+    parts.push(el("button", {
+      class: "btn-primary", type: "button",
+      onclick: () => { portalState.deskOpen = !portalState.deskOpen; renderPortal(); }
+    }, portalState.deskOpen ? "Close Arbiter Desk" : "Open Arbiter Desk"));
+    if (portalState.deskOpen) parts.push(el("div", { id: "arbiter-desk-host" }));
     parts.push(applyPanel(portalCtx));
     parts.push(el("button", { class: "btn-ghost small", type: "button", onclick: () => { portalState.signer = null; portalState.notice = ""; renderPortal(); } }, "Sign Out"));
   } else {
     parts.push(loginPanel(portalCtx));
   }
   portalRoot.append(...parts);
+  if (portalState.deskOpen && portalState.signer) {
+    const host = portalRoot.querySelector("#arbiter-desk-host");
+    if (host) {
+      const relays = typeof portalCtx.relays === "function" ? portalCtx.relays() : (portalCtx.relays || []);
+      import("./arbiter_desk.mjs").then(({ mountArbiterDesk }) => mountArbiterDesk({
+        root: host,
+        authSigner: portalState.signer,
+        signerCall: portalCtx.signer,
+        relays,
+        getArbiterFeeAddress: () => portalState.profile?.moneroAddress || portalState.profile?.feeAddress || ""
+      })).catch((err) => {
+        host.textContent = `Arbiter Desk unavailable: ${String(err && err.message ? err.message : err)}`;
+      });
+    }
+  }
 }
 
 export async function mountArbiterPortal(ctx) {
   portalCtx = ctx;
   portalRoot = ctx.root;
-  if (!portalState) portalState = { signer: null, notice: "", profile: null, ownerApps: [], activePubkeys: [], pairUri: "", pairing: null };
+  if (!portalState) portalState = { signer: null, notice: "", profile: null, ownerApps: [], activePubkeys: [], pairUri: "", pairing: null, deskOpen: false };
   if (ctx.route) portalState.route = ctx.route;
   renderPortal();
   return { render: renderPortal };

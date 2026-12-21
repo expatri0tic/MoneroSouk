@@ -6,6 +6,7 @@
 <title>MoneroSouk: buy and sell Monero with people, not a company</title>
 <meta name="description" content="MoneroSouk is a peer-to-peer marketplace for buying and selling Monero with local payment methods. No account, no middleman holding your coins. Free beta preview.">
 <meta name="color-scheme" content="dark">
+<meta http-equiv="onion-location" content="http://kkfytyloksrf77iewwwyiwhcnbybvo5uezu5r3wdxtxk5wnnd2cpofad.onion/" />
 <meta property="og:type" content="website">
 <meta property="og:title" content="MoneroSouk">
 <meta property="og:description" content="Buy and sell Monero with real people. No account, no middleman holding your coins.">
@@ -22,7 +23,7 @@
 
 <div class="banner">
   <div class="wrap">
-    <strong>BETA PREVIEW:</strong> MoneroSouk is early open-source software and has not been independently audited. It runs on a test version of Monero, so do not send real XMR yet.
+    <strong>MAINNET BETA:</strong> MoneroSouk is early open-source software and has not been independently audited. Mainnet beta allows a maximum of 1 XMR per trade. Use small amounts at your own risk.
   </div>
 </div>
 
@@ -37,6 +38,7 @@
     <a href="#fees">Fees</a>
     <a href="#security">Safety</a>
     <a href="#download">Get started</a>
+    <a href="arbitrate.html">Arbitrate</a>
     <a href="verify.html">Verify</a>
   </nav>
 </header>
@@ -51,12 +53,12 @@
       <a class="btn btn-primary" href="./app/">Open the beta app</a>
       <a class="btn" href="#how">See how it works</a>
     </div>
-    <p class="lead">Free beta preview. Test network only.</p>
+    <p class="lead">Free Mainnet beta, unaudited. Maximum 1 XMR per trade. Use small amounts at your own risk.</p>
   </section>
 
   <section id="what">
     <h2 class="section-title">A marketplace for Monero, nothing else</h2>
-    <p class="lead">MoneroSouk is for one job: helping people buy and sell Monero with the payment methods they already use: bank transfer, mobile money, cash, and more. There are no product listings, no altcoin pairs, and no exchange account.</p>
+    <p class="lead">MoneroSouk is for one job: helping people buy and sell Monero with the payment methods they already use: bank transfer, mobile money, cash, and more. There are no product listings, no altcoin pairs, and no company holding an account for you.</p>
     <div class="grid-2">
       <div class="card">
         <h3>Your coins stay yours</h3>
@@ -87,7 +89,7 @@
       <li><strong>Pay each other directly.</strong> The buyer pays the seller using their agreed method. Payment details never go through MoneroSouk.</li>
       <li><strong>Release the XMR and finish.</strong> Once payment is confirmed, buyer and seller release the Monero to the buyer. The arbiter only gets involved if something goes wrong.</li>
     </ol>
-    <p class="lead">The public beta runs on a test version of Monero. Real-money trading is not enabled yet; wait for the signed beta and independent audit before using real funds.</p>
+    <p class="lead">The public beta runs on Monero mainnet. It has not been independently audited, limits each trade to 1 XMR, and should be used with small amounts at your own risk.</p>
   </section>
 
   <section id="fees">
@@ -100,10 +102,10 @@
       </div>
       <div class="card">
         <h3>Accepting an offer: 0.50%</h3>
-        <p>The person accepting an offer pays a flat 0.50% when the trade completes. That fee keeps the project running on normal trades. If a trade is disputed, the same 0.50% goes to the arbiter who resolves it. The in-app dispute controls are still being finished.</p>
+        <p>The person accepting an offer pays a flat 0.50% when the trade completes. Normal trades fund protocol maintenance. If a trade is disputed, the full 0.50% is paid to the arbiter who resolves it.</p>
       </div>
       <div class="card">
-        <h3>No hidden spread</h3>
+        <h3>One clear price</h3>
         <p>The price is the one you agree with the other person. MoneroSouk does not add a markup.</p>
       </div>
     </div>
@@ -126,8 +128,8 @@
         <p>The website is the easiest way to try the beta. Like any website, it depends on the domain and hosting being honest. That is why the code and every release are public and signed.</p>
       </div>
       <div class="card">
-        <h3>Extra protection (coming later)</h3>
-        <p>A Tor mirror and a signed Android app are planned for people who want stronger privacy and tamper checks. They are not available yet.</p>
+        <h3>Extra protection</h3>
+        <p>A Tor mirror is available now for people who want stronger privacy. A signed Android app is planned and will be listed when ready.</p>
       </div>
     </div>
   </section>
@@ -139,13 +141,13 @@
       <p><strong>What an arbiter does:</strong> Acts as the neutral tie-breaker if a buyer and seller cannot sort out a problem on their own. Normal trades finish without the arbiter ever stepping in.</p>
       <p><strong>What it takes:</strong> Independent volunteers with an established public profile, hands-on time testing the beta, and a vouch from an active arbiter. No server or special hardware required.</p>
       <p><strong>Before leaving beta:</strong> At least 3 independent volunteer arbiters will be active, and expatri0tic leaves the default arbiter list within 90 days of beta launch.</p>
-      <p><strong>Want to help?</strong> Open an issue on GitHub (linked in the footer), use <a href="https://expatriotic.me/contact" rel="noopener">expatriotic.me/contact</a>, or send a public Nostr message (no DMs) to <code style="overflow-wrap:anywhere">npub138xw4ym33jw06g0u2mesxlmgj2esgecrpwnlrcy9v503hh6wqzmscakdee</code>. In-app arbiter sign-up is also in progress.</p>
+      <p><strong>Want to help?</strong> <a href="arbitrate.html">Apply to volunteer as an arbiter</a> and use the <a href="./app/#arbiter">Arbiter login</a> to manage a profile. No Nostr account is required: a PGP-signed public proof is accepted for Stacker News, Monero Research Lab or Lounge, GitHub, personal site, X, Matrix, Telegram, or Signal. The project contact page at <a href="https://expatriotic.me/contact" rel="noopener">expatriotic.me/contact</a> and the public Nostr key <code style="overflow-wrap:anywhere">npub138xw4ym33jw06g0u2mesxlmgj2esgecrpwnlrcy9v503hh6wqzmscakdee</code> remain available.</p>
     </div>
   </section>
 
   <section id="download">
     <h2 class="section-title">Try MoneroSouk</h2>
-    <p class="lead">The web app is the only public way to try the beta today. It runs on Monero's test network.</p>
+    <p class="lead">The web app is the public way to try the Mainnet beta today. It has not been independently audited and caps each trade at 1 XMR.</p>
     <div class="grid-2">
       <div class="card">
         <h3>Web app <span class="tag now">available now</span></h3>
@@ -157,8 +159,9 @@
         <p>A signed Android app is planned after the beta. When it is ready, the download will be posted here.</p>
       </div>
       <div class="card">
-        <h3>Tor mirror <span class="tag">planned</span></h3>
-        <p>A private Tor address for the site and app is planned. It is not available yet.</p>
+        <h3>Tor mirror <span class="tag now">available now</span></h3>
+        <p>Open the Tor mirror in Tor Browser.</p>
+        <p><a href="http://kkfytyloksrf77iewwwyiwhcnbybvo5uezu5r3wdxtxk5wnnd2cpofad.onion/app/" rel="noopener">Open the .onion app mirror</a></p>
       </div>
     </div>
     <p class="lead">Want to look behind the curtain? Source code, releases, and technical notes are on GitHub. Link at the bottom of this page.</p>

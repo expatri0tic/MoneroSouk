@@ -1,5 +1,5 @@
 // Language direction helper for Arabic and Urdu.
-export const RTL_LANGS = Object.freeze(["ar", "ur"]);
+export const RTL_LANGS = Object.freeze(["ar", "ur", "fa"]);
 
 export function dirForLang(lang) {
   return RTL_LANGS.includes(String(lang || "").toLowerCase()) ? "rtl" : "ltr";

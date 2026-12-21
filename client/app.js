@@ -37,7 +37,6 @@ import { assertDisjointNodeSets } from "./lib/rpc_guard.mjs";
 import { nodeSetsForHost, parseNodeList } from "./lib/node_pools.mjs";
 import { CrashSafeJournal } from "./lib/storage_idb.mjs";
 import {
-  runThreePartyTxCeremony,
   ROLE_INDEX
 } from "./lib/trade_room.mjs";
 import { watermarkAndCompressReceiptImage } from "./lib/watermark.mjs";
@@ -564,6 +563,9 @@ $("btn-start").onclick = async () => {
     crypto.getRandomValues(rnd);
     const tradeId = "TRD-" + bytesToHex(rnd).toUpperCase();
     const arbiterId = $("sel-arbiter").value;
+    const arbiter = findArbiter(arbiterId) || arbiterPool()[0];
+    const localRole = side === "MAKER_SELLS_XMR" ? ROLE_INDEX.BUYER : ROLE_INDEX.SELLER;
+    const receiveAddress = $("inp-dest").value.trim();
     const jitter = await computeCurrencyJitter({
       tradeId,
       baseAmount: amt,
@@ -576,7 +578,8 @@ $("btn-start").onclick = async () => {
       code,
       rail,
       winMins: catalog.tiers[rail.tier].defaultWindowMinutes,
-      arbiterId,
+      arbiterId: arbiter.id,
+      arbiterPubHex: arbiter.pubHex,
       side,
       tipBps,
       principalPiconero: piconero,
@@ -585,6 +588,9 @@ $("btn-start").onclick = async () => {
       verificationCode: null,
       split,
       jitter,
+      receiveAddress,
+      buyerAddress: localRole === ROLE_INDEX.BUYER ? receiveAddress : "",
+      sellerAddress: localRole === ROLE_INDEX.SELLER ? receiveAddress : "",
       // Fresh per-trade room key, separate from the persistent reputation key.
       ephemeralRoomSeedHex: deriveTwoKeyIdentitySplit().ephemeralTradeRoomSeedHex,
       state: "AWAITING_ONCHAIN_DEPOSIT",
@@ -594,10 +600,17 @@ $("btn-start").onclick = async () => {
     // First pass: tab is one role; peer room keys arrive after OFFER_ACCEPTED.
     activeTrade.ceremony = {
       role: side === "MAKER_SELLS_XMR" ? "BUYER" : "SELLER",
-      roleIndex: side === "MAKER_SELLS_XMR" ? ROLE_INDEX.BUYER : ROLE_INDEX.SELLER,
+      roleIndex: localRole,
       state: "OFFER_ACCEPTED",
       peers: []
     };
+
+    try {
+      const desk = await import("./lib/arbiter_desk.mjs");
+      await desk.prepareTradeRoom({ activeTrade, signer: ceremonySigner, relays: relayList() });
+    } catch (err) {
+      activeTrade.banner = `Arbiter invite not sent: ${String(err && err.message ? err.message : err)}`;
+    }
 
     await journal.saveCheckpoint(tradeId, activeTrade.state, activeTrade);
     renderRoom(activeTrade);
@@ -650,7 +663,6 @@ $("btn-release").onclick = async () => {
   if (!check.ok) {
     return alert(`2-of-3 wasm signer unavailable: ${check.error || "self-test failed"}`);
   }
-  const liveTransports = [];
   try {
     const payoutReview = async (p) => {
       const label = p.feeRouting === "ARBITER" ? "ARBITER (50 bps dispute fee)" : "PROTOCOL (50 bps fee)";
@@ -673,41 +685,16 @@ $("btn-release").onclick = async () => {
     };
     const isDispute = activeTrade.feeRouting === "ARBITER";
     activeTrade.banner = isDispute
-      ? "Running 2-of-3 DKG, address encoding, tx build + CLSAG over live Nostr relays (one party + ARBITER dispute coalition)…"
-      : "Running 2-of-3 DKG, address encoding, tx build + CLSAG over live Nostr relays (BUYER + SELLER; ARBITER offline)…";
+      ? "Running Slot #3 DKG and signed release over live Nostr relays (chosen party + ARBITER)…"
+      : "Running Slot #3 DKG and signed release over live Nostr relays (BUYER + SELLER; ARBITER offline)…";
     renderRoom(activeTrade);
     const t0 = Date.now();
-    const payoutOut = activeTrade.split.outputs.find((o) => o.role === "BUYER_RECIPIENT" || o.role === "MAKER_RECIPIENT");
-    const feeOut = activeTrade.split.outputs.find((o) => o.role === "PROTOCOL_FEE" || o.role === "ARBITER_FEE");
-    if (!payoutOut) throw new Error("MISSING_RECIPIENT_ADDRESS");
-    if (!feeOut) throw new Error("MISSING_FEE_ADDRESS");
-    const recipient = payoutOut.address;
-    const feeTip = feeOut.address;
-    const localRole = activeTrade.ceremony && activeTrade.ceremony.roleIndex
-      ? activeTrade.ceremony.roleIndex
-      : ROLE_INDEX.BUYER;
-    const coalition = isDispute
-      ? [...new Set([localRole, ROLE_INDEX.ARBITER])].sort((a, b) => a - b)
-      : [ROLE_INDEX.BUYER, ROLE_INDEX.SELLER];
-    const relays = relayList();
-    const useLive = relays.length > 0 && typeof WebSocket === "function";
-    const res = await runThreePartyTxCeremony({
+    const desk = await import("./lib/arbiter_desk.mjs");
+    const res = await desk.runLocalRelease({
+      activeTrade,
       signer: ceremonySigner,
-      tradeId: activeTrade.tradeId,
-      coalition,
-      recipient,
-      tipBps: PROTOCOL_FEE_BPS_NUM,
-      tip: feeTip,
-      feeRouting: activeTrade.feeRouting || "PROTOCOL",
-      inputSeed: Date.now(),
-      onPayoutReview: payoutReview,
-      transportFactory: useLive
-        ? () => {
-            const t = new NostrRelayClient({ relays });
-            liveTransports.push(t);
-            return t;
-          }
-        : null
+      relays: relayList(),
+      onPayoutReview: payoutReview
     });
     if (!res.groupPubsAgree || !res.txidAgree || !res.depositAddressesAgree) {
       return alert("2-of-3 ceremony produced mismatched groups or txids");
@@ -722,7 +709,7 @@ $("btn-release").onclick = async () => {
       minerFee: res.minerFee,
       txKeyHex: (res.txKeys && res.txKeys[0]) || null,
       ms: Date.now() - t0,
-      note: `Live Nostr 3-party demo over synthetic ring (${Date.now() - t0} ms). Not broadcastable: needs chain get_outs + a local scan for live inputs.`
+      note: `Remote Slot #3 ceremony over synthetic ring (${Date.now() - t0} ms). Not broadcastable: needs chain get_outs + a local scan for live inputs.`
     };
     activeTrade.state = "RELEASED_2_OF_3";
     activeTrade.banner = `2-of-3 signed tx assembled: ${res.txBytes} B, txid ${res.txidHex.slice(0, 16)}..., ${Date.now() - t0} ms. Real broadcast still needs chain-supplied inputs.`;
@@ -735,8 +722,6 @@ $("btn-release").onclick = async () => {
   } catch (err) {
     alert(`Ceremony failed: ${String(err && err.message ? err.message : err)}`);
     renderRoom(activeTrade);
-  } finally {
-    for (const t of liveTransports) t.close();
   }
 };
 
@@ -817,6 +802,12 @@ $("btn-dispute").onclick = async () => {
     activeTrade.state = "DISPUTED";
     activeTrade.banner = `Dispute opened: disputed release routes the full 0.50% fee directly to arbiter ${activeTrade.arbiterId}. Release now requires the arbiter co-sign.`;
     await journal.saveCheckpoint(activeTrade.tradeId, activeTrade.state, activeTrade);
+    try {
+      const desk = await import("./lib/arbiter_desk.mjs");
+      await desk.sendDisputeTicket({ activeTrade, signer: ceremonySigner, relays: relayList() });
+    } catch (err) {
+      activeTrade.banner += ` Ticket send failed: ${String(err && err.message ? err.message : err)}`;
+    }
     renderRoom(activeTrade);
   } catch (err) {
     alert(`Dispute failed: ${String(err && err.message ? err.message : err)}`);

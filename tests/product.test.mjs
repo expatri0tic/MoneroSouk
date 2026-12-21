@@ -1429,7 +1429,7 @@ test("20: price oracle median, 5% band, single-feed, FX fallback, fail-open and 
   assert.equal(count, 8);
 });
 
-test("21: all 29 currencies, 18 locale files, RTL helper and warning-gate onion link", async () => {
+test("21: all 29 currencies, 26 locale files, RTL helper and warning-gate onion link", async () => {
   const expectedCurrencies = [
     "THB", "IDR", "VND", "PHP", "JPY", "KRW", "KES", "ZAR", "NGN",
     "EUR", "VES", "PEN", "PYG", "UYU", "BRL", "USD", "USDT", "BTC",
@@ -1488,7 +1488,7 @@ test("21: all 29 currencies, 18 locale files, RTL helper and warning-gate onion 
     assert.equal(r.rate, 101 * fxRates[code.toLowerCase()]);
   }
 
-  const expectedLocales = ["en", "es", "id", "pt", "sw", "th", "zh", "hi", "ar", "fr", "bn", "ur", "ru", "de", "ja", "pcm", "vi", "tl"].sort();
+  const expectedLocales = ["en", "es", "id", "pt", "sw", "th", "zh", "hi", "ar", "fr", "bn", "ur", "ru", "de", "ja", "pcm", "vi", "tl", "mr", "te", "ta", "pa", "tr", "fa", "ha", "ko"].sort();
   const i18nDir = path.join(ROOT, "client/i18n");
   const files = fs.readdirSync(i18nDir).filter((f) => f.endsWith(".json")).sort();
   assert.deepEqual(files, expectedLocales.map((l) => `${l}.json`));
@@ -1510,8 +1510,8 @@ test("21: all 29 currencies, 18 locale files, RTL helper and warning-gate onion 
   assert.ok(html.includes('href="http://kkfytyloksrf77iewwwyiwhcnbybvo5uezu5r3wdxtxk5wnnd2cpofad.onion/app/"'));
   assert.equal(html.includes("not live yet"), false);
 
-  assert.deepEqual([...RTL_LANGS].sort(), ["ar", "ur"]);
-  for (const lang of ["ar", "ur"]) assert.equal(dirForLang(lang), "rtl");
+  assert.deepEqual([...RTL_LANGS].sort(), ["ar", "fa", "ur"]);
+  for (const lang of ["ar", "ur", "fa"]) assert.equal(dirForLang(lang), "rtl");
   for (const lang of ["en", "es", "zh", "ja", "pcm"]) assert.equal(dirForLang(lang), "ltr");
   const fakeDoc = { documentElement: { dir: "ltr", lang: "en" } };
   assert.equal(applyDocumentDirection(fakeDoc, "ar"), "rtl");
@@ -1521,15 +1521,15 @@ test("21: all 29 currencies, 18 locale files, RTL helper and warning-gate onion 
   assert.equal(fakeDoc.documentElement.dir, "ltr");
 });
 
-test("22: service worker v2.0.13 lazy-loads non-English locales", () => {
+test("22: service worker v2.0.14 lazy-loads non-English locales", () => {
   const sw = fs.readFileSync(path.join(ROOT, "client/sw.js"), "utf8");
-  assert.ok(sw.includes('const CACHE = "monerosouk-v2.0.13";'));
+  assert.ok(sw.includes('const CACHE = "monerosouk-v2.0.14";'));
   assert.ok(sw.includes('"./i18n/en.json"'));
   assert.ok(sw.includes('"./lib/rtl.mjs"'));
   for (const locale of ["zh", "hi", "ar", "fr", "bn", "ur", "ru", "de", "ja", "pcm", "vi", "tl", "es", "pt", "id", "sw", "th"]) {
     assert.equal(sw.includes(`./i18n/${locale}.json`), false, `${locale} must be lazy-loaded`);
   }
-  for (const lazy of ["arbiter_auth.mjs", "arbiter_portal.mjs"]) {
+  for (const lazy of ["arbiter_auth.mjs", "arbiter_portal.mjs", "arbiter_desk.mjs"]) {
     assert.equal(sw.includes(`./lib/${lazy}`), false, `${lazy} must be lazy-loaded`);
   }
 });
@@ -1709,6 +1709,7 @@ test("25: arbitrate page is static, dash-free, no XSS sinks, and carries keyfile
   assert.ok(html.includes("PGP signed challenge text"));
   assert.ok(html.includes("Build Application Packet"));
   assert.ok(html.includes("/app/#arbiter-apply"));
+  assert.ok(html.includes('http-equiv="onion-location"'));
   assert.equal(html.includes("innerHTML"), false);
   assert.equal(html.includes("outerHTML"), false);
   assert.equal(html.includes("insertAdjacentHTML"), false);
@@ -1716,6 +1717,118 @@ test("25: arbitrate page is static, dash-free, no XSS sinks, and carries keyfile
   assert.equal(html.includes("\u2013"), false);
   assert.equal(html.includes("\u2014"), false);
   const app = fs.readFileSync(path.join(ROOT, "client/app.js"), "utf8");
-  assert.ok(app.includes('import("./lib/arbiter_portal.mjs")'));
+  assert.ok(app.includes('import("./lib/arbiter_desk.mjs")'));
   assert.equal(/from "\.\/lib\/arbiter_(?:auth|portal)\.mjs"/.test(app), false);
+});
+
+test("26: three independent clients settle happy path and remote arbiter dispute over a live relay stub", async () => {
+  const wasmBytes = fs.readFileSync(path.join(ROOT, "client", "monero_2of3.wasm"));
+  const relay = await startNostrRelayStub();
+  const closers = [];
+  async function makeClient(role) {
+    const { instance } = await WebAssembly.instantiate(wasmBytes, {});
+    const abi = createSignerAbi(instance.exports);
+    const signer = async (op, payload) => abi.call(op, payload);
+    const transport = new NostrRelayClient({
+      relays: [relay.url],
+      reconnectBaseMs: 25,
+      reconnectMaxMs: 150
+    });
+    closers.push(() => transport.close());
+    return { role, signer, transport };
+  }
+  async function makeRoom(tradeId, feeRouting, onReview) {
+    const clients = await Promise.all([1, 2, 3].map((role) => makeClient(role)));
+    const parties = [];
+    for (const c of clients) {
+      const ceremony = new TradeRoomCeremony({
+        tradeId,
+        role: c.role,
+        signer: c.signer,
+        transport: c.transport,
+        feeRouting,
+        onPayoutReview: onReview
+      });
+      await ceremony.initRoomKey();
+      parties.push(ceremony);
+    }
+    const peerList = parties.map((p) => ({ role: p.roleIndex, roomPubHex: p.roomPubHex }));
+    for (const p of parties) p.setPeers(peerList);
+    await Promise.all(parties.map((p) => p.runDkg()));
+    assert.equal(parties.every((p) => p.depositAddress === parties[0].depositAddress), true);
+    assert.match(parties[0].depositAddress, /^4[1-9A-HJ-NP-Za-km-z]{94}$/);
+    assert.equal(new Set(parties.map((p) => p.keysHex)).size, 3, "each client has its own key share");
+    return { parties, clients };
+  }
+  try {
+    const { parties: happy } = await makeRoom("TRD-3B-HAPPY", "PROTOCOL", null);
+    const inputsHex = (await happy[0].signer("TEST_INPUT", { groupPubHex: happy[0].groupPubHex, seed: 77 })).inputsHex;
+    const ovkHex = "ab".repeat(32);
+    happy[2].detach();
+    happy[2].transport.close();
+    const happySigned = await Promise.all(
+      [happy[0], happy[1]].map((p) => p.runTxCeremony({
+        coalition: [1, 2],
+        recipient: MAINNET_RECIPIENT,
+        tip: PROTOCOL_FEE_ADDRESS,
+        tipBps: 50,
+        inputsHex,
+        ovkHex
+      }))
+    );
+    assert.equal(happySigned[0].txidHex, happySigned[1].txidHex);
+    assert.equal(happySigned[0].tip, happySigned[1].tip);
+    assert.equal(BigInt(happySigned[0].tip), (BigInt(happySigned[0].principal) * 50n) / 10000n);
+
+    const disputeReviews = [];
+    const { parties: dispute } = await makeRoom("TRD-3B-DISPUTE", "ARBITER", (p) => disputeReviews.push(p));
+    const disputeInputs = (await dispute[0].signer("TEST_INPUT", { groupPubHex: dispute[0].groupPubHex, seed: 88 })).inputsHex;
+    const arbiterFeeAddress = MAINNET_RECIPIENT;
+    dispute[1].detach();
+    dispute[1].transport.close();
+    const disputeSigned = await Promise.all(
+      [dispute[0], dispute[2]].map((p) => p.runTxCeremony({
+        coalition: [1, 3],
+        recipient: MAINNET_RECIPIENT,
+        tip: arbiterFeeAddress,
+        tipBps: 50,
+        inputsHex: disputeInputs,
+        ovkHex
+      }))
+    );
+    assert.equal(disputeSigned[0].txidHex, disputeSigned[1].txidHex);
+    assert.equal(disputeSigned[0].tip, disputeSigned[1].tip);
+    assert.ok(disputeSigned[0].txHex.length > 2000);
+    assert.equal(disputeReviews.length, 2);
+    assert.ok(disputeReviews.every((p) => p.feeRouting === "ARBITER" && p.feeAddress === arbiterFeeAddress && p.feeBps === 50));
+  } finally {
+    for (const close of closers) close();
+    await relay.close();
+  }
+});
+
+test("27: release pages and docs carry Mainnet Beta, onion-location and zero dashes", () => {
+  const onion = "http://kkfytyloksrf77iewwwyiwhcnbybvo5uezu5r3wdxtxk5wnnd2cpofad.onion/";
+  for (const page of ["site/index.html", "site/arbitrate.html", "site/verify.html"]) {
+    const html = fs.readFileSync(path.join(ROOT, page), "utf8");
+    assert.ok(html.includes(`http-equiv="onion-location" content="${onion}"`), `${page} onion-location`);
+  }
+  const index = fs.readFileSync(path.join(ROOT, "site/index.html"), "utf8");
+  assert.equal(index.includes("\u2013"), false);
+  assert.equal(index.includes("\u2014"), false);
+  assert.ok(index.includes("MAINNET BETA"));
+  assert.ok(index.includes("1 XMR"));
+  assert.ok(index.includes('href="arbitrate.html"'));
+  assert.ok(index.includes('href="./app/#arbiter"'));
+  assert.ok(index.includes("Tor mirror"));
+  assert.ok(index.includes("available now"));
+  assert.ok(index.includes(`${onion}app/`));
+  assert.equal(index.includes("dispute controls are still being finished"), false);
+  assert.equal(index.includes("Test network only"), false);
+  for (const doc of ["README.md", "VERIFYING.md", "site/verify.html"]) {
+    const text = fs.readFileSync(path.join(ROOT, doc), "utf8");
+    assert.ok(text.includes("v0.2.0-beta.1"), `${doc} release tag`);
+    assert.ok(text.includes("1 XMR"), `${doc} 1 XMR cap`);
+    assert.ok(text.includes("4A72 3993 EA02 5855 E799 A0C1 CF39 A7C1 D2E1 C8EC") || text.includes("4A723993EA025855E799A0C1CF39A7C1D2E1C8EC"), `${doc} fingerprint`);
+  }
 });
