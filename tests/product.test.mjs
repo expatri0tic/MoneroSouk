@@ -20,6 +20,7 @@ import {
 import {
   PICONERO,
   computeProtocolSplit,
+  computeArbiterDisputeSplit,
   PROTOCOL_FEE_BPS_NUM,
   STAGENET_FEE_ADDRESS,
   computeProtectedRate,
@@ -36,9 +37,29 @@ import {
 import {
   buildLowDataOfferFilter,
   buildArbiterProfileFilter,
+  parseOfferEvent,
+  parseArbiterProfileEvent,
+  mergeOfferBook,
   MakerOfferLockCoordinator,
   createZeroMetadataWakeupPing
 } from "../client/lib/nostr_client.mjs";
+import { deriveNostrSecretHex } from "../client/lib/identity.mjs";
+import {
+  generateFiatVerificationCode,
+  formatFiatVerificationCode
+} from "../client/lib/receipt.mjs";
+import {
+  buildBadgeDefinitionTemplate,
+  buildBadgeAwardTemplate,
+  buildProfileBadgesTemplate,
+  parseProfileBadges,
+  evaluateArbiterOnboarding,
+  BADGE_DEFINITIONS,
+  KIND_BADGE_DEFINITION,
+  KIND_BADGE_AWARD,
+  KIND_PROFILE_BADGES
+} from "../client/lib/badges.mjs";
+import { formatWatermarkText } from "../client/lib/watermark.mjs";
 import {
   assertDisjointNodeSets,
   buildSortedSingleShotGetOutsBatch,
@@ -1120,4 +1141,125 @@ test("18: broadcast strictly on Set B and verify txid acceptance on Set A", asyn
     }),
     /TX_NOT_FOUND/
   );
+});
+
+test("19: Milestone 3 arbitration, persistent identity, offer book, NIP-58 badges and receipt code", async () => {
+  const arbiterFee = STAGENET_FEE_ADDRESS;
+  const recipient = "54kuPY9Ggm65EFpiFv9g8cSobegGcpn6n3FKtURkabksWszASD36pejRGFCw59pqXVSt5dj9dqRHk8d5g1CJAWCuTeTzuCb";
+  const dispute = computeArbiterDisputeSplit({
+    side: "MAKER_SELLS_XMR",
+    principalPiconero: 100_000_000_000n,
+    recipientAddr: recipient,
+    arbiterFeeAddress: arbiterFee
+  });
+  assert.equal(dispute.feeRouting, "ARBITER");
+  assert.equal(dispute.feeRole, "ARBITER_FEE");
+  assert.equal(dispute.protocolFeePiconero, 500_000_000n);
+  assert.equal(dispute.outputs.find((o) => o.role === "ARBITER_FEE").address, arbiterFee);
+  assert.throws(
+    () => computeArbiterDisputeSplit({
+      side: "MAKER_SELLS_XMR",
+      principalPiconero: 100_000_000_000n,
+      recipientAddr: recipient,
+      arbiterFeeAddress: "not-an-address"
+    }),
+    /BAD_ARBITER_FEE_ADDRESS/
+  );
+
+  const wasm = fs.readFileSync(path.join(ROOT, "client", "monero_2of3.wasm"));
+  const { instance } = await WebAssembly.instantiate(wasm, {});
+  const abi = createSignerAbi(instance.exports);
+  const signer = async (op, payload) => abi.call(op, payload);
+  const reviews = [];
+  const disputeTx = await runLocalThreePartyTxCeremony({
+    signer,
+    tradeId: "TRD-M3-DISPUTE",
+    coalition: [1, 3],
+    recipient,
+    tip: arbiterFee,
+    tipBps: 50,
+    feeRouting: "ARBITER",
+    onPayoutReview: (p) => reviews.push(p)
+  });
+  assert.equal(disputeTx.txidAgree, true);
+  assert.equal(reviews.length, 2);
+  assert.ok(reviews.every((p) => p.feeRouting === "ARBITER" && p.feeAddress === arbiterFee && p.feeBps === 50));
+
+  const seedHex = "11".repeat(32);
+  const nostrSkA = await deriveNostrSecretHex(seedHex);
+  const nostrSkB = await deriveNostrSecretHex(seedHex);
+  assert.match(nostrSkA, /^[0-9a-f]{64}$/);
+  assert.equal(nostrSkA, nostrSkB);
+  assert.notEqual(nostrSkA, seedHex);
+  await assert.rejects(() => deriveNostrSecretHex("bad"), /BAD_IDENTITY_SEED/);
+
+  const codeA = await generateFiatVerificationCode({ tradeId: "TRD-M3-1", receiverSeedHex: seedHex });
+  const codeB = await generateFiatVerificationCode({ tradeId: "TRD-M3-1", receiverSeedHex: seedHex });
+  const codeC = await generateFiatVerificationCode({ tradeId: "TRD-M3-2", receiverSeedHex: seedHex });
+  assert.match(codeA, /^[0-9A-Z]{8}$/);
+  assert.equal(codeA, codeB);
+  assert.notEqual(codeA, codeC);
+  assert.equal(formatFiatVerificationCode(codeA), `${codeA.slice(0, 4)}-${codeA.slice(4)}`);
+  assert.ok(formatWatermarkText("TRD-M3-1", { isoDate: "2026-01-01T00:00:00Z", verificationCode: codeA }).includes(codeA));
+
+  const offerTemplate = buildOfferEventTemplate({
+    offerId: "offer-m3",
+    side: "MAKER_SELLS_XMR",
+    currency: "thb",
+    rail: "promptpay",
+    amountMin: 100,
+    amountMax: 5000,
+    arbiterPubHex: "ab".repeat(32)
+  });
+  const offerEvent = { ...offerTemplate, id: "ev-old", pubkey: "cd".repeat(32), created_at: 10 };
+  const parsedOffer = parseOfferEvent(offerEvent);
+  assert.equal(parsedOffer.offerId, "offer-m3");
+  assert.equal(parsedOffer.currency, "THB");
+  assert.equal(parsedOffer.amountMax, 5000);
+  const newerOffer = { ...offerEvent, id: "ev-new", created_at: 20, content: JSON.stringify({ ...JSON.parse(offerEvent.content), amountMax: 6000 }) };
+  assert.equal(mergeOfferBook([offerEvent, newerOffer], 50).length, 1);
+  assert.equal(mergeOfferBook([offerEvent, newerOffer], 50)[0].amountMax, 6000);
+  assert.equal(parseOfferEvent({ ...offerEvent, kind: 1 }), null);
+
+  const profileTemplate = buildArbiterProfileTemplate({
+    arbiterId: "arb-m3",
+    pubHex: "ef".repeat(32),
+    networks: ["stagenet"],
+    bondPolicy: "none-beta",
+    rails: ["*"],
+    feeAddress: arbiterFee
+  });
+  const parsedProfile = parseArbiterProfileEvent({ ...profileTemplate, id: "ev-prof", pubkey: "ef".repeat(32), created_at: 30 });
+  assert.equal(parsedProfile.arbiterId, "arb-m3");
+  assert.equal(parsedProfile.feeAddress, arbiterFee);
+
+  const def = buildBadgeDefinitionTemplate({
+    badgeId: BADGE_DEFINITIONS["silver-medal"].id,
+    name: BADGE_DEFINITIONS["silver-medal"].name,
+    description: BADGE_DEFINITIONS["silver-medal"].description
+  });
+  assert.equal(def.kind, KIND_BADGE_DEFINITION);
+  assert.equal(def.kind, 30009);
+  const award = buildBadgeAwardTemplate({
+    issuerPubHex: "ab".repeat(32),
+    badgeId: "silver-medal",
+    recipientPubHex: "cd".repeat(32)
+  });
+  assert.equal(award.kind, KIND_BADGE_AWARD);
+  assert.equal(award.kind, 8);
+  const profileBadges = buildProfileBadgesTemplate({
+    badges: [{ issuerPubHex: "ab".repeat(32), badgeId: "silver-medal", awardEventId: "award-1" }]
+  });
+  assert.equal(profileBadges.kind, KIND_PROFILE_BADGES);
+  assert.equal(profileBadges.kind, 30008);
+  assert.equal(parseProfileBadges({ ...profileBadges, id: "bp-1" }).length, 1);
+
+  const early = evaluateArbiterOnboarding({ hasPersistentIdentity: true, settledTrades: 0, signedVouches: 0, wotScore: 0 });
+  assert.equal(early.eligible, false);
+  assert.deepEqual(early.missing, ["beta-participation", "wot-or-vouch"]);
+  const silver = evaluateArbiterOnboarding({ hasPersistentIdentity: true, settledTrades: 5, signedVouches: 1, wotScore: 0 });
+  assert.equal(silver.eligible, true);
+  assert.equal(silver.medal, "silver-medal");
+  const gold = evaluateArbiterOnboarding({ hasPersistentIdentity: true, settledTrades: 25, signedVouches: 3, wotScore: 2 });
+  assert.equal(gold.medal, "gold-medal");
 });

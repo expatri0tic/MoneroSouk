@@ -3,6 +3,7 @@ import {
   PICONERO,
   fmtXmr12,
   computeProtocolSplit,
+  computeArbiterDisputeSplit,
   PROTOCOL_FEE_BPS_NUM,
   PROTOCOL_FEE_ADDRESS,
   computeCurrencyJitter,
@@ -12,8 +13,20 @@ import {
   Pluggable2of3Session,
   evaluateDelayedPrivacyNudges
 } from "./lib/protocol.mjs";
-import { buildLowDataOfferFilter, fetchOffersOnceLowData, deriveTwoKeyIdentitySplit } from "./lib/nostr_client.mjs";
-import { NostrRelayClient, relayDefaultsForHost } from "./lib/nostr_transport.mjs";
+import {
+  buildLowDataOfferFilter,
+  fetchOffersOnceLowData,
+  mergeOfferBook,
+  deriveTwoKeyIdentitySplit
+} from "./lib/nostr_client.mjs";
+import {
+  NostrRelayClient,
+  relayDefaultsForHost,
+  buildOfferEventTemplate,
+  buildArbiterProfileTemplate
+} from "./lib/nostr_transport.mjs";
+import { evaluateArbiterOnboarding } from "./lib/badges.mjs";
+import { formatFiatVerificationCode } from "./lib/receipt.mjs";
 import { assertDisjointNodeSets } from "./lib/rpc_guard.mjs";
 import { nodeSetsForHost, parseNodeList } from "./lib/node_pools.mjs";
 import { CrashSafeJournal } from "./lib/storage_idb.mjs";
@@ -38,6 +51,7 @@ let strings = {};
 let side = "MAKER_SELLS_XMR";
 let activeSession = null;
 let activeTrade = null;
+let nostrIdentityPubHex = null;
 let settledTradesCount = Number(localStorage.getItem("xmr_settled_count") || 0);
 
 const $ = (id) => document.getElementById(id);
@@ -56,6 +70,101 @@ function callWorker(op, payload = {}) {
     pendingWorker.set(id, resolve);
     worker.postMessage({ id, op, payload });
   });
+}
+
+function relayList() {
+  return $("adv-relays").value
+    .split(/\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .slice(0, 5);
+}
+
+async function publishNostrTemplate(template) {
+  const relays = relayList();
+  if (!relays.length) throw new Error("NO_RELAYS_CONFIGURED");
+  const signed = await callWorker("NOSTR_SIGN_EVENT", { event: template });
+  if (!signed.ok || !signed.event) throw new Error(signed.error || "NOSTR_SIGN_FAILED");
+  const client = new NostrRelayClient({ relays });
+  try {
+    const res = await client.publish(signed.event);
+    return { event: signed.event, relaysSent: res.relaysSent, relaysTotal: res.relaysTotal };
+  } finally {
+    client.close();
+  }
+}
+
+async function loadNostrIdentity() {
+  const r = await callWorker("NOSTR_IDENTITY");
+  if (r.ok) {
+    nostrIdentityPubHex = r.pubHex;
+    $("out-identity").textContent = `${r.pubHex.slice(0, 16)}...`;
+    $("out-identity").title = r.pubHex;
+  } else {
+    $("out-identity").textContent = `unavailable: ${r.error || "unknown"}`;
+  }
+  renderOnboarding();
+}
+
+function renderOnboarding() {
+  if (!$("ob-summary")) return;
+  const vouches = Number(localStorage.getItem("xmr_vouch_count") || 0);
+  const wot = Number(localStorage.getItem("xmr_wot_score") || 0);
+  const state = evaluateArbiterOnboarding({
+    hasPersistentIdentity: Boolean(nostrIdentityPubHex),
+    settledTrades: settledTradesCount,
+    signedVouches: vouches,
+    wotScore: wot
+  });
+  $("ob-summary").textContent = [
+    `Identity      : ${nostrIdentityPubHex ? nostrIdentityPubHex.slice(0, 20) + "..." : "not ready"}`,
+    `Beta trades   : ${settledTradesCount}`,
+    `Vouches / WoT : ${vouches} / ${wot}`,
+    `Eligible      : ${state.eligible ? "yes" : "no"}`,
+    `Missing       : ${state.missing.length ? state.missing.join(", ") : "none"}`,
+    `NIP-58 medal  : ${state.medal || "not yet"}`
+  ].join("\n");
+  $("btn-arbiter-profile").disabled = !state.eligible;
+}
+
+function renderOfferBook(offers) {
+  const list = $("offer-list");
+  list.textContent = "";
+  if (!offers.length) {
+    const empty = document.createElement("div");
+    empty.textContent = "No resting offers returned (or relays unreachable).";
+    list.appendChild(empty);
+    return;
+  }
+  for (const offer of offers) {
+    const row = document.createElement("div");
+    const text = document.createElement("span");
+    const min = offer.amountMin == null ? "?" : offer.amountMin;
+    const max = offer.amountMax == null ? "?" : offer.amountMax;
+    text.textContent = `${offer.side} | ${offer.currency} ${min}-${max} | ${offer.rail} | ${offer.fee} | ${String(offer.pubkey || "").slice(0, 12)}...`;
+    const use = document.createElement("button");
+    use.className = "btn-ghost small";
+    use.type = "button";
+    use.textContent = "Use";
+    use.onclick = () => applyOffer(offer);
+    row.append(text, use);
+    list.appendChild(row);
+  }
+}
+
+function applyOffer(offer) {
+  side = String(offer.side || "").includes("BUY") ? "MAKER_BUYS_XMR" : "MAKER_SELLS_XMR";
+  $("btn-side-buy").classList.toggle("active", side === "MAKER_SELLS_XMR");
+  $("btn-side-sell").classList.toggle("active", side === "MAKER_BUYS_XMR");
+  const curr = [...$("sel-currency").options].some((o) => o.value === offer.currency);
+  if (curr) {
+    $("sel-currency").value = offer.currency;
+    syncTakeCurrency();
+  }
+  if ([...$("sel-rail").options].some((o) => o.value === offer.rail)) $("sel-rail").value = offer.rail;
+  const amount = offer.amountMax ?? offer.amountMin;
+  if (amount != null) $("inp-amount").value = String(amount);
+  recalcQuote();
 }
 
 let wasmInfo = null;
@@ -227,18 +336,18 @@ function renderRoom(rec) {
     if (c.note) lines.push(c.note);
     $("room-ceremony").textContent = lines.join("\n");
   }
-  const feeOut = rec.split.outputs.find((o) => o.role === "PROTOCOL_FEE");
-  const payoutOut = rec.split.outputs.find((o) => o.role !== "PROTOCOL_FEE");
+  const feeOut = rec.split.outputs.find((o) => o.role === "PROTOCOL_FEE" || o.role === "ARBITER_FEE");
+  const payoutOut = rec.split.outputs.find((o) => o.role === "BUYER_RECIPIENT" || o.role === "MAKER_RECIPIENT");
   const feeRouting = rec.feeRouting === "ARBITER" ? "ARBITER" : "PROTOCOL";
   const feeRoutingLabel = feeRouting === "ARBITER" ? "Arbiter 50 bps dispute fee" : "Protocol 50 bps fee";
   $("room-summary").textContent = [
     `Trade ID       : ${rec.tradeId}`,
     `Topology       : 2-of-3 (Pluggable Arbiter ${rec.arbiterId})`,
-    `Protocol Fee   : 0.50% (${PROTOCOL_FEE_BPS_NUM} bps, taker pays, 0% maker)`,
+    `Fee Rule       : 0.50% (${PROTOCOL_FEE_BPS_NUM} bps, taker pays, 0% maker)`,
     `Fee Routing    : ${feeRouting} (single 50 bps output)`,
     `Deposit Needed : ${fmtXmr12(rec.split.depositRequiredPiconero)} XMR`,
-    `Recipient Out  : ${fmtXmr12(rec.split.outputs[0].amount)} XMR`,
-    `Protocol Fee   : ${fmtXmr12(rec.split.protocolFeePiconero)} XMR`
+    `Recipient Out  : ${fmtXmr12(payoutOut ? payoutOut.amount : 0n)} XMR`,
+    `Fee Amount     : ${fmtXmr12(feeOut ? feeOut.amount : 0n)} XMR`
   ].join("\n");
   if ($("room-payout") && feeOut && payoutOut) {
     const sideRule = rec.side === "MAKER_BUYS_XMR"
@@ -255,11 +364,31 @@ function renderRoom(rec) {
       `Miner Fee      : ${fmtXmr12(rec.split.minerFeePiconero)} XMR`
     ].join("\n");
   }
+  if ($("room-verify")) {
+    if (rec.verificationCode) {
+      $("room-verify").textContent = [
+        `Fiat receipt code : ${rec.verificationCode}`,
+        "Receiver-generated per-trade handshake marker; not payment proof."
+      ].join("\n");
+      $("room-verify").classList.remove("hidden");
+    } else {
+      $("room-verify").textContent = "";
+      $("room-verify").classList.add("hidden");
+    }
+  }
 
+  const canReceipt = ["DEPOSIT_LOCKED_10_CONFS", "FIAT_MARKED_SENT", "DISPUTED"].includes(rec.state);
+  const canRelease = rec.state === "FIAT_MARKED_SENT" || rec.state === "DISPUTED";
+  const isReceiver = rec.side === "MAKER_BUYS_XMR";
   $("btn-conf").classList.toggle("hidden", rec.state !== "AWAITING_ONCHAIN_DEPOSIT");
   $("btn-paid").classList.toggle("hidden", rec.state !== "DEPOSIT_LOCKED_10_CONFS");
-  $("wrap-receipt").classList.toggle("hidden", rec.state !== "DEPOSIT_LOCKED_10_CONFS");
-  $("btn-release").classList.toggle("hidden", rec.state !== "FIAT_MARKED_SENT");
+  $("wrap-receipt").classList.toggle("hidden", !canReceipt);
+  $("btn-receipt-code").classList.toggle("hidden", !(isReceiver && canReceipt));
+  $("btn-dispute").classList.toggle("hidden", !(rec.state === "FIAT_MARKED_SENT" && !rec.disputed));
+  $("btn-release").classList.toggle("hidden", !canRelease);
+  $("btn-release").textContent = feeRouting === "ARBITER"
+    ? "3. Co-Sign 2-of-3 Arbiter Release"
+    : "3. Co-Sign 2-of-3 Release";
 
   if (rec.banner) {
     $("room-pay").textContent = rec.banner;
@@ -271,7 +400,7 @@ function renderRoom(rec) {
 
 $("sel-lang").onchange = () => loadLocale($("sel-lang").value);
 $("tab-take").onclick = () => showView("view-take");
-$("tab-make").onclick = () => showView("view-make");
+$("tab-make").onclick = () => { showView("view-make"); renderOnboarding(); };
 $("btn-gear").onclick = () => showView("view-gear");
 $("btn-gear-close").onclick = () => showView("view-take");
 $("sel-currency").onchange = syncTakeCurrency;
@@ -342,7 +471,10 @@ $("btn-start").onclick = async () => {
       arbiterId,
       side,
       tipBps,
+      principalPiconero: piconero,
       feeRouting: "PROTOCOL",
+      disputed: false,
+      verificationCode: null,
       split,
       jitter,
       // Fresh per-trade room key, separate from the persistent reputation key.
@@ -382,7 +514,10 @@ $("btn-conf").onclick = async () => {
 $("inp-receipt").onchange = async (ev) => {
   const file = ev.target.files && ev.target.files[0];
   if (!file || !activeTrade) return;
-  const res = await watermarkAndCompressReceiptImage(file, activeTrade.tradeId);
+  const code = $("inp-verify-code").value.trim().toUpperCase() || activeTrade.verificationCode || null;
+  const res = await watermarkAndCompressReceiptImage(file, activeTrade.tradeId, {
+    verificationCode: code
+  });
   $("out-watermark").textContent = `Watermarked (${Math.round(res.byteLength / 1024)} KB): ${res.stamp}`;
 };
 
@@ -430,20 +565,33 @@ $("btn-release").onclick = async () => {
         throw new Error("PAYOUT_REVIEW_REJECTED");
       }
     };
-    activeTrade.banner = "Running 2-of-3 DKG, address encoding, tx build + CLSAG over live Nostr relays (BUYER + SELLER; ARBITER offline)…";
+    const isDispute = activeTrade.feeRouting === "ARBITER";
+    activeTrade.banner = isDispute
+      ? "Running 2-of-3 DKG, address encoding, tx build + CLSAG over live Nostr relays (one party + ARBITER dispute coalition)…"
+      : "Running 2-of-3 DKG, address encoding, tx build + CLSAG over live Nostr relays (BUYER + SELLER; ARBITER offline)…";
     renderRoom(activeTrade);
     const t0 = Date.now();
-    const recipient = activeTrade.split.outputs.find((o) => o.role !== "PROTOCOL_FEE")?.address;
-    if (!recipient) throw new Error("MISSING_RECIPIENT_ADDRESS");
-    const relays = $("adv-relays").value.split(/\s+/).map((s) => s.trim()).filter(Boolean).slice(0, 5);
+    const payoutOut = activeTrade.split.outputs.find((o) => o.role === "BUYER_RECIPIENT" || o.role === "MAKER_RECIPIENT");
+    const feeOut = activeTrade.split.outputs.find((o) => o.role === "PROTOCOL_FEE" || o.role === "ARBITER_FEE");
+    if (!payoutOut) throw new Error("MISSING_RECIPIENT_ADDRESS");
+    if (!feeOut) throw new Error("MISSING_FEE_ADDRESS");
+    const recipient = payoutOut.address;
+    const feeTip = feeOut.address;
+    const localRole = activeTrade.ceremony && activeTrade.ceremony.roleIndex
+      ? activeTrade.ceremony.roleIndex
+      : ROLE_INDEX.BUYER;
+    const coalition = isDispute
+      ? [...new Set([localRole, ROLE_INDEX.ARBITER])].sort((a, b) => a - b)
+      : [ROLE_INDEX.BUYER, ROLE_INDEX.SELLER];
+    const relays = relayList();
     const useLive = relays.length > 0 && typeof WebSocket === "function";
     const res = await runThreePartyTxCeremony({
       signer: ceremonySigner,
       tradeId: activeTrade.tradeId,
-      coalition: [ROLE_INDEX.BUYER, ROLE_INDEX.SELLER],
+      coalition,
       recipient,
       tipBps: PROTOCOL_FEE_BPS_NUM,
-      tip: PROTOCOL_FEE_ADDRESS,
+      tip: feeTip,
       feeRouting: activeTrade.feeRouting || "PROTOCOL",
       inputSeed: Date.now(),
       onPayoutReview: payoutReview,
@@ -477,6 +625,7 @@ $("btn-release").onclick = async () => {
     await journal.saveCheckpoint(activeTrade.tradeId, "CLOSED", activeTrade);
     renderRoom(activeTrade);
     refreshNudgeBanner();
+    renderOnboarding();
   } catch (err) {
     alert(`Ceremony failed: ${String(err && err.message ? err.message : err)}`);
     renderRoom(activeTrade);
@@ -491,19 +640,100 @@ $("btn-close-room").onclick = async () => {
   showView("view-take");
 };
 
+$("btn-dispute").onclick = async () => {
+  try {
+    if (!activeTrade) return;
+    const principal = activeTrade.principalPiconero;
+    if (!principal) throw new Error("MISSING_PRINCIPAL_PICONERO");
+    const payoutOut = activeTrade.split.outputs.find((o) => o.role === "BUYER_RECIPIENT" || o.role === "MAKER_RECIPIENT");
+    if (!payoutOut) throw new Error("MISSING_RECIPIENT_ADDRESS");
+    const arb = (catalog.defaultArbiters || []).find((a) => a.id === activeTrade.arbiterId);
+    // Beta maintainer arbiters use the stagenet fee address until a volunteer
+    // profile publishes its own arbiter fee address.
+    const arbiterFeeAddress = (arb && arb.feeAddress) || PROTOCOL_FEE_ADDRESS;
+    activeTrade.split = computeArbiterDisputeSplit({
+      side: activeTrade.side,
+      principalPiconero: principal,
+      recipientAddr: payoutOut.address,
+      arbiterFeeAddress
+    });
+    activeTrade.feeRouting = "ARBITER";
+    activeTrade.disputed = true;
+    activeTrade.state = "DISPUTED";
+    activeTrade.banner = `Dispute opened: disputed release routes the full 0.50% fee directly to arbiter ${activeTrade.arbiterId}. Release now requires the arbiter co-sign.`;
+    await journal.saveCheckpoint(activeTrade.tradeId, activeTrade.state, activeTrade);
+    renderRoom(activeTrade);
+  } catch (err) {
+    alert(`Dispute failed: ${String(err && err.message ? err.message : err)}`);
+  }
+};
+
+$("btn-receipt-code").onclick = async () => {
+  try {
+    if (!activeTrade) return;
+    const r = await callWorker("RECEIPT_CODE", { tradeId: activeTrade.tradeId });
+    if (!r.ok) throw new Error(r.error || "RECEIPT_CODE_FAILED");
+    activeTrade.verificationCode = formatFiatVerificationCode(r.code);
+    $("inp-verify-code").value = activeTrade.verificationCode;
+    await journal.saveCheckpoint(activeTrade.tradeId, activeTrade.state, activeTrade);
+    renderRoom(activeTrade);
+  } catch (err) {
+    alert(`Receipt code failed: ${String(err && err.message ? err.message : err)}`);
+  }
+};
+
 $("btn-publish").onclick = async () => {
-  const payload = {
-    side: $("mk-side").value,
-    currency: $("mk-currency").value,
-    rail: $("mk-rail").value,
-    pricingMode: $("mk-mode").value,
-    marginBps: Number($("mk-margin").value || 0),
-    floorOrCeiling: $("mk-floor").value ? Number($("mk-floor").value) : null
-  };
-  const sig = await callWorker("SIGN_TRANSCRIPT", { canonicalJson: JSON.stringify(payload) });
-  if (sig.ok) {
-    alert(`Signed resting offer locally (0 XMR locked, 0.50% taker-pays protocol fee at match; 0% maker fee). Key: ${sig.repPubHex.slice(0, 16)}...`);
-    showView("view-take");
+  try {
+    if (!nostrIdentityPubHex) throw new Error("NOSTR_IDENTITY_NOT_READY");
+    const min = Number($("mk-min").value || 0);
+    const max = Number($("mk-max").value || 0);
+    if (!(min > 0) || !(max >= min)) throw new Error("INVALID_OFFER_RANGE");
+    const arb = (catalog.defaultArbiters || []).find((a) => a.id === $("sel-arbiter").value)
+      || (catalog.defaultArbiters || [])[0];
+    const rnd = new Uint8Array(6);
+    crypto.getRandomValues(rnd);
+    const template = buildOfferEventTemplate({
+      offerId: "OFF-" + bytesToHex(rnd).toUpperCase(),
+      side: $("mk-side").value,
+      currency: $("mk-currency").value,
+      rail: $("mk-rail").value,
+      amountMin: min,
+      amountMax: max,
+      arbiterPubHex: arb ? arb.pubHex : ""
+    });
+    const res = await publishNostrTemplate(template);
+    $("out-offer-status").textContent = `Offer ${res.event.id.slice(0, 16)}... sent to ${res.relaysSent}/${res.relaysTotal} relay sockets.`;
+  } catch (err) {
+    $("out-offer-status").textContent = `Offer publish failed: ${String(err && err.message ? err.message : err)}`;
+  }
+};
+
+$("btn-arbiter-profile").onclick = async () => {
+  try {
+    if (!nostrIdentityPubHex) throw new Error("NOSTR_IDENTITY_NOT_READY");
+    const vouches = Number(localStorage.getItem("xmr_vouch_count") || 0);
+    const wot = Number(localStorage.getItem("xmr_wot_score") || 0);
+    const state = evaluateArbiterOnboarding({
+      hasPersistentIdentity: Boolean(nostrIdentityPubHex),
+      settledTrades: settledTradesCount,
+      signedVouches: vouches,
+      wotScore: wot
+    });
+    if (!state.eligible) throw new Error(`ONBOARDING_INCOMPLETE: ${state.missing.join(", ")}`);
+    const fee = $("ob-fee-address").value.trim() || PROTOCOL_FEE_ADDRESS;
+    if (!/^[1-9A-HJ-NP-Za-km-z]{95,106}$/.test(fee)) throw new Error("BAD_ARBITER_FEE_ADDRESS");
+    const template = buildArbiterProfileTemplate({
+      arbiterId: "arb-" + nostrIdentityPubHex.slice(0, 8),
+      pubHex: nostrIdentityPubHex,
+      networks: ["stagenet"],
+      bondPolicy: "none-beta",
+      rails: ["*"],
+      feeAddress: fee
+    });
+    const res = await publishNostrTemplate(template);
+    $("out-arbiter-profile").textContent = `Profile ${res.event.id.slice(0, 16)}... sent to ${res.relaysSent}/${res.relaysTotal} relay sockets. Medal preview: ${state.medal || "none yet"}.`;
+  } catch (err) {
+    $("out-arbiter-profile").textContent = `Profile publish failed: ${String(err && err.message ? err.message : err)}`;
   }
 };
 
@@ -518,19 +748,12 @@ $("btn-reveal-words").onclick = async () => {
 
 $("btn-refresh-offers").onclick = async () => {
   try {
-    const relays = $("adv-relays").value.split(/\s+/).map((s) => s.trim()).filter(Boolean).slice(0, 5);
+    const relays = relayList();
     const filter = buildLowDataOfferFilter({ currency: $("sel-currency").value, limit: 50 });
     $("offer-list").textContent = `Querying ${relays.length} relay(s), limit ${filter.limit}, closes on EOSE...`;
     const events = await fetchOffersOnceLowData({ relays, filter });
-    if (!events.length) {
-      $("offer-list").textContent = "No resting offers returned (or relays unreachable).";
-      return;
-    }
-    const lines = events.slice(0, 10).map((ev) => {
-      const when = new Date((ev.created_at || 0) * 1000).toISOString().slice(0, 16);
-      return `${ev.kind} ${String(ev.pubkey || "").slice(0, 12)}.. ${when} ${String(ev.id || "").slice(0, 10)}..`;
-    });
-    $("offer-list").textContent = `${events.length} offer event(s):\n` + lines.join("\n");
+    const offers = mergeOfferBook(events, 50);
+    renderOfferBook(offers);
   } catch (err) {
     $("offer-list").textContent = `Offer fetch failed: ${String(err && err.message ? err.message : err)}`;
   }
@@ -542,6 +765,7 @@ async function bootApp() {
   if (appBooted) return;
   appBooted = true;
   await initSignerWasm();
+  await loadNostrIdentity();
 
   const fp = await callWorker("FINGERPRINT_ADDR", { address: $("inp-dest").value.trim() });
   if (fp.ok) $("out-vault").textContent = `Airgapped Vault Fingerprint: ${fp.fingerprint}`;
