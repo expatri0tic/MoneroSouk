@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>MoneroSouk — non-custodial fiat ↔ XMR swaps in your browser</title>
-<meta name="description" content="MoneroSouk: direct, non-custodial fiat to Monero swaps in your browser. 2-of-3 FROST threshold escrow in WASM over Nostr relays. Makers pay 0%. Takers pay a flat 50 bps (0.50%) on settlement: normal trades fund the protocol, and disputed trades route that 0.50% to the arbiter (supported in the ABI/trade-room; dispute UI wiring in Milestone 3). Beta / stagenet preview.">
+<title>MoneroSouk: buy and sell Monero with people, not a company</title>
+<meta name="description" content="MoneroSouk is a peer-to-peer marketplace for buying and selling Monero with local payment methods. No account, no middleman holding your coins. Free beta preview.">
 <meta name="color-scheme" content="dark">
 <meta property="og:type" content="website">
 <meta property="og:title" content="MoneroSouk">
-<meta property="og:description" content="Direct, non-custodial fiat ↔ XMR swaps in your browser. Zero accounts. Zero KYC. Zero central servers holding your coins.">
+<meta property="og:description" content="Buy and sell Monero with real people. No account, no middleman holding your coins.">
 <meta property="og:image" content="https://monerosouk.com/assets/og-card.jpg">
 <meta property="og:url" content="https://monerosouk.com/">
 <meta name="twitter:card" content="summary_large_image">
@@ -22,7 +22,7 @@
 
 <div class="banner">
   <div class="wrap">
-    <strong>BETA / STAGENET PREVIEW:</strong> MoneroSouk is early open-source software and has not been independently audited. Do not send mainnet XMR. Verify all downloads with GPG before running.
+    <strong>BETA PREVIEW:</strong> MoneroSouk is early open-source software and has not been independently audited. It runs on a test version of Monero, so do not send real XMR yet.
   </div>
 </div>
 
@@ -34,11 +34,10 @@
   <nav class="site-nav" aria-label="Primary">
     <a href="#what">What it is</a>
     <a href="#how">How it works</a>
-    <a href="#security">Security</a>
-    <a href="#arbiters">Arbiters</a>
-    <a href="#download">Download</a>
+    <a href="#fees">Fees</a>
+    <a href="#security">Safety</a>
+    <a href="#download">Get started</a>
     <a href="verify.html">Verify</a>
-    <a href="https://github.com/expatri0tic/MoneroSouk">GitHub</a>
   </nav>
 </header>
 
@@ -46,123 +45,129 @@
 
   <section class="hero" aria-labelledby="hero-title" style="padding-top:0">
     <h1 id="hero-title">Monero<span class="souk">Souk</span></h1>
-    <h2>Direct, non-custodial fiat ↔ XMR swaps in your browser.</h2>
-    <p>Zero accounts. Zero KYC. Zero central servers holding your coins. Trade Monero peer-to-peer on an ordinary phone over mobile data or Tor using 2-of-3 FROST threshold escrow and Nostr relays.</p>
+    <h2>Buy and sell Monero with real people. No account, no middleman.</h2>
+    <p>MoneroSouk is a simple peer-to-peer marketplace for trading Monero (XMR) against your local currency. You agree on a price, pay each other directly, and the app helps both sides complete the trade safely. No sign-up, no email, and no company holding your coins.</p>
     <div class="cta-row">
-      <a class="btn btn-primary" href="./app/">Launch Web Preview (Beta)</a>
-      <a class="btn" href="#download">Download &amp; Verify APK</a>
-      <a class="btn btn-ghost" href="https://github.com/expatri0tic/MoneroSouk">View Source on GitHub</a>
+      <a class="btn btn-primary" href="./app/">Open the beta app</a>
+      <a class="btn" href="#how">See how it works</a>
     </div>
+    <p class="lead">Free beta preview. Test network only.</p>
   </section>
 
   <section id="what">
-    <h2 class="section-title">Built for everyday phones, not custodial honeypots</h2>
-    <p class="lead">MoneroSouk is a peer-to-peer exchange strictly for swapping national currencies and Monero. There are no product listings, no altcoin pairs, and no company sitting on a shared wallet of user funds.</p>
+    <h2 class="section-title">A marketplace for Monero, nothing else</h2>
+    <p class="lead">MoneroSouk is for one job: helping people buy and sell Monero with the payment methods they already use: bank transfer, mobile money, cash, and more. There are no product listings, no altcoin pairs, and no exchange account.</p>
     <div class="grid-2">
       <div class="card">
-        <h3>Zero backend, zero custody</h3>
-        <p>Offers and encrypted trade rooms move across interchangeable Nostr relays (NIP-59 gift-wrapped, NIP-44 v2 encrypted). There is no central order-book server to seize and no database of emails or bank accounts.</p>
+        <h3>Your coins stay yours</h3>
+        <p>Every trade gets a new three-way holding account. The buyer, the seller, and an independent arbiter each hold one piece of the key. Any two of them can release the money, but no one can do it alone.</p>
       </div>
       <div class="card">
-        <h3>Real 2-of-3 threshold keys in WASM</h3>
-        <p>Every swap generates a fresh 2-of-3 FROST threshold key across Buyer, Seller, and a chosen Arbiter inside an airgapped WebAssembly worker (<code>monero_2of3.wasm</code>). Private shares never leave your device.</p>
+        <h3>No account. No server full of your data.</h3>
+        <p>There is nothing to sign up for: no email, no password, no uploaded ID. Trades are arranged through public message servers, and private trade details are scrambled so only the people in the trade can read them.</p>
       </div>
       <div class="card">
-        <h3>Built for slow and hostile networks</h3>
-        <p>Total client bundle is about <strong>243 KB gzipped</strong> including the WASM signer, which is fetched at boot today; lazy-loading the signer to cut first paint is on the roadmap. Crash-safe local trade checkpoints keep a killed mobile tab from derailing a swap.</p>
+        <h3>Made for normal phones</h3>
+        <p>The app is small and works in a regular browser on a phone or computer. No app store, no plugin, and no special wallet setup beyond the Monero wallet you already use.</p>
       </div>
       <div class="card">
-        <h3>0.50% taker-pays fee</h3>
-        <p>Makers pay 0%. Takers pay a flat 50 bps (0.50%) on settlement: normal trades fund the protocol, and disputed trades route that 0.50% to the arbiter (supported in the ABI/trade-room; dispute UI wiring in Milestone 3).</p>
+        <h3>Open source, not a black box</h3>
+        <p>The code is public so anyone can check how it works. If you want the technical details, the source code and release files are linked at the bottom of this page.</p>
       </div>
     </div>
   </section>
 
   <section id="how">
-    <h2 class="section-title">Five steps from offer to payout</h2>
+    <h2 class="section-title">How a trade works</h2>
+    <p class="lead">Five simple steps. The app handles the complicated parts.</p>
     <ol class="steps">
-      <li><strong>Pick or post an offer.</strong> Makers publish signed buy or sell offers with currency, price, limits, payment rail (SEPA, Wise, Revolut, bank transfer, cash by mail, or in person), and a pinned arbiter profile.</li>
-      <li><strong>Generate the 2-of-3 escrow.</strong> When a taker accepts, Buyer, Seller, and Arbiter complete a fast 2-of-3 FROST key ceremony in the browser to derive a single-use escrow address.</li>
-      <li><strong>Fund the escrow.</strong> The seller sends the XMR to the per-trade escrow address. The 10-block Monero unlock window runs in parallel with instant fiat rails. Slow or reversible rails (ACH, wire, cash by mail) carry an explicit settlement window.</li>
-      <li><strong>Send fiat peer-to-peer.</strong> Payment details travel strictly over end-to-end encrypted trade chat. Fiat moves directly between buyer and seller outside the app.</li>
-      <li><strong>Release directly to the buyer.</strong> Once fiat clears, Buyer and Seller co-sign the release transaction straight to the buyer's wallet. The arbiter stays offline unless a dispute or timeout refund is opened.</li>
+      <li><strong>Pick an offer, or post your own.</strong> Say how much you want to buy or sell, your price, and how you want to pay. You can set a minimum and maximum amount.</li>
+      <li><strong>Start a private trade.</strong> When you accept an offer, MoneroSouk opens a private chat and creates a fresh holding account just for that trade.</li>
+      <li><strong>Lock the XMR.</strong> The seller puts the Monero into the holding account. It stays locked until the trade is completed or a dispute is resolved.</li>
+      <li><strong>Pay each other directly.</strong> The buyer pays the seller using their agreed method. Payment details never go through MoneroSouk.</li>
+      <li><strong>Release the XMR and finish.</strong> Once payment is confirmed, buyer and seller release the Monero to the buyer. The arbiter only gets involved if something goes wrong.</li>
     </ol>
-    <p class="note">Current stagenet beta: live Nostr relay transport, kind 30078 offers, and stagenet chain sync are implemented. Mainnet trading is not enabled; wait for a signed beta release and audit.</p>
+    <p class="lead">The public beta runs on a test version of Monero. Real-money trading is not enabled yet; wait for the signed beta and independent audit before using real funds.</p>
+  </section>
+
+  <section id="fees">
+    <h2 class="section-title">A simple fee, no surprises</h2>
+    <p class="lead">No account fees. No monthly fees. One small fee when a trade completes.</p>
+    <div class="grid-2">
+      <div class="card">
+        <h3>Posting an offer: 0%</h3>
+        <p>If you put up an offer, you pay nothing when it completes. Makers pay 0%.</p>
+      </div>
+      <div class="card">
+        <h3>Accepting an offer: 0.50%</h3>
+        <p>The person accepting an offer pays a flat 0.50% when the trade completes. That fee keeps the project running on normal trades. If a trade is disputed, the same 0.50% goes to the arbiter who resolves it. The in-app dispute controls are still being finished.</p>
+      </div>
+      <div class="card">
+        <h3>No hidden spread</h3>
+        <p>The price is the one you agree with the other person. MoneroSouk does not add a markup.</p>
+      </div>
+    </div>
   </section>
 
   <section id="security">
-    <h2 class="section-title">Read the threat model before trading</h2>
-    <p class="lead">MoneroSouk does not hide behind buzzwords. Here is what the cryptography guarantees and what relies on human trust.</p>
+    <h2 class="section-title">Is it safe?</h2>
+    <p class="lead">No software can make trading risk-free. Here is the honest version in plain English.</p>
     <div class="card">
-      <h3>Threshold signing, not wallet2 multisig</h3>
-      <p>MoneroSouk runs <code>monero-oxide</code> 2-of-3 FROST DKG paired with threshold CLSAG signatures. FROST is the threshold key model (no single party reconstructs a full spend key), CLSAG is today's Monero ring signature, and the protocol keeps those layers separate ahead of Monero's FCMP++ upgrade.</p>
+      <h3>Three keys instead of one company</h3>
+      <p>Each trade has three key pieces: one for the buyer, one for the seller, and one for the arbiter. Any two can release the money. That protects you from one person running off with the XMR. But it also means two of the three can decide together.</p>
     </div>
     <div class="card warn">
-      <h3>Arbiter trust is explicit</h3>
-      <p>Any 2-of-3 quorum (Buyer + Seller, Buyer + Arbiter, or Seller + Arbiter) holds full spend power by design. Keeping the arbiter out of normal trades is software policy, not cryptographic magic. Never pick an arbiter you do not trust, and check their pinned Nostr profile and SLA before taking an offer.</p>
+      <h3>Choose an arbiter you trust</h3>
+      <p>The arbiter is normally offline during a normal trade. If something goes wrong, they help decide what happens. Any two people in the trade can release the funds, so only trade with an arbiter you trust.</p>
     </div>
     <div class="grid-2">
       <div class="card">
-        <h3>Convenience tier <span class="tag">now</span></h3>
-        <p>Clearnet PWA at monerosouk.com: fast for testing and small swaps. Any clearnet website carries host-tampering risk if a web server or DNS record is compromised. Verify the release manifest and WASM hash on every update.</p>
+        <h3>The simple way: use the website</h3>
+        <p>The website is the easiest way to try the beta. Like any website, it depends on the domain and hosting being honest. That is why the code and every release are public and signed.</p>
       </div>
       <div class="card">
-        <h3>High-assurance tier <span class="tag">planned</span></h3>
-        <p>Pinned Tor <code>.onion</code> mirror and a GPG-verified Android APK with a pinned <code>monero_2of3.wasm</code> SHA-256 hash, for serious swaps. Both are on the roadmap and not yet published.</p>
+        <h3>Extra protection (coming later)</h3>
+        <p>A Tor mirror and a signed Android app are planned for people who want stronger privacy and tamper checks. They are not available yet.</p>
       </div>
     </div>
   </section>
 
   <section id="arbiters">
-    <h2 class="section-title">Arbiters wanted — beta bootstrap disclosure</h2>
-    <p class="lead">During initial beta, <strong>expatri0tic is the bootstrap Slot #3 arbiter</strong>. Release/code authority and Slot #3 dispute authority sit with one person; Slot #3 alone is 1-of-3 and cannot spend without a second key.</p>
+    <h2 class="section-title">Help keep trades fair: volunteer arbiters wanted</h2>
+    <p class="lead">During the beta, the project maintainer is the default arbiter. That is temporary, and we are open about it.</p>
     <div class="card warn">
-      <p>We are looking for independent volunteer arbiters. No server, Docker stack, or personal Monero node is required. Target onboarding requires a persistent Nostr identity, verifiable beta-era participation, and WoT credentials meeting the minimum threshold or a signed vouch from an existing arbiter or maintainer.</p>
-      <p><strong>Beta exit gate:</strong> at least 3 independent volunteer arbiters active; the maintainer steps down from the default arbiter list within <strong>90 days of beta launch</strong>.</p>
-      <p>Until the one-screen onboarding flow lands, reply to the maintainer's Nostr call for arbiters or open a <a href="https://github.com/expatri0tic/MoneroSouk/issues">GitHub issue</a>.</p>
+      <p><strong>What an arbiter does:</strong> they are the neutral third person who helps resolve a trade when something goes wrong. During a normal trade, they are not needed.</p>
+      <p><strong>Who we need:</strong> independent volunteers who want to help the project. You do not need to run a server or any special hardware. You do need a public online profile, some experience using the beta, and a vouch from an existing arbiter or the maintainer.</p>
+      <p><strong>Our beta promise:</strong> we will have at least 3 independent volunteer arbiters before leaving beta. The maintainer will step down from the default arbiter list within 90 days of the beta launch.</p>
+      <p><strong>Want to help?</strong> Reply to the maintainer's public call for arbiters. A one-screen sign-up flow is on the way.</p>
     </div>
   </section>
 
   <section id="download">
-    <h2 class="section-title">Get MoneroSouk (Beta)</h2>
-    <p class="lead">Choose the route that fits your threat model. Always verify signatures before installing.</p>
+    <h2 class="section-title">Try MoneroSouk</h2>
+    <p class="lead">The web app is the only public way to try the beta today. It runs on Monero's test network.</p>
     <div class="grid-2">
       <div class="card">
-        <h3>Web App (Clearnet PWA) <span class="tag now">now</span></h3>
-        <p><code>https://monerosouk.com/app/</code> — early stagenet beta. Small tests only; mainnet trading is not enabled until a signed beta release and audit.</p>
-        <p><a href="./app/">Open the app →</a></p>
+        <h3>Web app <span class="tag now">available now</span></h3>
+        <p>Open monerosouk.com/app in a normal browser on your phone or computer. No install, no account.</p>
+        <p><a href="./app/">Open the beta app →</a></p>
       </div>
       <div class="card">
-        <h3>Android APK <span class="tag">pending</span></h3>
-        <p>Signed APK builds will be published to <a href="https://github.com/expatri0tic/MoneroSouk/releases">GitHub Releases</a> and verifiable with the release key. No APK exists yet.</p>
+        <h3>Android app <span class="tag">coming soon</span></h3>
+        <p>A signed Android app is planned after the beta. When it is ready, the download will be posted here.</p>
       </div>
       <div class="card">
-        <h3>Obtainium / Zapstore <span class="tag">pending</span></h3>
-        <p>Obtainium can track the GitHub Releases repo. Zapstore publishing is prepared (<code>zapstore.yaml</code> in tree) and lands with the first signed APK.</p>
-      </div>
-      <div class="card">
-        <h3>Tor <code>.onion</code> mirror <span class="tag">pending</span></h3>
-        <p>A v3 onion origin for both site and app, including APK and signature downloads, is planned. Address will be published here and in the repository.</p>
-      </div>
-      <div class="card">
-        <h3>F-Droid <span class="tag">planned</span></h3>
-        <p>Reproducible build submission comes after the beta APK freeze; official F-Droid review takes weeks. Until then use Obtainium, Zapstore, or a verified APK.</p>
-      </div>
-      <div class="card">
-        <h3>Source code <span class="tag now">now</span></h3>
-        <p>MIT licensed. <a href="https://github.com/expatri0tic/MoneroSouk">github.com/expatri0tic/MoneroSouk</a> — auditable, zero npm dependencies, GitHub Actions CI on every PR.</p>
+        <h3>Tor mirror <span class="tag">planned</span></h3>
+        <p>A private Tor address for the site and app is planned. It is not available yet.</p>
       </div>
     </div>
+    <p class="lead">Want to look behind the curtain? Source code, releases, and technical notes are on GitHub. Link at the bottom of this page.</p>
   </section>
 
   <section id="verify">
-    <h2 class="section-title">Verify before you trust</h2>
-    <p class="lead">Never trust a download link alone. Every official MoneroSouk release tag, <code>SHA256SUMS.json</code> web manifest, and Android APK is signed with the maintainer's RSA-4096 PGP key. Cross-check the fingerprint out of band against monerosouk.com, expatriotic.me, and keys.openpgp.org before importing.</p>
-    <div class="fp">
-      <span class="key-label">Release signing key fingerprint</span>
-      4A72 3993 EA02 5855 E799 A0C1 CF39 A7C1 D2E1 C8EC
-    </div>
-    <p><a class="btn" href="verify.html">Full GPG Verification Guide →</a></p>
+    <h2 class="section-title">Check what you download</h2>
+    <p class="lead">Every release is signed. If you are technical, use the verification guide to check the files yourself before you trust them.</p>
+    <p><a class="btn" href="verify.html">Open the verification guide →</a></p>
   </section>
 
 </main>
@@ -170,12 +175,11 @@
 <footer>
   <div class="wrap">
     <div class="row">
-      <span>MoneroSouk · MIT License · Zero Trackers · Zero Cookies</span>
-      <span>Source: <a href="https://github.com/expatri0tic/MoneroSouk">github.com/expatri0tic/MoneroSouk</a></span>
+      <span>MoneroSouk · Open source · No trackers · No cookies</span>
+      <span>Beta software. Not audited. Use test funds only.</span>
     </div>
     <div class="row" style="margin-top:0.6rem">
-      <span>Key: <code>4A72 3993 EA02 5855 E799 A0C1 CF39 A7C1 D2E1 C8EC</code></span>
-      <span>Beta software. Not audited. Trade at your own risk.</span>
+      <span>Want to see behind the curtain? Read the source, releases, and technical notes on <a href="https://github.com/expatri0tic/MoneroSouk" rel="noopener">GitHub</a>.</span>
     </div>
   </div>
 </footer>
