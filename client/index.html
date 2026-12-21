@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#0d1117" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self' wss: ws: https: http:; img-src 'self' data: blob:; object-src 'none'; base-uri 'none';" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self' wss: ws: https: http:; img-src 'self' data: blob:; object-src 'none'; base-uri 'none';" />
   <title>MoneroSouk</title>
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" type="image/png" sizes="32x32" href="../assets/favicon.png" />
@@ -64,7 +64,6 @@
 
     <div id="nudge-bar" class="nudge hidden"></div>
 
-    <!-- SCREEN 1: BUY / SELL COUNTER -->
     <section id="view-take" class="card">
       <div class="pill-switch">
         <button id="btn-side-buy" class="sw active" type="button">Buy Monero</button>
@@ -79,6 +78,17 @@
           <select id="sel-rail"></select>
         </label>
       </div>
+      <div id="wrap-custom-take" class="row2 hidden">
+        <label id="wrap-custom-cur" class="fld hidden">Custom Ticker / Asset
+          <input id="inp-custom-cur" type="text" dir="ltr" maxlength="12" placeholder="e.g. CZK, HUF, GOLD" spellcheck="false" />
+        </label>
+        <label id="wrap-custom-rail" class="fld hidden">Custom Payment Method
+          <input id="inp-custom-rail" type="text" dir="ltr" maxlength="64" placeholder="e.g. Revolut, Gift Card, Postal Order" spellcheck="false" />
+        </label>
+      </div>
+      <label id="wrap-custom-rate" class="fld hidden">Agreed Rate (units per 1 XMR, if no live FX)
+        <input id="inp-custom-rate" type="number" min="0" step="any" placeholder="Auto-filled when live FX exists" />
+      </label>
 
       <label class="fld"><span id="t-arbiter">Escrow Arbiter (User-Chosen)</span>
         <select id="sel-arbiter"></select>
@@ -106,7 +116,6 @@
       <div id="offer-list" class="summary" aria-live="polite"></div>
     </section>
 
-    <!-- SCREEN 2: CRASH-RESUMABLE 2-OF-3 TRADE ROOM -->
     <section id="view-room" class="card hidden">
       <div id="room-badge" class="badge">Step 1/4</div>
       <pre id="room-summary" class="summary mono" dir="ltr"></pre>
@@ -144,7 +153,6 @@
       <button id="btn-close-room" class="btn-ghost" type="button">Close / New Trade</button>
     </section>
 
-    <!-- SCREEN 3: POST RESTING OFFER (0 XMR LOCKED, 0.50% TAKER-PAYS PROTOCOL FEE) -->
     <section id="view-make" class="card hidden">
       <p class="sub">Resting offers lock <strong>0 XMR</strong>. Settlement includes the mandatory <strong>0.50% taker-pays protocol fee</strong> (50 bps, 0% maker). Escrows exist only per matched trade.</p>
       <div class="row2">
@@ -168,6 +176,14 @@
             <option value="USDT_STREET">USDT Street FX</option>
             <option value="FIXED_RATE">Fixed Price</option>
           </select>
+        </label>
+      </div>
+      <div id="wrap-custom-make" class="row2 hidden">
+        <label id="wrap-mk-custom-cur" class="fld hidden">Custom Ticker / Asset
+          <input id="mk-custom-cur" type="text" dir="ltr" maxlength="12" placeholder="e.g. CZK, HUF, GOLD" spellcheck="false" />
+        </label>
+        <label id="wrap-mk-custom-rail" class="fld hidden">Custom Payment Method
+          <input id="mk-custom-rail" type="text" dir="ltr" maxlength="64" placeholder="e.g. Gift Card, Bank, Barter" spellcheck="false" />
         </label>
       </div>
       <div class="row2">
@@ -199,7 +215,6 @@
       <pre id="out-arbiter-profile" class="summary mono" dir="ltr"></pre>
     </section>
 
-    <!-- GEAR ICON: ADVANCED SETTINGS -->
     <section id="view-gear" class="card hidden">
       <div class="gear-head">
         <strong id="t-gear-title">Advanced Settings</strong>
@@ -242,7 +257,6 @@
       <button id="btn-restore-seed" class="btn-ghost" type="button">Restore Vault Seed</button>
     </section>
 
-    <!-- ARBITER PORTAL: LAZY-LOADED ON #arbiter -->
     <section id="view-arbiter" class="card hidden">
       <div class="gear-head">
         <strong id="t-arbiter-title">Arbiter Portal</strong>

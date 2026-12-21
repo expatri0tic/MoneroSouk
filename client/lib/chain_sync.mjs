@@ -11,16 +11,13 @@ import {
   confirmationStage
 } from "./monero_scan.mjs";
 import { hexToBytes } from "./ed25519.mjs";
-
 const DEFAULT_TIMEOUT_MS = 12_000;
-
 function normalizeNodes(nodes = []) {
   return (Array.isArray(nodes) ? nodes : [nodes])
     .map((n) => (typeof n === "string" ? { url: n } : n))
     .filter((n) => n && typeof n.url === "string" && n.url.trim())
     .map((n) => ({ ...n, url: n.url.trim().replace(/\/+$/, "") }));
 }
-
 async function withTimeout(fetchImpl, url, init, timeoutMs) {
   const ctrl = typeof AbortController === "function" ? new AbortController() : null;
   const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
@@ -30,11 +27,9 @@ async function withTimeout(fetchImpl, url, init, timeoutMs) {
     if (timer) clearTimeout(timer);
   }
 }
-
 function jsonHeaders() {
   return { "Content-Type": "application/json" };
 }
-
 export async function postRpc({
   url,
   path = "/json_rpc",
@@ -62,7 +57,6 @@ export async function postRpc({
   }
   return data.result !== undefined ? data.result : data;
 }
-
 export async function getInfo(node, opts = {}) {
   const n = normalizeNodes(node)[0];
   if (!n) throw new Error("EMPTY_NODE");
@@ -71,7 +65,6 @@ export async function getInfo(node, opts = {}) {
   if (info.status !== "OK") throw new Error("NODE_NOT_OK");
   return { ...info, url: n.url, operator: n.operator || null };
 }
-
 export async function getLookupPoolInfo(nodes, opts = {}) {
   const list = normalizeNodes(nodes);
   if (list.length < 2) throw new Error("RING_QUORUM_REQUIRED: Need at least 2 Lookup Set A nodes.");
@@ -82,7 +75,6 @@ export async function getLookupPoolInfo(nodes, opts = {}) {
   if (!(maxH > 0) || maxH - minH > 2) throw new Error(`LOOKUP_HEIGHT_MISMATCH:${minH}..${maxH}`);
   return { height: maxH, infos };
 }
-
 export function selectRing16(unlocked, realOutputIndex) {
   if (!Array.isArray(unlocked)) throw new Error("INVALID_UNLOCKED_RING");
   const real = unlocked.find((o) => o.index === realOutputIndex);
@@ -96,7 +88,6 @@ export function selectRing16(unlocked, realOutputIndex) {
     mask: String(o.mask).toLowerCase()
   }));
 }
-
 export async function fetchGetOutsSingleShotFromNode(node, {
   realOutputIndex,
   candidateIndices,
@@ -126,7 +117,6 @@ export async function fetchGetOutsSingleShotFromNode(node, {
   });
   return selectRing16(unlocked, realOutputIndex);
 }
-
 export async function fetchDecoyRingFromLookupNodes({
   lookupNodes,
   realOutputIndex,
@@ -147,7 +137,6 @@ export async function fetchDecoyRingFromLookupNodes({
   verifyMultiNodeRingAgreement(rings);
   return rings[0];
 }
-
 export async function fetchTransactions(nodes, txids, {
   decodeAsJson = false,
   fetchImpl = globalThis.fetch,
@@ -166,7 +155,6 @@ export async function fetchTransactions(nodes, txids, {
   ));
   return results;
 }
-
 export function verifyTxAccepted({ txid, response }) {
   const id = String(txid || "").toLowerCase();
   if (!/^[0-9a-f]{64}$/.test(id)) throw new Error("BAD_TXID");
@@ -182,7 +170,6 @@ export function verifyTxAccepted({ txid, response }) {
   if (!inPool && !(blockHeight > 0)) throw new Error("TX_NOT_ACCEPTED");
   return { txid: id, inPool, blockHeight };
 }
-
 export async function verifyBroadcastTx({
   txid,
   verifyNodes,
@@ -193,7 +180,6 @@ export async function verifyBroadcastTx({
   const checks = responses.map((r) => verifyTxAccepted({ txid, response: r }));
   return checks[0];
 }
-
 export async function broadcastSignedTx({
   txHex,
   txid,
@@ -259,7 +245,6 @@ export async function broadcastSignedTx({
   }
   throw lastErr || new Error("TOR_BROADCAST_FAILED");
 }
-
 export function scanDepositTx({
   txRecord,
   txJson,
@@ -281,7 +266,6 @@ export function scanDepositTx({
     ...scanned
   };
 }
-
 export async function scanLiveDeposit({
   txid,
   viewScalarHex,
@@ -309,7 +293,6 @@ export async function scanLiveDeposit({
     chainHeight: height
   };
 }
-
 export async function waitForConfirmations({
   txid,
   viewScalarHex,
@@ -329,7 +312,6 @@ export async function waitForConfirmations({
   }
   return last;
 }
-
 export async function fetchOutputIndices(nodes, txid, { fetchImpl = globalThis.fetch, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
   const list = normalizeNodes(nodes);
   if (!list.length) throw new Error("EMPTY_NODE");
@@ -344,13 +326,11 @@ export async function fetchOutputIndices(nodes, txid, { fetchImpl = globalThis.f
   ));
   return results[0].o_indexes || [];
 }
-
 function randUnit() {
   const b = new Uint32Array(1);
   globalThis.crypto.getRandomValues(b);
   return (b[0] + 1) / 4294967297;
 }
-
 function sampleGamma(shape, scale) {
   const d = shape - 1 / 3;
   const c = 1 / Math.sqrt(9 * d);
@@ -366,7 +346,6 @@ function sampleGamma(shape, scale) {
   }
   return shape * scale;
 }
-
 export function buildLiveCandidateIndices(realOutputIndex, count = CANDIDATES_PER_INPUT) {
   const real = Number(realOutputIndex);
   if (!Number.isInteger(real) || real < 0) throw new Error("BAD_REAL_OUTPUT_INDEX");
@@ -386,7 +365,6 @@ export function buildLiveCandidateIndices(realOutputIndex, count = CANDIDATES_PE
   for (let cand = maxIdx; cand >= 0 && picked.size < target; cand--) picked.add(cand);
   return [...picked].sort((a, b) => a - b);
 }
-
 export async function prepareLiveDepositInput({
   txid,
   viewScalarHex,

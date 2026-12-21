@@ -1,4 +1,4 @@
-const CACHE = "monerosouk-v2.0.17";
+const CACHE = "monerosouk-v2.0.18";
 const CORE_ASSETS = [
   "./",
   "./index.html",

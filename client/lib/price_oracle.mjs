@@ -132,7 +132,7 @@ export function rateForCurrency(oracle, currency) {
   if (!oracle || !oracle.ok || !(Number(oracle.xmrUsd) > 0)) return null;
   const code = String(currency || "").toUpperCase();
   if (!code) return null;
-  if (code === "USD" || code === "USDT") {
+  if (code === "USD" || code === "USDT" || code === "USDC") {
     return { rate: Number(oracle.xmrUsd), sources: [...oracle.sources], fxSource: null, method: oracle.method };
   }
   if (!oracle.fx || !oracle.fx.ok || !oracle.fx.rates) return null;

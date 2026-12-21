@@ -1,7 +1,6 @@
 import { bytesToHex, hexToBytes, sha256, utf8Bytes } from "./ed25519.mjs";
 import { conversationKeyFromSigner, encrypt as nip44Encrypt, decrypt as nip44Decrypt } from "./nip44.mjs";
 import { PROTOCOL_FEE_BPS_NUM, PROTOCOL_FEE_ADDRESS } from "./protocol.mjs";
-
 export const KIND_ROOM_RUMOR = 24200;
 export const KIND_GIFT_WRAP = 1059;
 export const ROLE_INDEX = { BUYER: 1, SELLER: 2, ARBITER: 3 };
@@ -20,26 +19,22 @@ export const CEREMONY_ROUNDS = [
   "TX_SHARE",
   "TX_COMPLETE"
 ];
-
 export function randomHex32() {
   const b = new Uint8Array(32);
   globalThis.crypto.getRandomValues(b);
   return bytesToHex(b);
 }
-
 /** In-process relay bus for tests and single-device demos. */
 export class LocalRelayBus {
   constructor() {
     this.inboxes = new Map();
     this.log = [];
   }
-
   subscribe(pubHex, handler) {
     if (!this.inboxes.has(pubHex)) this.inboxes.set(pubHex, new Set());
     this.inboxes.get(pubHex).add(handler);
     return () => this.inboxes.get(pubHex) && this.inboxes.get(pubHex).delete(handler);
   }
-
   async publish(event) {
     this.log.push(event);
     const recipients = new Set();
@@ -53,7 +48,6 @@ export class LocalRelayBus {
     }
   }
 }
-
 export class TradeRoomCeremony {
   constructor({ tradeId, role, signer, transport, journal = null, tipBps = PROTOCOL_FEE_BPS_NUM, onPayoutReview = null, feeRouting = "PROTOCOL", contractDigestHex = null }) {
     this.tradeId = tradeId;
@@ -70,7 +64,6 @@ export class TradeRoomCeremony {
     this.feeRouting = feeRouting;
     this.contractDigestHex = contractDigestHex;
     this.depositReady = false;
-
     this.roomSeedHex = null;
     this.roomPubHex = null;
     this.peers = [];
@@ -88,40 +81,33 @@ export class TradeRoomCeremony {
     this.depositAddress = null;
     this.unsubscribe = null;
   }
-
   async initRoomKey() {
     this.roomSeedHex = randomHex32();
     const p = await this.signer("SECP_XONLY_PUB", { skHex: this.roomSeedHex });
     this.roomPubHex = p.pubHex;
     return this.roomPubHex;
   }
-
   setPeers(peerList) {
     this.peers = peerList.map((p) => ({ role: p.role, roomPubHex: p.roomPubHex }));
     const self = this.peers.find((p) => p.role === this.roleIndex);
     if (!self) throw new Error("SELF_NOT_IN_PEERS");
     this.roomPubHex = self.roomPubHex;
   }
-
   attach() {
     if (this.unsubscribe) return this.unsubscribe;
     this.unsubscribe = this.transport.subscribe(this.roomPubHex, (env) => this._onEnvelope(env));
     return this.unsubscribe;
   }
-
   detach() {
     if (this.unsubscribe) this.unsubscribe();
     this.unsubscribe = null;
   }
-
   _info() {
     return new TextEncoder().encode(`xmr-counter-room:${this.tradeId}`);
   }
-
   _key(round, role, attempt) {
     return `${round}|${attempt || ""}|${role}`;
   }
-
   _anyAttempt(round, role) {
     const prefix = `${round}|`;
     for (const k of this.received.keys()) {
@@ -131,19 +117,16 @@ export class TradeRoomCeremony {
     }
     return null;
   }
-
   _anyPayload(round, role) {
     const att = this._anyAttempt(round, role);
     return att === null ? null : this.received.get(this._key(round, role, att));
   }
-
   _ready(w) {
     if (w.attempt === null) {
       return w.roles.every((r) => this._anyAttempt(w.round, r) !== null);
     }
     return w.roles.every((r) => this.received.has(this._key(w.round, r, w.attempt || "")));
   }
-
   _put(round, role, payload, attempt = "") {
     const k = this._key(round, role, attempt);
     if (this.received.has(k)) return; // idempotent duplicate
@@ -158,7 +141,6 @@ export class TradeRoomCeremony {
       }
     }
   }
-
   _waitFor(round, roles, attempt = "") {
     return new Promise((resolve) => {
       const w = { round, roles, attempt, resolve };
@@ -169,11 +151,9 @@ export class TradeRoomCeremony {
       }
     });
   }
-
   _rolePayload(round, role, attempt = "") {
     return this.received.get(this._key(round, role, attempt));
   }
-
   async _publishToPeers(round, payload, attempt, peers) {
     const rumor = {
       kind: KIND_ROOM_RUMOR,
@@ -219,13 +199,11 @@ export class TradeRoomCeremony {
       await this.transport.publish({ ...baseEvent, id, sig });
     }
   }
-
   async _send(round, payload, attempt = "") {
     this._put(round, this.roleIndex, payload, attempt);
     await this._publishToPeers(round, payload, attempt, this.peers);
     await this._persist(`ROUND_${round}`);
   }
-
   async _sendDkgR2(r2Hex) {
     if (typeof r2Hex !== "string" || r2Hex.length === 0 || r2Hex.length % 200 !== 0) {
       throw new Error("DKG_R2_BAD_PACKETS");
@@ -244,7 +222,6 @@ export class TradeRoomCeremony {
     }
     await this._persist("ROUND_DKG_R2");
   }
-
   async _onEnvelope(env) {
     if (!env || env.kind !== KIND_GIFT_WRAP || typeof env.content !== "string") return;
     for (const peer of this.peers) {
@@ -272,7 +249,6 @@ export class TradeRoomCeremony {
       }
     }
   }
-
   async _persist(step) {
     if (!this.journal) return;
     await this.journal.saveCheckpoint(this.tradeId, step, {
@@ -289,7 +265,6 @@ export class TradeRoomCeremony {
       roomPubHex: this.roomPubHex
     });
   }
-
   async runDkg() {
     this.attach();
     const id = await this.signer("DKG_ID_PUB", { idPrivHex: this.idPrivHex });
@@ -300,7 +275,6 @@ export class TradeRoomCeremony {
       .map((r) => this._rolePayload("ID_PUB", r).idPubHex)
       .join("");
     this.state = "DKG_R1";
-
     const r1 = await this.signer("DKG_R1", {
       index: this.roleIndex,
       t: 2,
@@ -313,7 +287,6 @@ export class TradeRoomCeremony {
     await this._waitFor("DKG_R1", [1, 2, 3]);
     const r1Hex = [1, 2, 3].map((r) => this._rolePayload("DKG_R1", r).packetHex).join("");
     this.state = "DKG_R2";
-
     const r2 = await this.signer("DKG_R2", {
       handle: this.dkgHandle,
       seedHex: randomHex32(),
@@ -323,7 +296,6 @@ export class TradeRoomCeremony {
     await this._sendDkgR2(r2.r2Hex);
     await this._waitFor("DKG_R2", [1, 2, 3]);
     const r2Hex = [1, 2, 3].map((r) => this._rolePayload("DKG_R2", r).r2Hex).join("");
-
     const fin = await this.signer("DKG_FINALIZE", {
       handle: this.dkgHandle,
       r1Hex,
@@ -356,7 +328,6 @@ export class TradeRoomCeremony {
     await this._persist("DKG_FINALIZED");
     return fin;
   }
-
   async runTxCeremony({
     coalition: coalitionInput,
     recipient,
@@ -383,7 +354,6 @@ export class TradeRoomCeremony {
     this.attach();
     const proposer = coalition[0];
     let attempt;
-
     if (this.roleIndex === proposer) {
       attempt = randomHex32().slice(0, 16);
       const built = await this.signer("BUILD_TX", {
@@ -425,7 +395,6 @@ export class TradeRoomCeremony {
       });
     }
     this.state = "TX_PREPROCESS";
-
     const pre = await this.signer("TX_PREPROCESS", {
       keysHex: this.keysHex,
       txHex: proposal.txHex,
@@ -439,7 +408,6 @@ export class TradeRoomCeremony {
       .filter((r) => r !== this.roleIndex)
       .map((r) => ({ participant: r, bytesHex: this._rolePayload("TX_PREPROCESS", r, attempt).preprocessHex }));
     this.state = "TX_SHARE";
-
     const share = await this.signer("TX_SHARE", { handle: this.signHandle, others });
     await this._send("TX_SHARE", { attempt, shareHex: share.shareHex }, attempt);
     await this._waitFor("TX_SHARE", coalition, attempt);
@@ -447,7 +415,6 @@ export class TradeRoomCeremony {
       .filter((r) => r !== this.roleIndex)
       .map((r) => ({ participant: r, bytesHex: this._rolePayload("TX_SHARE", r, attempt).shareHex }));
     this.state = "TX_COMPLETE";
-
     const done = await this.signer("TX_COMPLETE", { handle: this.signHandle, shares });
     await this._send("TX_COMPLETE", { attempt, txidHex: done.txidHex }, attempt);
     await this._waitFor("TX_COMPLETE", coalition, attempt);

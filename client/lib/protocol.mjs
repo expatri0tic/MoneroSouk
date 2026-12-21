@@ -1,5 +1,4 @@
 import { sha256, bytesToHex, hexToBytes, utf8Bytes, ed25519Sign, ed25519Verify } from "./ed25519.mjs";
-
 export const PICONERO = 1_000_000_000_000n;
 export const DEFAULT_MINER_FEE_PICONERO = 30_360_000n; // Matched to live Stagenet 2-of-3 tx 2273101
 export const PROTOCOL_FEE_BPS = 50n;
@@ -9,16 +8,13 @@ export const MAINNET_FEE_ADDRESS = "85EV6M5kTmkBpaSctZuGVcZ429VcJvgvAYsMaVchp4PL
 export const PROTOCOL_FEE_ADDRESS = MAINNET_FEE_ADDRESS;
 export const MAX_BETA_TRADE_XMR = 1;
 export const MAX_BETA_TRADE_PICONERO = BigInt(MAX_BETA_TRADE_XMR) * PICONERO;
-
 export function isMainnetAddress(address) {
   return typeof address === "string" && /^[48][1-9A-HJ-NP-Za-km-z]{94}(?:[1-9A-HJ-NP-Za-km-z]{11})?$/.test(address);
 }
-
 export function assertMainnetAddress(address) {
   if (!isMainnetAddress(address)) throw new Error("BAD_MAINNET_ADDRESS");
   return true;
 }
-
 export function enforceBetaTradeCap({ principalPiconero, maxXmr = MAX_BETA_TRADE_XMR } = {}) {
   const P = BigInt(principalPiconero);
   if (P > BigInt(maxXmr) * PICONERO) {
@@ -26,14 +22,12 @@ export function enforceBetaTradeCap({ principalPiconero, maxXmr = MAX_BETA_TRADE
   }
   return true;
 }
-
 export function fmtXmr12(piconero) {
   const v = BigInt(piconero);
   const whole = v / PICONERO;
   const frac = (v % PICONERO).toString().padStart(12, "0");
   return `${whole}.${frac}`;
 }
-
 function buildFeeSplit({
   side,
   principalPiconero,
@@ -49,10 +43,8 @@ function buildFeeSplit({
   assertMainnetAddress(recipientAddr);
   assertMainnetAddress(feeAddress);
   if (P <= minerFee) throw new Error("PRINCIPAL_BELOW_MINER_FEE");
-
   const fee = (P * PROTOCOL_FEE_BPS) / 10_000n;
   if (fee <= 0n) throw new Error("PROTOCOL_FEE_ZERO");
-
   if (side === "MAKER_SELLS_XMR") {
     const netBuyer = P - fee - minerFee;
     if (netBuyer <= 0n) throw new Error("NET_OUTPUT_NON_POSITIVE");
@@ -71,7 +63,6 @@ function buildFeeSplit({
       ]
     };
   }
-
   if (side === "MAKER_BUYS_XMR") {
     return {
       protocolFeePiconero: fee,
@@ -88,10 +79,8 @@ function buildFeeSplit({
       ]
     };
   }
-
   throw new Error(`UNKNOWN_SIDE: ${side}`);
 }
-
 export function computeProtocolSplit({
   side,
   principalPiconero,
@@ -110,7 +99,6 @@ export function computeProtocolSplit({
     feeRouting: "PROTOCOL"
   });
 }
-
 export function computeArbiterDisputeSplit({
   side,
   principalPiconero,
@@ -131,7 +119,6 @@ export function computeArbiterDisputeSplit({
     feeRouting: "ARBITER"
   });
 }
-
 export function computeProtectedRate({
   side,
   pricingMode = "FLOATING_SPOT",
@@ -151,7 +138,6 @@ export function computeProtectedRate({
     rawRate = (Number(spotFiat) * (10000 + Number(marginBps))) / 10000;
   }
   if (!(rawRate > 0)) throw new Error("INVALID_EFFECTIVE_RATE");
-
   if (side === "MAKER_SELLS_XMR" && floorPriceFiat != null && Number(floorPriceFiat) > rawRate) {
     return { effectiveRate: Number(floorPriceFiat), floatingRate: rawRate, boundTriggered: "FLOOR_ACTIVE" };
   }
@@ -160,7 +146,6 @@ export function computeProtectedRate({
   }
   return { effectiveRate: rawRate, floatingRate: rawRate, boundTriggered: null };
 }
-
 export function enforceNpubStarterLimit({
   amount,
   currencyMeta,
@@ -178,14 +163,12 @@ export function enforceNpubStarterLimit({
   }
   return true;
 }
-
 export async function computeCurrencyJitter({ tradeId, baseAmount, currencyMeta, railMeta }) {
   const digest = await sha256(utf8Bytes(`JITTER_V2|${tradeId}`));
   const word = ((digest[0] << 24) | (digest[1] << 16) | (digest[2] << 8) | digest[3]) >>> 0;
   const bucket = (word % 89) + 1; // 1..89
   const base = Number(baseAmount);
   let exactAmountToSend = base;
-
   switch (currencyMeta.jitterMode) {
     case "CENTS_01_89":
       exactAmountToSend = Number((base + bucket / 100).toFixed(2));
@@ -205,20 +188,17 @@ export async function computeCurrencyJitter({ tradeId, baseAmount, currencyMeta,
     default:
       exactAmountToSend = Number((base + bucket / 100).toFixed(currencyMeta.decimals ?? 2));
   }
-
   const alphabet = "23456789BCDFGHJKLMNPQRSTVWXYZ"; // Vowel-free neutral reference code
   let memoCode = null;
   if (railMeta.supportsMemo) {
     memoCode = [0, 1, 2, 3].map((i) => alphabet[digest[4 + i] % alphabet.length]).join("");
   }
-
   return {
     exactAmountToSend,
     memoCode,
     verifyByReceiptIdOnly: !railMeta.supportsMemo
   };
 }
-
 export function activatePaymentWindow(tradeRecord, nowUnixSec, windowMinutes = 90) {
   if (tradeRecord.state !== "AWAITING_ONCHAIN_DEPOSIT") {
     throw new Error(`INVALID_TRANSITION: Cannot confirm deposit from [${tradeRecord.state}].`);
@@ -231,7 +211,6 @@ export function activatePaymentWindow(tradeRecord, nowUnixSec, windowMinutes = 9
   tradeRecord.cancelLocked = false;
   return tradeRecord;
 }
-
 export function markPaymentSentAndLockCancel(tradeRecord, nowUnixSec, trackingOrReceiptRef = null) {
   if (tradeRecord.state !== "DEPOSIT_LOCKED_10_CONFS") {
     throw new Error(`INVALID_TRANSITION: Cannot mark paid from [${tradeRecord.state}].`);
@@ -246,7 +225,6 @@ export function markPaymentSentAndLockCancel(tradeRecord, nowUnixSec, trackingOr
   if (trackingOrReceiptRef) tradeRecord.receiptRef = String(trackingOrReceiptRef);
   return tradeRecord;
 }
-
 export function cancelExpiredUnpaidTrade(tradeRecord, nowUnixSec) {
   if (tradeRecord.state === "FIAT_MARKED_SENT" || tradeRecord.cancelLocked) {
     throw new Error("CANCEL_LOCKED_FIAT_SENT: Buyer marked payment sent; only 2-of-3 release or arbiter dispute allowed.");
@@ -261,19 +239,16 @@ export function cancelExpiredUnpaidTrade(tradeRecord, nowUnixSec) {
   tradeRecord.state = "EXPIRED_REFUND_UNLOCKED";
   return tradeRecord;
 }
-
 export function canonicalJsonBytes(obj) {
   const keys = Object.keys(obj).sort();
   const normalized = {};
   for (const k of keys) normalized[k] = obj[k];
   return utf8Bytes(JSON.stringify(normalized));
 }
-
 export async function signArbiterAnnouncement(announcementObj, arbiterSeed32) {
   const sig = await ed25519Sign(arbiterSeed32, canonicalJsonBytes(announcementObj));
   return bytesToHex(sig);
 }
-
 export async function verifyPluggableArbiter({
   announcementObj,
   signatureHex,
@@ -301,7 +276,6 @@ export async function verifyPluggableArbiter({
   }
   return true;
 }
-
 export function evaluateDelayedPrivacyNudges({
   accountAgeHours = 0,
   completedTrades = 0,
@@ -326,8 +300,6 @@ export function evaluateDelayedPrivacyNudges({
   }
   return nudges;
 }
-
-
 export const TRADE_CONTRACT_FORMAT = "monerosouk-trade-contract-v1";
 export const TRADE_CONTRACT_FIELDS = [
   "tradeId",
@@ -345,7 +317,6 @@ export const TRADE_CONTRACT_FIELDS = [
   "arbiterFeeAddress",
   "paymentWindowSec"
 ];
-
 function canonicalContract(input) {
   if (!input || typeof input !== "object") throw new Error("BAD_TRADE_CONTRACT");
   const out = {};
@@ -369,16 +340,13 @@ function canonicalContract(input) {
   if (!Number.isInteger(out.paymentWindowSec) || out.paymentWindowSec <= 0) throw new Error("BAD_PAYMENT_WINDOW");
   return out;
 }
-
 export function canonicalTradeContract(input) {
   return canonicalContract(input);
 }
-
 export async function tradeContractDigestHex(input) {
   const c = canonicalContract(input);
   return bytesToHex(await sha256(utf8Bytes(JSON.stringify(c))));
 }
-
 export async function signTradeContract({ contract, role, skHex, signer, auxHex = null }) {
   if (role !== "buyer" && role !== "seller") throw new Error("BAD_CONTRACT_SIGNER_ROLE");
   if (!/^[0-9a-f]{64}$/i.test(String(skHex || ""))) throw new Error("BAD_CONTRACT_SIGNER_KEY");
@@ -388,7 +356,6 @@ export async function signTradeContract({ contract, role, skHex, signer, auxHex 
   const out = await signer("BIP340_SIGN", { skHex, msgHex: digestHex, auxHex: aux });
   return { digestHex, sigHex: out.sigHex };
 }
-
 export async function verifyTradeContract({ contract, signatures, signer }) {
   const c = canonicalContract(contract);
   const digestHex = await tradeContractDigestHex(c);

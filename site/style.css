@@ -148,6 +148,7 @@ li strong { color: var(--text); }
   grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
   gap: 1rem;
 }
+.grid-3{display:grid;gap:16px;grid-template-columns:repeat(3,minmax(0,1fr))}@media(max-width:760px){.grid-3{grid-template-columns:1fr}}
 
 /* Code */
 code, pre { font-family: var(--mono); font-size: 0.9em; }
