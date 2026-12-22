@@ -170,22 +170,7 @@ function applicationFromPayload(payload) {
   try { return parseApplicationPacket(payload); } catch { return null; }
 }
 
-export async function dispatchApplication({ application, signer, relayClient, ownerPubHex = OWNER_PUBKEY }) {
-  if (!signer || typeof signer.signEvent !== "function" || typeof signer.nip44Encrypt !== "function") {
-    throw new Error("ARBITER_SIGNER_REQUIRED");
-  }
-  if (!relayClient || typeof relayClient.publish !== "function") throw new Error("NOSTR_RELAY_REQUIRED");
-  const packet = parseApplicationPacket(application);
-  const ciphertext = await signer.nip44Encrypt(ownerPubHex, JSON.stringify(packet));
-  const template = {
-    kind: 1059,
-    tags: [["p", ownerPubHex], ["type", "arbiter-application"]],
-    content: ciphertext
-  };
-  const event = await signer.signEvent(template);
-  const res = await relayClient.publish(event);
-  return { event, relaysSent: res.relaysSent, relaysTotal: res.relaysTotal };
-}
+
 
 async function signAndPublish(signer, relayClient, template) {
   if (!signer || typeof signer.signEvent !== "function") throw new Error("ARBITER_SIGNER_REQUIRED");
@@ -442,26 +427,28 @@ function ownerPanel(ctx) {
       el("strong", {}, packet.handle),
       el("div", { class: "sub mono", dir: "ltr", text: packet.applicantPubkey }),
       el("div", { class: "sub", text: packet.npub || packet.contact?.matrix || "" }),
-      el("button", {
-        class: "btn-primary small", type: "button",
-        onclick: async () => {
-          try {
-            const rc = makeRelayClient(ctx);
+      approved
+        ? el("span", { class: "badge", text: tr("arbiter_approved", "Approved") })
+        : el("button", {
+          class: "btn-primary small", type: "button",
+          onclick: async () => {
             try {
-              const res = await approveArbiterApplication({
-                applicantPubHex: packet.applicantPubkey,
-                profileEventId: packet.profileEventId || null,
-                ownerSigner: portalState.signer,
-                relayClient: rc,
-                activePubkeys: portalState.activePubkeys
-              });
-              portalState.activePubkeys = res.activePubkeys;
-              setNotice(`Approved ${packet.handle}: ${res.awardEvent.id.slice(0, 12)}... / list ${res.listEvent.id.slice(0, 12)}...`);
-              if (typeof ctx.onPublished === "function") void ctx.onPublished();
-            } finally { rc.close(); }
-          } catch (err) { setNotice(`Approve failed: ${String(err && err.message ? err.message : err)}`); }
-        }
-      }, approved ? tr("arbiter_approve", "Approve") : tr("arbiter_approve", "Approve")),
+              const rc = makeRelayClient(ctx);
+              try {
+                const res = await approveArbiterApplication({
+                  applicantPubHex: packet.applicantPubkey,
+                  profileEventId: packet.profileEventId || null,
+                  ownerSigner: portalState.signer,
+                  relayClient: rc,
+                  activePubkeys: portalState.activePubkeys
+                });
+                portalState.activePubkeys = res.activePubkeys;
+                setNotice(`Approved ${packet.handle}: ${res.awardEvent.id.slice(0, 12)}... / list ${res.listEvent.id.slice(0, 12)}...`);
+                if (typeof ctx.onPublished === "function") void ctx.onPublished();
+              } finally { rc.close(); }
+            } catch (err) { setNotice(`Approve failed: ${String(err && err.message ? err.message : err)}`); }
+          }
+        }, tr("arbiter_approve", "Approve")),
       el("button", {
         class: "btn-ghost small", type: "button",
         onclick: async () => {
@@ -485,7 +472,7 @@ function ownerPanel(ctx) {
   });
   return el("div", { class: "card" },
     el("h3", {}, tr("arbiter_owner", "Owner Vetting Panel")),
-    el("p", { class: "sub", text: tr("arbiter_owner_desc", "Incoming encrypted applications (kind 1059). Approve publishes kind 8 award and kind 30008 active arbiter list.") }),
+    el("p", { class: "sub", text: tr("arbiter_owner_desc", "Paste a verified GitHub Issue application packet below. Approve publishes kind 8 award and kind 30008 active arbiter list.") }),
     el("div", { class: "sub mono", text: `${tr("arbiter_active_arbiters", "Active arbiters")}: ${(portalState.activePubkeys || []).length}` }),
     el("div", {}, ...rows),
     field(tr("arbiter_paste_packet", "Paste Application Packet"), paste),
@@ -503,28 +490,14 @@ function ownerPanel(ctx) {
   );
 }
 
-function applyPanel(ctx) {
-  let saved = "";
-  try { saved = (typeof localStorage !== "undefined" && localStorage.getItem(APPLICATION_STORAGE_KEY)) || ""; } catch (_) {}
-  const textarea = el("textarea", { id: "arbiter-apply-packet", rows: 6, dir: "ltr", placeholder: tr("arbiter_packet_ph", "Application packet JSON") });
-  textarea.value = saved;
+function applyPanel() {
   return el("div", { class: "card" },
-    el("h3", {}, tr("arbiter_send_application", "Send Encrypted Application")),
-    el("p", { class: "sub", text: tr("arbiter_apply_desc", "Dispatches the application as NIP-44 encrypted kind 1059 to expatri0tic's pubkey over Nostr relays.") }),
-    field(tr("arbiter_packet_label", "Application packet"), textarea),
-    el("button", {
-      class: "btn-primary", type: "button",
-      onclick: async () => {
-        try {
-          await ctx.ensureSigner();
-          const rc = makeRelayClient(ctx);
-          try {
-            const res = await dispatchApplication({ application: textarea.value, signer: portalState.signer, relayClient: rc });
-            setNotice(`Application sent: ${res.event.id.slice(0, 16)}... (${res.relaysSent}/${res.relaysTotal})`);
-          } finally { rc.close(); }
-        } catch (err) { setNotice(`Send failed: ${String(err && err.message ? err.message : err)}`); }
-      }
-    }, tr("arbiter_send_application", "Send Encrypted Application"))
+    el("h3", {}, tr("arbiter_apply_github_title", "Submit Arbiter Application")),
+    el("p", { class: "sub", text: "Build your signed PGP application packet at /arbitrate.html and open a GitHub Issue so it is publicly tracked and never dropped by relays." }),
+    el("div", { class: "actions" },
+      el("a", { class: "btn-primary", href: "https://github.com/expatri0tic/MoneroSouk/issues/new", target: "_blank", rel: "noopener noreferrer" }, "Open GitHub Issue"),
+      el("a", { class: "btn-ghost small", href: "/arbitrate.html" }, "Application Form")
+    )
   );
 }
 

@@ -5,7 +5,7 @@ self.EventSource = undefined;
 self.BroadcastChannel = undefined;
 import { sha256, bytesToHex, utf8Bytes, ed25519GetPublicKey, ed25519Sign } from "./lib/ed25519.mjs";
 import { createSignerAbi } from "./lib/signer_abi.mjs";
-import { setSignerAbi } from "./lib/wasm_signer_runtime.mjs";
+import { setSignerAbi, EXPECTED_WASM_SHA256 } from "./lib/wasm_signer_runtime.mjs";
 import { deriveNostrSecretHex } from "./lib/identity.mjs";
 import { generateFiatVerificationCode } from "./lib/receipt.mjs";
 import { signNostrEvent } from "./lib/nostr_transport.mjs";
@@ -13,6 +13,13 @@ let signerAbi = null;
 let repSeed32 = null;
 let repPubHex = null;
 let nostrSkHex = null;
+let identityQueue = Promise.resolve();
+
+function runIdentityOp(fn) {
+  const next = identityQueue.then(fn, fn);
+  identityQueue = next.catch(() => {});
+  return next;
+}
 const IDENTITY_DB = "xmr_counter_identity_v1";
 const IDENTITY_STORE = "identity";
 const IDENTITY_KEY = "backup_seed_hex";
@@ -103,6 +110,10 @@ async function initWasm(rawBytes) {
   if (wasmState.instance) return wasmStatus();
   try {
     const bytes = rawBytes instanceof Uint8Array ? rawBytes : new Uint8Array(rawBytes);
+    if (EXPECTED_WASM_SHA256) {
+      const got = bytesToHex(await sha256(bytes));
+      if (got !== EXPECTED_WASM_SHA256) throw new Error(`WASM_HASH_MISMATCH:${got.slice(0, 12)}`);
+    }
     const { instance } = await WebAssembly.instantiate(bytes, {});
     const e = instance.exports;
     wasmState.instance = instance;
@@ -194,7 +205,7 @@ self.onmessage = async (e) => {
       });
       return;
     }
-    await ensureIdentity(payload && payload.seedHex);
+    await runIdentityOp(() => ensureIdentity(payload && payload.seedHex));
     if (op === "FINGERPRINT_ADDR") {
       const digest = await sha256(utf8Bytes(payload.address || ""));
       self.postMessage({
@@ -215,7 +226,7 @@ self.onmessage = async (e) => {
       return;
     }
     if (op === "RESTORE_SEED") {
-      const restored = await replaceIdentity(payload && payload.seedHex);
+      const restored = await runIdentityOp(() => replaceIdentity(payload && payload.seedHex));
       self.postMessage({
         id,
         ok: true,

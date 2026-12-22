@@ -1485,9 +1485,12 @@ test("21: all 29 currencies, 26 locale files, RTL helper and warning-gate onion 
   assert.equal(fakeDoc.documentElement.dir, "ltr");
 });
 
-test("22: service worker v2.0.18 lazy-loads non-English locales", () => {
+test("22: service worker v2.0.19 lazy-loads non-English locales and verifies asset hashes", () => {
   const sw = fs.readFileSync(path.join(ROOT, "client/sw.js"), "utf8");
-  assert.ok(sw.includes('const CACHE = "monerosouk-v2.0.18";'));
+  assert.ok(sw.includes('const CACHE = "monerosouk-v2.0.19";'));
+  assert.ok(sw.includes("ASSET_HASHES"));
+  assert.ok(sw.includes("SW_INTEGRITY_MISMATCH"));
+  assert.ok(sw.includes('if (e.data === "SKIP_WAITING") self.skipWaiting();'));
   assert.ok(sw.includes('"./i18n/en.json"'));
   assert.ok(sw.includes('"./lib/rtl.mjs"'));
   for (const locale of ["zh", "hi", "ar", "fr", "bn", "ur", "ru", "de", "ja", "pcm", "vi", "tl", "es", "pt", "id", "sw", "th"]) {
@@ -1672,7 +1675,7 @@ test("25: arbitrate page is static, dash-free, no XSS sinks, and carries keyfile
   assert.ok(html.includes("monerosouk-arbiter-keyfile.json"));
   assert.ok(html.includes("PGP signed challenge text"));
   assert.ok(html.includes("Build Application Packet"));
-  assert.ok(html.includes("/app/#arbiter-apply"));
+  assert.ok(html.includes("https://github.com/expatri0tic/MoneroSouk/issues/new"));
   assert.ok(html.includes('http-equiv="onion-location"'));
   assert.equal(html.includes("innerHTML"), false);
   assert.equal(html.includes("outerHTML"), false);
@@ -1802,12 +1805,12 @@ test("27: release pages and docs carry Mainnet Beta, onion-location and zero das
   assert.equal(index.includes("Test network only"), false);
   for (const doc of ["README.md", "VERIFYING.md", "site/verify.html"]) {
     const text = fs.readFileSync(path.join(ROOT, doc), "utf8");
-    assert.ok(/v0\.2\.0-beta\.[12]/.test(text), `${doc} release tag`);
+    assert.ok(/v0\.2\.0-beta\.5/.test(text), `${doc} release tag`);
     assert.ok(text.includes("1 XMR"), `${doc} 1 XMR cap`);
     assert.ok(text.includes("4A72 3993 EA02 5855 E799 A0C1 CF39 A7C1 D2E1 C8EC") || text.includes("4A723993EA025855E799A0C1CF39A7C1D2E1C8EC"), `${doc} fingerprint`);
   }
-  assert.ok(fs.readFileSync(path.join(ROOT, "README.md"), "utf8").includes("v0.2.0-beta.2"));
-  assert.ok(fs.readFileSync(path.join(ROOT, "SECURITY.md"), "utf8").includes("v0.2.0-beta.2"));
+  assert.ok(fs.readFileSync(path.join(ROOT, "README.md"), "utf8").includes("v0.2.0-beta.5"));
+  assert.ok(fs.readFileSync(path.join(ROOT, "SECURITY.md"), "utf8").includes("v0.2.0-beta.5"));
 });
 
 test("28: clearnet single-primary broadcast happy path and failover without get_outs retry", async () => {
@@ -2446,4 +2449,45 @@ test("36: NIP-01 ev.id tamper, kind 30008 rollback, trade-accept MITM, wire disp
   });
   assert.equal(scannedSub.matches.length, 1);
   assert.equal(scannedSub.matches[0].outputIndex, 1);
+});
+
+test("37: beta.5 integrity pins, .gitattributes, placeholder-only address, oracle date/band guards, portal cleanup", async () => {
+  assert.equal(fs.readFileSync(path.join(ROOT, ".gitattributes"), "utf8").trim(), "* -text");
+
+  const idxHtml = fs.readFileSync(path.join(ROOT, "client/index.html"), "utf8");
+  assert.equal(idxHtml.includes('value="44AFFq5k'), false);
+  assert.ok(idxHtml.includes('id="inp-dest" type="text" dir="ltr" value=""'));
+
+  const sums = JSON.parse(fs.readFileSync(path.join(ROOT, "SHA256SUMS.json"), "utf8"));
+  const { EXPECTED_WASM_SHA256 } = await import("../client/lib/wasm_signer_runtime.mjs");
+  assert.match(EXPECTED_WASM_SHA256, /^[0-9a-f]{64}$/);
+  assert.equal(EXPECTED_WASM_SHA256, sums.files["monero_2of3.wasm"]);
+  const swCode = fs.readFileSync(path.join(ROOT, "client/sw.js"), "utf8");
+  assert.ok(swCode.includes(sums.files["monero_2of3.wasm"]));
+  assert.ok(swCode.includes('"lib/arbiter_desk.mjs"'));
+  assert.equal(/addEventListener\("install"[\s\S]*?skipWaiting[\s\S]*?addEventListener\("message"/.test(swCode), false);
+
+  const badSingle = selectSpotPrice([{ source: "a", price: 120 }], { referencePrice: 100 });
+  assert.equal(badSingle.ok, false);
+  assert.equal(badSingle.reason, "SINGLE_FEED_OUT_OF_BAND");
+  const okSingle = selectSpotPrice([{ source: "a", price: 104 }], { referencePrice: 100 });
+  assert.equal(okSingle.ok, true);
+
+  const staleFx = await fetchPriceOracle({
+    fetchImpl: async (url) => {
+      if (url === PRICE_ENDPOINTS.coingecko) return jsonResponse({ monero: { usd: 100 } });
+      if (url === PRICE_ENDPOINTS.coinpaprika) return jsonResponse({ quotes: { USD: { price: 101 } } });
+      if (url === PRICE_ENDPOINTS.coinlore) return jsonResponse([{ symbol: "XMR", price_usd: "102" }]);
+      return jsonResponse({ date: "2026-01-01", usd: { eur: 0.9 } });
+    },
+    now: Date.UTC(2026, 11, 22, 0, 0, 0)
+  });
+  assert.equal(staleFx.ok, true);
+  assert.equal(staleFx.fx.ok, false);
+  assert.equal(rateForCurrency(staleFx, "EUR"), null);
+
+  const portalSrc = fs.readFileSync(path.join(ROOT, "client/lib/arbiter_portal.mjs"), "utf8");
+  assert.equal(portalSrc.includes("export async function dispatchApplication"), false);
+  assert.ok(portalSrc.includes('"arbiter_approved", "Approved"'));
+  assert.ok(portalSrc.includes("https://github.com/expatri0tic/MoneroSouk/issues/new"));
 });

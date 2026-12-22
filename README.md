@@ -10,7 +10,7 @@
 
 ---
 
-> **MAINNET BETA v0.2.0-beta.2:** MoneroSouk is early open-source software under active development and has **not** received an independent security audit. Mainnet beta caps each trade at **1 XMR**. Use only small amounts at your own risk. Verify all release artifacts with GPG ([`VERIFYING.md`](VERIFYING.md)) before running.
+> **MAINNET BETA v0.2.0-beta.5:** MoneroSouk is early open-source software under active development and has **not** received an independent security audit. Mainnet beta caps each trade at **1 XMR**. Use only small amounts at your own risk. Verify all release artifacts with GPG ([`VERIFYING.md`](VERIFYING.md)) before running.
 
 ## Why MoneroSouk?
 
@@ -18,11 +18,11 @@ Custodial P2P markets become honeypots and shut down under pressure. Desktop-onl
 
 **MoneroSouk** brings the lightweight, Tor-friendly browser UX of RoboSats to native Monero without custodial hold wallets or central order-book servers:
 
-- **Real 2-of-3 Threshold Signing (Not `wallet2` Multisig):** Built on [`monero-oxide`](https://github.com/monero-oxide/monero-oxide) (`3c0222e`) 2-of-3 FROST DKG + threshold CLSAG compiled to an airgapped WebAssembly worker (`monero_2of3.wasm`, ~190 KB gz). No full spend key is ever reconstructed, and the worker deletes `fetch`, `WebSocket`, `XMLHttpRequest`, and `EventSource` at boot.
+- **Real 2-of-3 Threshold Signing (Not `wallet2` Multisig):** Built on [`monero-oxide`](https://github.com/monero-oxide/monero-oxide) (`3c0222e`) 2-of-3 FROST DKG + threshold CLSAG compiled to an isolated WebAssembly worker (`monero_2of3.wasm`). No full spend key is ever reconstructed, and the worker strips `fetch`, `WebSocket`, `XMLHttpRequest`, and `EventSource` at boot. Note that this is browser-worker isolation, not hardware airgap: the seed is persisted in local origin IndexedDB, `EXPORT_BACKUP` sends the seed to the main thread when the user explicitly reveals their 24-word phrase, and both the service worker and WASM loader verify pinned SHA-256 hashes.
 - **Zero-Backend Nostr Transport:** Signed offers, NIP-59 gift-wrapped envelopes, and NIP-44 v2 encrypted trade rooms move across interchangeable Nostr relays. Nothing to seize, no email/KYC database, and ephemeral per-trade identities by default.
 - **Pluggable Arbiters, Offline on Happy Path:** Buyer and Seller co-sign normal releases directly (2-of-3). The chosen arbiter stays offline unless a dispute or timeout refund is opened. *(Trust model note: any 2-of-3 quorum holds full spend power by design; keeping the arbiter dispute-only is protocol policy backed by pinned arbiter profiles, not cryptographic magic.)*
 - **Remote-Node Privacy Guardrails:** Single-shot fail-closed `get_outs` decoy selection matching [`monerostar/monero-decoy-vectors`](https://github.com/monerostar/monero-decoy-vectors) 8/8 with zero retry fingerprinting.
-- **Transport-Aware Broadcast:** On clearnet the single primary Node Set A that served `get_outs` also receives `/send_raw_transaction` and checks propagation first; only on primary error, rejection, or propagation failure does the already-signed raw tx fail over to Node Set B, without re-running `get_outs`. Tor `.onion` mode keeps separate Node Set B broadcast/failover and Node Set A propagation verification. Clearnet does **not** provide IP privacy: Node A can correlate the 16/75 decoys against the public mempool regardless of broadcast node, so real IP privacy requires Tor or a self-hosted node.
+- **Transport-Aware Broadcast:** On clearnet the single primary Node Set A that served `get_outs` also receives `/send_raw_transaction` and checks propagation first; only on primary error, rejection, or propagation failure does the already-signed raw tx fail over to Node Set B, without re-running `get_outs`. Tor `.onion` mode currently uses the same curated HTTPS community node pools routed over Tor Browser (dedicated `.onion` Monero RPC endpoints can be configured in Advanced Settings) while keeping Set B broadcast/failover separate from Set A verification. Clearnet does **not** provide IP privacy; real IP privacy requires Tor or a self-hosted node.
 - **Zero Dependencies in Client:** 0 `npm` runtime/dev dependencies, strict CSP, crash-safe IndexedDB round checkpoints, 29 currencies, 26 locales including `ar`/`ur`/`fa` RTL, and about **258 KB gzipped** for the core client bundle including the WASM signer, with arbiter portal modules lazy-loaded.
 
 ## Current Status & Live Receipts
@@ -35,11 +35,11 @@ Custodial P2P markets become honeypots and shut down under pressure. Desktop-onl
 | **Live Nostr Relay Transport (`kind 1059`)** | Implemented (PR2 core) | Native WebSocket relay client, kind 30078 offers/arbiter profiles, NIP-44 v2 pairwise rooms, per-recipient R2 split; 3-client WebSocket ceremony test passes |
 | **Browser Chain Scan + Broadcast** | Implemented | Curated disjoint community mainnet pools (`node_pools.mjs`), view+spend output scan (`monero_scan.mjs`), single-shot sorted `/get_outs` with >=2 Set A agreement (`chain_sync.mjs`), 0/10 to 10/10 conf stages; clearnet single primary Set A send + failover to Set B, Tor Set B broadcast/failover + Set A verification |
 | **Tor `.onion` + Reproducible Android APK** | Tor live / APK planned | `.onion` mirror live; GPG-signed APK for Obtainium, Zapstore, and F-Droid planned |
-| **Mainnet Beta / v0.2.0-beta.2** | Live | 1 XMR trade cap, remote Slot #3 over Nostr relays, live Arbiter Portal and 26 locales |
+| **Mainnet Beta / v0.2.0-beta.5** | Live | 1 XMR trade cap, Rust-verified `tx_preprocess` outputs, secret DKG view scalar, canonical NIP-01 verification, SW/WASM SHA-256 checks |
 
 ## Beta Status & Volunteer Arbiters
 
-MoneroSouk is in **Mainnet Beta** (`v0.2.0-beta.2`), unaudited and capped at **1 XMR per trade**. During initial beta, **`expatri0tic` is the bootstrap Slot #3 arbiter**. Release/code authority and Slot #3 dispute authority are concentrated in one person; Slot #3 alone is 1-of-3 and cannot spend without a second key. The live Arbiter Portal and remote Slot #3 desk run at `/app/#arbiter`.
+MoneroSouk is in **Mainnet Beta** (`v0.2.0-beta.5`), unaudited and capped at **1 XMR per trade**. During initial beta, **`expatri0tic` is the bootstrap Slot #3 arbiter**. Release/code authority and Slot #3 dispute authority are concentrated in one person; Slot #3 alone is 1-of-3 and cannot spend without a second key. The live Arbiter Portal and remote Slot #3 desk run at `/app/#arbiter`.
 
 - **Beta exit gate:** at least 3 independent volunteer arbiters active; the maintainer steps down from the default arbiter list within **90 days of beta launch**.
 - **Volunteers wanted:** no server, Docker stack, or personal Monero node required. Apply at [`site/arbitrate.html`](site/arbitrate.html) or `/arbitrate.html`. No Nostr account is required; a PGP-signed public proof is accepted for Stasher News, Monero Research Lab/Lounge, GitHub, personal site, X, Matrix, Telegram, or Signal.
