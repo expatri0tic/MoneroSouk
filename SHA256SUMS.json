@@ -3,7 +3,7 @@
   "version": "2.0.0",
   "files": {
     "_headers": "f7b31a2c566e0737b0642791fa7dec6675f9127d10ceed716a7f55e7075b2872",
-    "app.js": "d443040217869900a6b2c51d5985cb5361f6580da7ccad74f643fef59cdba5a5",
+    "app.js": "8d0dfc086947b37ffab503e334529b1fc06b85cb414e3d0b236e0ae904e49fb0",
     "data/rails.json": "686fc9c71ff1271cee5e2c0e65742c3e2099b1c4aa7b7cb3ec0567bb8fa339d7",
     "i18n/ar.json": "51d455467b687754904c93ffbc04b37a849dc1ae13f54384be258525dea92130",
     "i18n/bn.json": "e167e5b31da174d4359d6f42d35453bf82ffbd4ca15b16fa4dc165ff2e37db7b",
@@ -31,9 +31,9 @@
     "i18n/ur.json": "87f3040dba35b74ea1ce863cf8e36419e2e96eb9783ab71f2e6e729a062488f6",
     "i18n/vi.json": "360c25576eaea917054b9766b3f7631ccc80386790cf3c7111a7a4dd2b23038f",
     "i18n/zh.json": "b69d2e4603df7be8cf4dd320724b93627c5141b453f0b1c5a68354ea048b44cf",
-    "index.html": "d08e40554e6b0942f1d76ed078a50d7248a3083912b11dec5a8fa92bd3afa111",
+    "index.html": "67f5d533793b7db9646639cff31faef60d978d70bc322a768be75bf592351ebf",
     "lib/arbiter_auth.mjs": "20533d9d864c5e283405ba2981c5917a3ebe09cc08119edce70fb26c0f9bc2cc",
-    "lib/arbiter_desk.mjs": "e5ba4d2eb87a58bb67aed1c464d14729f41b8d16ed0897c1a5eeb96b9871f1d3",
+    "lib/arbiter_desk.mjs": "e8d4a9b20c0546515834d3d5e494147563752358cdd96ca4c364b8fa06e0a99d",
     "lib/arbiter_portal.mjs": "cedc90c87e1964b446ebeb6855709ab665314fbd4cf398363cf6b6975062bb16",
     "lib/arbiter_qr.mjs": "deba3122fd4eb7a1ef9ca031773b3fdf7220da539ce43ed84a22c6e03ae56b6f",
     "lib/badges.mjs": "7065fa0476c7f2f71cf3460638470e348a9956769e8b387f1beb9d9f3726f09a",
@@ -54,13 +54,14 @@
     "lib/seed_backup.mjs": "dc00ace4938df69f2656ae58af70bb365c11d36d6331f304aa699c1f00a91cc1",
     "lib/signer_abi.mjs": "a68778eaffd2a652dd28f84616b60729ea1a35600d5286fd14e8ef19d07d8056",
     "lib/storage_idb.mjs": "bde5a03b87b9b394091ede8b7d45f593ffee99ff8d8099f85a2170fbfd0ad654",
+    "lib/trade_chat.mjs": "0fef44e0202200b2fa5d46a9f6e02f03cc5934cc65a693056d4f6d0aed31f543",
     "lib/trade_room.mjs": "4aecabd189780930c3ef14c5fe7288b86e320ac099894dbcf58e26aa5688c9d2",
     "lib/wasm_signer_runtime.mjs": "024e98c39ae91c3953e17c4895ad28abcd7c1577d64f1596e012c6509846a59a",
-    "lib/watermark.mjs": "0ad679dd7af08c9026b2141e787d5bcc171ba8adec3de5c13d20258d03b4b971",
+    "lib/watermark.mjs": "e978dd7835934c59ef9dede6932eab1e9a44080980e1209c9f415a3cb22de896",
     "manifest.webmanifest": "4e3bccc269a79fd2fe1693f28a3bdce35ebceda3ae1eea5f28bfe2a5e9053a48",
     "monero_2of3.wasm": "670c0a584d7be2b96b77381d1e4cedf150de6aff04dc6e63853b680342e08485",
-    "styles.css": "6f5a806b953a89efd1cf0463df7e08d5eaa12cc69342c999169e71115f8f775b",
-    "sw.js": "b060427a116720951353b70ead2d88ea61ceff06b8749dd42c0f295e7e5f4bc0",
+    "styles.css": "77654cce8e43e1990a799d8e4dcecb3a2682961b7a361e5edf2173df519eb83a",
+    "sw.js": "58eb162f6853a44169f12911309bedddd8a5a01756549b97f8828397878ce4fc",
     "vault-worker.js": "290b399dfa9a85daaf3993b12ec742a4382330c7c00c4cc50753ab2a067c2886"
   }
 }

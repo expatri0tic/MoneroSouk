@@ -166,12 +166,26 @@
           <small id="out-room-backup" class="sub mono" dir="ltr"></small>
         </div>
 
-        <label id="wrap-receipt" class="fld hidden">Trade-Reference Receipt Overlay (&lt;48 KB, EXIF stripped)
+        <div id="room-chat-panel" class="chat-panel hidden">
+          <div class="book-head">
+            <strong id="chat-mode-badge">2-Way E2E NIP-44 Trade Chat (Arbiter Offline)</strong>
+          </div>
+          <div id="chat-log" class="chat-log" aria-live="polite"></div>
+          <div class="chat-compose">
+            <input id="inp-chat-text" type="text" maxlength="2000" placeholder="Encrypted message to counterparty..." />
+            <button id="btn-chat-send" class="btn-primary small" type="button">Send</button>
+          </div>
+        </div>
+
+        <label id="wrap-receipt" class="fld hidden">Trade-Reference Receipt (&lt;= 48 KB, EXIF/GPS stripped)
           <input id="inp-receipt" type="file" accept="image/*" />
           <input id="inp-verify-code" type="text" dir="ltr" placeholder="Receiver fiat code (optional)" spellcheck="false" />
           <small id="out-watermark" class="sub mono" dir="ltr"></small>
         </label>
-        <button id="btn-receipt-code" class="btn-ghost small hidden" type="button">Generate Receiver Fiat Code</button>
+        <div class="actions">
+          <button id="btn-send-receipt" class="btn-ghost small hidden" type="button">Send Watermarked Receipt in E2E Chat</button>
+          <button id="btn-receipt-code" class="btn-ghost small hidden" type="button">Generate Receiver Fiat Code</button>
+        </div>
 
         <div id="room-handshake" class="fld hidden">
           <strong>Step 0: Dual-Signed Trade Contract &amp; 3-Party DKG</strong>

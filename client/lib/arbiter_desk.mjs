@@ -753,10 +753,27 @@ export async function mountArbiterDesk({
       el("span", { class: "sub", text: t.keysHex ? deskTr("arbiter_desk_dkg_stored", "Slot #3 share stored encrypted in IndexedDB") : deskTr("arbiter_desk_dkg_progress", "DKG in progress") })
     ));
     if (tradeRows.length) root.append(el("div", {}, el("h4", {}, deskTr("arbiter_trades", "Arbiter Trades")), ...tradeRows));
-    const ticketRows = [...desk.tickets.values()].map((ticket) => el("div", { class: "portal-app" },
+    const ticketRows = [...desk.tickets.values()].map((ticket) => {
+      const tRec = desk.trades.get(ticket.trade_id);
+      const chatBox = el("div", { class: "summary mono" });
+      const msgs = (tRec && Array.isArray(tRec.chatMessages)) ? tRec.chatMessages : [];
+      if (!msgs.length) {
+        chatBox.append(el("span", { class: "sub", text: "No signed chat messages forwarded yet." }));
+      } else {
+        for (const m of msgs) {
+          const who = m.role === 1 ? "BUYER" : m.role === 2 ? "SELLER" : "ARBITER";
+          const row = el("div", {}, el("span", { text: `[${who}] ${m.msgType === "receipt" ? (m.text || "Receipt image") : m.text}` }));
+          if (m.msgType === "receipt" && m.blobUrl) {
+            row.append(el("img", { src: m.blobUrl, alt: "Verified trade receipt", class: "receipt-thumb" }));
+          }
+          chatBox.append(row);
+        }
+      }
+      return el("div", { class: "portal-app" },
       el("strong", { text: `${deskTr("arbiter_desk_dispute", "Dispute")} ${ticket.trade_id}` }),
       el("span", { class: "sub", text: `${deskTr("arbiter_desk_opened_by", "Opened by role")} ${ticket.disputedByRole || "?"}` }),
       el("span", { class: "sub mono", dir: "ltr", text: ticket.payoutRecipient || "" }),
+      chatBox,
       el("div", { class: "actions" },
         el("button", {
           class: "btn-primary small", type: "button",
@@ -767,7 +784,8 @@ export async function mountArbiterDesk({
           onclick: () => { void resolveTicket(ticket, "seller"); }
         }, deskTr("arbiter_refund_seller", "Refund to Seller"))
       )
-    ));
+    );
+    });
     if (ticketRows.length) root.append(el("div", {}, el("h4", {}, deskTr("arbiter_disputes", "Active Dispute Tickets")), ...ticketRows));
   }
 
@@ -951,6 +969,28 @@ export async function mountArbiterDesk({
         desk.tickets.set(tid, { ...msg, trade_id: tid });
         desk.status = `${deskTr("arbiter_desk_dispute_received", "Dispute ticket received")}: ${tid}`;
         render();
+      } else if (msg.format === "monerosouk-chat-msg-v1") {
+        const tid = String(msg.tradeId || "").trim();
+        const trade = desk.trades.get(tid);
+        if (!trade || !trade.contract || !trade.contractDigestHex) return true;
+        const chatMod = await import("./trade_chat.mjs");
+        const arbRoom = trade.ceremony ? trade.ceremony.roomPubHex : null;
+        const { message, jpegBytes } = await chatMod.verifyChatMessage({
+          msg,
+          contract: trade.contract,
+          contractDigestHex: trade.contractDigestHex,
+          arbiterRoomPubHex: arbRoom,
+          signer: signerCall
+        });
+        if (!Array.isArray(trade.chatMessages)) trade.chatMessages = [];
+        if (!trade.chatMessages.some((x) => x.msgId === message.msgId) && trade.chatMessages.length < 200) {
+          if (jpegBytes && typeof URL !== "undefined" && typeof URL.createObjectURL === "function") {
+            message.blobUrl = URL.createObjectURL(new Blob([jpegBytes], { type: "image/jpeg" }));
+          }
+          trade.chatMessages.push(message);
+          trade.chatMessages.sort((a, b) => a.createdAt - b.createdAt);
+          render();
+        }
       }
       return true;
     } catch (_) {

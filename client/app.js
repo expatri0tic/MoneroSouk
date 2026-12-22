@@ -54,6 +54,11 @@ let nostrIdentityPubHex = null;
 let cachedOffers = [];
 let selectedOffer = null;
 let makerDeskMod = null;
+let tradeChatMod = null;
+let activeChatSession = null;
+let activeChatTransport = null;
+let stagedReceipt = null;
+const receiptBlobUrls = new Map();
 
 const memStore = new Map();
 function lsGet(k, d = "") {
@@ -701,7 +706,16 @@ function renderRoom(rec) {
   $("btn-conf").classList.toggle("hidden", !dkgDone || !awaitDeposit);
   $("btn-cancel-refund").classList.toggle("hidden", rec.state !== "DEPOSIT_LOCKED_10_CONFS");
   $("btn-paid").classList.toggle("hidden", rec.state !== "DEPOSIT_LOCKED_10_CONFS");
+  $("room-chat-panel").classList.toggle("hidden", !dkgDone);
+  $("chat-mode-badge").textContent = rec.disputed
+    ? "3-Way Dispute Room (Buyer + Seller + expatri0tic)"
+    : "2-Way E2E NIP-44 Trade Chat (Arbiter Offline)";
+  renderChatLog(rec);
+  if (dkgDone && rec.contract && rec.contractDigestHex) {
+    void ensureTradeChatSession(rec);
+  }
   $("wrap-receipt").classList.toggle("hidden", !canReceipt);
+  $("btn-send-receipt").classList.toggle("hidden", !(canReceipt && stagedReceipt));
   $("btn-receipt-code").classList.toggle("hidden", !(isReceiver && canReceipt));
   $("btn-dispute").classList.toggle("hidden", !(rec.state === "FIAT_MARKED_SENT" && !rec.disputed));
   $("btn-release").classList.toggle("hidden", !canRelease);
@@ -981,12 +995,153 @@ $("btn-conf").onclick = async () => {
   }
 };
 
+
+function closeTradeChatSession() {
+  if (activeChatSession) {
+    activeChatSession.detach();
+    activeChatSession = null;
+  }
+  if (activeChatTransport) {
+    try { activeChatTransport.close(); } catch (_) {}
+    activeChatTransport = null;
+  }
+  stagedReceipt = null;
+  for (const url of receiptBlobUrls.values()) {
+    try { URL.revokeObjectURL(url); } catch (_) {}
+  }
+  receiptBlobUrls.clear();
+}
+
+function renderChatLog(rec) {
+  const box = $("chat-log");
+  if (!box) return;
+  box.textContent = "";
+  const msgs = Array.isArray(rec.chatMessages) ? rec.chatMessages : [];
+  if (!msgs.length) {
+    const empty = document.createElement("div");
+    empty.className = "sub";
+    empty.textContent = "No messages yet. Payment instructions and <= 48 KB watermarked receipts stay E2E encrypted.";
+    box.appendChild(empty);
+    return;
+  }
+  const myRole = rec.ceremony && rec.ceremony.roleIndex;
+  for (const m of msgs) {
+    const row = document.createElement("div");
+    row.className = `chat-msg${m.role === myRole ? " self" : ""}${m.msgType === "escalate" ? " escalate" : ""}`;
+    const meta = document.createElement("span");
+    meta.className = "chat-meta mono";
+    const who = m.role === 1 ? "BUYER" : m.role === 2 ? "SELLER" : "ARBITER";
+    const ts = new Date(m.createdAt * 1000).toISOString().slice(11, 19);
+    meta.textContent = `${who} | ${ts} UTC | sig ${String(m.sigHex || "").slice(0, 10)}...`;
+    row.appendChild(meta);
+    if (m.text) {
+      const body = document.createElement("div");
+      body.textContent = m.text;
+      row.appendChild(body);
+    }
+    if (m.msgType === "receipt" && m.attachmentB64 && tradeChatMod) {
+      let url = receiptBlobUrls.get(m.msgId);
+      if (!url) {
+        const bytes = tradeChatMod.base64ToBytes(m.attachmentB64);
+        url = URL.createObjectURL(new Blob([bytes], { type: "image/jpeg" }));
+        receiptBlobUrls.set(m.msgId, url);
+      }
+      const img = document.createElement("img");
+      img.className = "receipt-thumb";
+      img.src = url;
+      img.alt = m.stamp || "Watermarked JPEG receipt";
+      row.appendChild(img);
+    }
+    box.appendChild(row);
+  }
+  box.scrollTop = box.scrollHeight;
+}
+
+async function ensureTradeChatSession(rec) {
+  if (activeChatSession && activeChatSession.tradeId === rec.tradeId) return activeChatSession;
+  closeTradeChatSession();
+  const relays = relayList();
+  if (!relays.length || !rec.contract || !rec.contractDigestHex || !rec.localRoomSeedHex) return null;
+  if (!tradeChatMod) tradeChatMod = await import("./lib/trade_chat.mjs");
+  const arbPeer = (rec.ceremony && Array.isArray(rec.ceremony.peers))
+    ? rec.ceremony.peers.find((p) => Number(p.role) === 3)
+    : null;
+  activeChatTransport = new NostrRelayClient({ relays });
+  activeChatSession = new tradeChatMod.TradeChatSession({
+    tradeId: rec.tradeId,
+    role: rec.ceremony.roleIndex,
+    contract: rec.contract,
+    contractDigestHex: rec.contractDigestHex,
+    localRoomSeedHex: rec.localRoomSeedHex,
+    arbiterRoomPubHex: arbPeer ? arbPeer.roomPubHex : null,
+    disputed: Boolean(rec.disputed),
+    signer: ceremonySigner,
+    transport: activeChatTransport,
+    onMessage: (_msg, all) => {
+      if (!activeTrade || activeTrade.tradeId !== rec.tradeId) return;
+      activeTrade.chatMessages = all.map((x) => ({ ...x }));
+      void journal.saveCheckpoint(activeTrade.tradeId, activeTrade.state, activeTrade);
+      renderChatLog(activeTrade);
+    }
+  });
+  if (Array.isArray(rec.chatMessages) && rec.chatMessages.length) {
+    await activeChatSession.restoreMessages(rec.chatMessages);
+  }
+  await activeChatSession.attach();
+  renderChatLog(rec);
+  return activeChatSession;
+}
+
+$("btn-chat-send").onclick = async () => {
+  try {
+    if (!activeTrade) return;
+    const text = ($("inp-chat-text").value || "").trim();
+    if (!text) return;
+    const chat = await ensureTradeChatSession(activeTrade);
+    if (!chat) throw new Error("CHAT_ROOM_NOT_READY");
+    await chat.sendText(text);
+    $("inp-chat-text").value = "";
+  } catch (err) {
+    alert(`Chat send failed: ${String(err && err.message ? err.message : err)}`);
+  }
+};
+$("inp-chat-text").onkeydown = (ev) => {
+  if (ev.key === "Enter") {
+    ev.preventDefault();
+    $("btn-chat-send").click();
+  }
+};
+
 $("inp-receipt").onchange = async (ev) => {
-  const file = ev.target.files && ev.target.files[0];
-  if (!file || !activeTrade) return;
-  const code = $("inp-verify-code").value.trim().toUpperCase() || activeTrade.verificationCode || null;
-  const res = await watermarkAndCompressReceiptImage(file, activeTrade.tradeId, { verificationCode: code });
-  $("out-watermark").textContent = `Watermarked (${Math.round(res.byteLength / 1024)} KB): ${res.stamp}`;
+  try {
+    const file = ev.target.files && ev.target.files[0];
+    if (!file || !activeTrade) return;
+    const code = $("inp-verify-code").value.trim().toUpperCase() || activeTrade.verificationCode || null;
+    const res = await watermarkAndCompressReceiptImage(file, activeTrade.tradeId, { verificationCode: code });
+    stagedReceipt = res;
+    $("out-watermark").textContent = `EXIF stripped & watermarked (${(res.byteLength / 1024).toFixed(1)} KB <= 48 KB): ${res.stamp}`;
+    $("btn-send-receipt").classList.remove("hidden");
+  } catch (err) {
+    stagedReceipt = null;
+    $("out-watermark").textContent = `Receipt rejected: ${String(err && err.message ? err.message : err)}`;
+  }
+};
+
+$("btn-send-receipt").onclick = async () => {
+  try {
+    if (!activeTrade || !stagedReceipt) return;
+    const chat = await ensureTradeChatSession(activeTrade);
+    if (!chat) throw new Error("CHAT_ROOM_NOT_READY");
+    await chat.sendReceipt({
+      jpegBytes: stagedReceipt.bytes,
+      stamp: stagedReceipt.stamp,
+      caption: `Receipt (${(stagedReceipt.byteLength / 1024).toFixed(1)} KB)`
+    });
+    stagedReceipt = null;
+    $("btn-send-receipt").classList.add("hidden");
+  } catch (err) {
+    alert(`Receipt send failed: ${String(err && err.message ? err.message : err)}`);
+  }
 };
 
 $("btn-paid").onclick = async () => {
@@ -1079,8 +1234,13 @@ $("btn-dispute").onclick = async () => {
     try {
       const desk = await import("./lib/arbiter_desk.mjs");
       await desk.sendDisputeTicket({ activeTrade, signer: ceremonySigner, relays: relayList(), signDigest: signWorkerDigest });
+      const chat = await ensureTradeChatSession(activeTrade);
+      if (chat) {
+        const esc = await chat.escalateToDispute({ reason: "Dispute opened: 3-way room active with expatri0tic" });
+        activeTrade.banner += ` Forwarded ${esc.forwardedCount} signed chat/receipt message(s) to Slot #3.`;
+      }
     } catch (err) {
-      activeTrade.banner += ` Ticket send failed: ${String(err && err.message ? err.message : err)}`;
+      activeTrade.banner += ` Ticket/chat escalation failed: ${String(err && err.message ? err.message : err)}`;
     }
     renderRoom(activeTrade);
   } catch (err) {
@@ -1103,6 +1263,7 @@ $("btn-receipt-code").onclick = async () => {
 };
 
 $("btn-close-room").onclick = async () => {
+  closeTradeChatSession();
   if (activeTrade) await journal.clearTrade(activeTrade.tradeId);
   activeTrade = null;
   showView("view-take");

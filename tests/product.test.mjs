@@ -2881,3 +2881,165 @@ test("41: beta.6 Chunk 2C pure trading PWA (no arbiter portal in app, anon nym p
   assert.ok(app.includes('import("./lib/maker_desk.mjs")'));
   assert.ok(app.includes("combineLiveInputsHex"));
 });
+
+test("42: beta.6 Chunk 3 EXIF/GPS byte stripping, <=48 KB receipt enforcement, 2-way E2E NIP-44 chat & 3-way signed dispute escalation", async () => {
+  const {
+    MAX_RECEIPT_IMAGE_BYTES,
+    stripJpegMetadataBytes,
+    hasExifOrGpsMarkers
+  } = await import("../client/lib/watermark.mjs");
+  const {
+    TradeChatSession,
+    signChatMessage,
+    wrapChatEnvelope
+  } = await import("../client/lib/trade_chat.mjs");
+
+  // 1) Synthetic JPEG with APP1 EXIF/GPS + APP2 ICC + COM comment + trailing bytes past EOI
+  function makeTestJpeg({ scanPayloadLen = 1024, withExif = true, trailing = true } = {}) {
+    const parts = [Uint8Array.from([0xff, 0xd8])]; // SOI
+    if (withExif) {
+      const exifBody = new TextEncoder().encode("Exif\0\0GPS-LAT-35.6762-LON-139.6503-IPHONE16");
+      const len = exifBody.length + 2;
+      parts.push(Uint8Array.from([0xff, 0xe1, (len >> 8) & 0xff, len & 0xff, ...exifBody]));
+      const comBody = new TextEncoder().encode("secret camera serial 12345");
+      const clen = comBody.length + 2;
+      parts.push(Uint8Array.from([0xff, 0xfe, (clen >> 8) & 0xff, clen & 0xff, ...comBody]));
+    }
+    // Minimal DQT (FF DB) + SOF0 (FF C0) + SOS (FF DA) + entropy bytes (avoiding raw 0xFF) + EOI (FF D9)
+    parts.push(Uint8Array.from([0xff, 0xdb, 0x00, 0x04, 0x00, 0x10]));
+    parts.push(Uint8Array.from([0xff, 0xc0, 0x00, 0x0b, 0x08, 0x00, 0x10, 0x00, 0x10, 0x01, 0x01, 0x11, 0x00]));
+    parts.push(Uint8Array.from([0xff, 0xda, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3f, 0x00]));
+    const scan = new Uint8Array(scanPayloadLen);
+    for (let i = 0; i < scan.length; i++) scan[i] = (i * 73 + 19) % 250;
+    parts.push(scan);
+    parts.push(Uint8Array.from([0xff, 0xd9]));
+    if (trailing) parts.push(new TextEncoder().encode("TRAILING_HIDDEN_METADATA"));
+    const total = parts.reduce((n, p) => n + p.length, 0);
+    const out = new Uint8Array(total);
+    let off = 0;
+    for (const p of parts) { out.set(p, off); off += p.length; }
+    return out;
+  }
+
+  const dirtyJpeg = makeTestJpeg({ scanPayloadLen: 44000, withExif: true, trailing: true });
+  assert.equal(hasExifOrGpsMarkers(dirtyJpeg), true);
+  const cleanJpeg = stripJpegMetadataBytes(dirtyJpeg);
+  assert.equal(hasExifOrGpsMarkers(cleanJpeg), false);
+  assert.ok(cleanJpeg.length <= MAX_RECEIPT_IMAGE_BYTES);
+  const cleanAscii = new TextDecoder("latin1").decode(cleanJpeg);
+  assert.equal(cleanAscii.includes("GPS-LAT"), false);
+  assert.equal(cleanAscii.includes("camera serial"), false);
+  assert.equal(cleanAscii.includes("TRAILING_HIDDEN"), false);
+  assert.throws(() => stripJpegMetadataBytes(new Uint8Array([0x89, 0x50, 0x4e, 0x47])), /RECEIPT_NOT_JPEG/);
+
+  // 2) Live 2-way E2E NIP-44 chat over relay stub (Arbiter receives 0 messages until dispute)
+  const wasmBytes = fs.readFileSync(path.join(ROOT, "client", "monero_2of3.wasm"));
+  const { instance } = await WebAssembly.instantiate(wasmBytes, {});
+  const abi = createSignerAbi(instance.exports);
+  const signer = async (op, payload) => abi.call(op, payload);
+
+  const buyerNostrSk = "31".repeat(32);
+  const sellerNostrSk = "32".repeat(32);
+  const arbNostrSk = "33".repeat(32);
+  const buyerRoomSk = "41".repeat(32);
+  const sellerRoomSk = "42".repeat(32);
+  const arbRoomSk = "43".repeat(32);
+
+  const pubOf = async (skHex) => (await signer("SECP_XONLY_PUB", { skHex })).pubHex;
+  const contract = {
+    tradeId: "TRD-CHAT-42",
+    offerEventId: "off-42",
+    buyerNostrPub: await pubOf(buyerNostrSk),
+    sellerNostrPub: await pubOf(sellerNostrSk),
+    arbiterNostrPub: await pubOf(arbNostrSk),
+    buyerRoomPubHex: await pubOf(buyerRoomSk),
+    sellerRoomPubHex: await pubOf(sellerRoomSk),
+    buyerPayoutAddress: MAINNET_RECIPIENT,
+    sellerRefundAddress: MAINNET_FEE_ADDRESS,
+    amountAtomic: "500000000000",
+    feeBps: 50,
+    protocolFeeAddress: PROTOCOL_FEE_ADDRESS,
+    arbiterFeeAddress: PROTOCOL_FEE_ADDRESS,
+    paymentWindowSec: 5400,
+    depositBps: 1500,
+    isTier0: false
+  };
+  const sb = await signDualDepositContract({ contract, role: "buyer", skHex: buyerNostrSk, signer });
+  const ss = await signDualDepositContract({ contract: sb.contract, role: "seller", skHex: sellerNostrSk, signer });
+  const verified = await verifyDualDepositContract({ contract: sb.contract, signatures: { buyer: sb.sigHex, seller: ss.sigHex }, signer });
+
+  const relay = await startNostrRelayStub();
+  const transports = [1, 2, 3].map(() => new NostrRelayClient({ relays: [relay.url], reconnectBaseMs: 25, reconnectMaxMs: 150 }));
+  const arbRoomPub = await pubOf(arbRoomSk);
+
+  const buyerChat = new TradeChatSession({
+    tradeId: contract.tradeId, role: 1, contract: verified.contract, contractDigestHex: verified.digestHex,
+    localRoomSeedHex: buyerRoomSk, arbiterRoomPubHex: arbRoomPub, signer, transport: transports[0]
+  });
+  const sellerChat = new TradeChatSession({
+    tradeId: contract.tradeId, role: 2, contract: verified.contract, contractDigestHex: verified.digestHex,
+    localRoomSeedHex: sellerRoomSk, arbiterRoomPubHex: arbRoomPub, signer, transport: transports[1]
+  });
+  const arbChat = new TradeChatSession({
+    tradeId: contract.tradeId, role: 3, contract: verified.contract, contractDigestHex: verified.digestHex,
+    localRoomSeedHex: arbRoomSk, arbiterRoomPubHex: arbRoomPub, disputed: true, signer, transport: transports[2]
+  });
+
+  try {
+    await Promise.all([buyerChat.attach(), sellerChat.attach(), arbChat.attach()]);
+    await new Promise((r) => setTimeout(r, 60));
+
+    await sellerChat.sendText("Send exact PromptPay amount to 081-xxx-xxxx");
+    await buyerChat.sendReceipt({ jpegBytes: dirtyJpeg, stamp: "MoneroSouk | TRD-CHAT-42", caption: "PromptPay receipt" });
+    await new Promise((r) => setTimeout(r, 120));
+
+    assert.equal(buyerChat.messages.length, 2);
+    assert.equal(sellerChat.messages.length, 2);
+    assert.equal(arbChat.messages.length, 0, "Arbiter must receive ZERO chat traffic on non-disputed trades");
+    assert.equal(sellerChat.messages.find((m) => m.msgType === "receipt").attachmentBytes, cleanJpeg.length);
+
+    // Oversize > 48 KB receipt fails closed
+    const oversizeJpeg = makeTestJpeg({ scanPayloadLen: 52000, withExif: false, trailing: false });
+    await assert.rejects(() => buyerChat.sendReceipt({ jpegBytes: oversizeJpeg }), /RECEIPT_IMAGE_TOO_LARGE/);
+
+    // Unstripped EXIF JPEG crafted directly on the wire is rejected by verifyChatMessage
+    const crafted = await signChatMessage({
+      tradeId: contract.tradeId, contractDigestHex: verified.digestHex, role: 1,
+      roomSeedHex: buyerRoomSk, msgType: "text", text: "placeholder", signer
+    });
+    const unstrippedRaw = makeTestJpeg({ scanPayloadLen: 512, withExif: true, trailing: false });
+    let b64Dirty = "";
+    for (const b of unstrippedRaw) b64Dirty += String.fromCharCode(b);
+    const evilPacket = {
+      ...crafted,
+      msgId: "ff".repeat(16),
+      msgType: "receipt",
+      text: "evil exif",
+      attachmentBytes: unstrippedRaw.length,
+      attachmentB64: btoa(b64Dirty)
+    };
+    const evilEnv = await wrapChatEnvelope({ msg: evilPacket, fromSeedHex: buyerRoomSk, toPubHex: contract.sellerRoomPubHex, signer });
+    await transports[0].publish(evilEnv);
+    await new Promise((r) => setTimeout(r, 80));
+    assert.equal(sellerChat.messages.length, 2, "unstripped/forged receipt packet must be dropped");
+
+    // 3) Dispute escalation forwards BIP-340 signed history + 45 KB receipt to Arbiter & switches to 3-way
+    const esc = await buyerChat.escalateToDispute({ reason: "Seller unresponsive after PromptPay transfer", arbiterTargetPubHex: arbRoomPub });
+    assert.equal(esc.forwardedCount, 2);
+    await new Promise((r) => setTimeout(r, 150));
+
+    assert.equal(arbChat.messages.length, 3, "Arbiter verifies both historical signed messages + escalation marker");
+    assert.ok(arbChat.messages.some((m) => m.msgType === "receipt" && m.attachmentBytes === cleanJpeg.length));
+
+    await arbChat.sendText("Arbiter online: reviewing signed PromptPay receipt.");
+    await new Promise((r) => setTimeout(r, 100));
+    assert.equal(buyerChat.messages.length, 4);
+    assert.equal(sellerChat.messages.length, 4);
+  } finally {
+    buyerChat.detach();
+    sellerChat.detach();
+    arbChat.detach();
+    for (const tr of transports) tr.close();
+    await relay.close();
+  }
+});
