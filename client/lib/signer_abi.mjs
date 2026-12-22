@@ -11,7 +11,9 @@ export const SIGNER_OPS = new Set([
   "VALIDATE_ADDRESS",
   "BUILD_LIVE_INPUT",
   "BUILD_TX",
+  "BUILD_ESCROW_TX",
   "TX_PREPROCESS",
+  "TX_PREPROCESS_ESCROW",
   "TX_SHARE",
   "TX_COMPLETE",
   "SECP_XONLY_PUB",
@@ -228,6 +230,57 @@ export function createSignerAbi(e) {
         txLockDigestHex
       };
     }
+    if (op === "BUILD_ESCROW_TX") {
+      const ovk = hexToBytes(payload.ovkHex);
+      const inputs = hexToBytes(payload.inputsHex);
+      const primary = enc.encode(String(payload.primaryRecipient || payload.recipient || ""));
+      const secondary = payload.secondaryRecipient ? enc.encode(String(payload.secondaryRecipient)) : new Uint8Array(0);
+      const secondaryAmount = BigInt(payload.secondaryAmount || 0);
+      const feeAddr = payload.feeAddress ? enc.encode(String(payload.feeAddress)) : new Uint8Array(0);
+      const feeBps = Number(payload.feeBps || 0);
+      const feeBase = BigInt(payload.feeBaseAmount || 0);
+      const change = payload.change ? enc.encode(String(payload.change)) : new Uint8Array(0);
+      const out = abiCall([ovk, inputs, primary, secondary, feeAddr, change], 49152, (ex, p, o, cap) =>
+        ex.xmr_build_escrow_tx(
+          payload.hf, payload.net,
+          p[0], ovk.length,
+          p[1], inputs.length,
+          p[2], primary.length,
+          p[3], secondary.length, secondaryAmount,
+          p[4], feeAddr.length, feeBps, feeBase,
+          p[5], change.length,
+          BigInt(payload.feePerWeight), BigInt(payload.feeMask),
+          o, cap
+        )
+      );
+      if (out[0] !== 2) throw new Error("BUILD_ESCROW_TX_BAD_VERSION");
+      const minerFee = u64le(out, 1);
+      const inputTotal = u64le(out, 9);
+      const feeAmount = u64le(out, 17);
+      const secAmount = u64le(out, 25);
+      const txLen = u32le(out, 33);
+      let off = 37;
+      const txHex = toHex(out.subarray(off, off + txLen));
+      off += txLen;
+      const nkeys = u32le(out, off);
+      off += 4;
+      const txKeys = [];
+      for (let i = 0; i < nkeys; i++) {
+        txKeys.push(toHex(out.subarray(off, off + 32)));
+        off += 32;
+      }
+      if (off + 32 !== out.length) throw new Error("BUILD_ESCROW_TX_BAD_LENGTH");
+      const txLockDigestHex = toHex(out.subarray(off, off + 32));
+      return {
+        minerFee: minerFee.toString(),
+        inputTotal: inputTotal.toString(),
+        feeAmount: feeAmount.toString(),
+        secondaryAmount: secAmount.toString(),
+        txHex,
+        txKeys,
+        txLockDigestHex
+      };
+    }
     if (op === "TX_PREPROCESS") {
       const keys = hexToBytes(payload.keysHex);
       const tx = hexToBytes(payload.txHex);
@@ -238,7 +291,7 @@ export function createSignerAbi(e) {
       const change = enc.encode(String(payload.change || ""));
       const feeBps = Number(payload.feeBps || 0);
       const minPrincipal = BigInt(payload.minPrincipal || 0);
-      const out = abiCall([keys, tx, seed, expected, recipient, feeAddr, change], 8192, (ex, p, o, cap) =>
+      const out = abiCall([keys, tx, seed, expected, recipient, feeAddr, change], 16384, (ex, p, o, cap) =>
         ex.xmr_tx_preprocess(
           p[0], keys.length, p[1], tx.length, p[2], seed.length,
           p[3], expected.length,
@@ -248,16 +301,42 @@ export function createSignerAbi(e) {
       );
       return { handle: u32le(out, 0), preprocessHex: toHex(out.subarray(4)) };
     }
+    if (op === "TX_PREPROCESS_ESCROW") {
+      const keys = hexToBytes(payload.keysHex);
+      const tx = hexToBytes(payload.txHex);
+      const seed = hexToBytes(payload.seedHex);
+      const expected = payload.txLockDigestHex ? hexToBytes(payload.txLockDigestHex) : new Uint8Array(0);
+      const primary = enc.encode(String(payload.primaryRecipient || payload.recipient || ""));
+      const secondary = payload.secondaryRecipient ? enc.encode(String(payload.secondaryRecipient)) : new Uint8Array(0);
+      const secondaryAmount = BigInt(payload.secondaryAmount || 0);
+      const feeAddr = payload.feeAddress ? enc.encode(String(payload.feeAddress)) : new Uint8Array(0);
+      const feeBps = Number(payload.feeBps || 0);
+      const feeBase = BigInt(payload.feeBaseAmount || 0);
+      const change = enc.encode(String(payload.change || ""));
+      const minInputTotal = BigInt(payload.minInputTotal || 0);
+      const out = abiCall([keys, tx, seed, expected, primary, secondary, feeAddr, change], 16384, (ex, p, o, cap) =>
+        ex.xmr_tx_preprocess_escrow(
+          p[0], keys.length, p[1], tx.length, p[2], seed.length,
+          p[3], expected.length,
+          p[4], primary.length,
+          p[5], secondary.length, secondaryAmount,
+          p[6], feeAddr.length, feeBps, feeBase,
+          p[7], change.length,
+          minInputTotal, o, cap
+        )
+      );
+      return { handle: u32le(out, 0), preprocessHex: toHex(out.subarray(4)) };
+    }
     if (op === "TX_SHARE") {
       const others = frameAll(payload.others || []);
-      const out = abiCall([others], 8192, (ex, p, o, cap) =>
+      const out = abiCall([others], 16384, (ex, p, o, cap) =>
         ex.xmr_tx_share(payload.handle, p[0], others.length, o, cap)
       );
       return { shareHex: toHex(out) };
     }
     if (op === "TX_COMPLETE") {
       const shares = frameAll(payload.shares || []);
-      const out = abiCall([shares], 32768, (ex, p, o, cap) =>
+      const out = abiCall([shares], 65536, (ex, p, o, cap) =>
         ex.xmr_tx_complete(payload.handle, p[0], shares.length, o, cap)
       );
       return { txidHex: toHex(out.subarray(0, 32)), txHex: toHex(out.subarray(32)) };

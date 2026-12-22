@@ -398,7 +398,7 @@ test("07: wasm signer artifact loads and runs real 2-of-3 monero-oxide self-test
   assert.equal(e.xmr_protocol_fee_bps(), 50);
   assert.equal(e.probe_2of3_sign_path(12345n), 1);
   assert.equal(e.probe_decoy_batch(7n, 500n), 75);
-  assert.equal(e.xmr_abi_version(), 6);
+  assert.equal(e.xmr_abi_version(), 7);
 });
 
 test("08: wasm per-party DKG (3 parties) agrees on group key and fails closed on bad pins", async () => {

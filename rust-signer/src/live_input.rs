@@ -62,31 +62,30 @@ fn extract_tx_keys(extra: &[u8]) -> Result<(Vec<[u8; 32]>, Vec<[u8; 32]>), i32> 
         }
       }
       2 | 3 => {
-        if i >= extra.len() {
+        // Both tx_extra_nonce (0x02) and merge-mining (0x03) carry varint lengths.
+        let mut val = 0u64;
+        let mut shift = 0;
+        loop {
+          if i >= extra.len() || shift > 63 {
+            return Err(-2);
+          }
+          let b = extra[i];
+          i += 1;
+          val |= ((b & 0x7f) as u64) << shift;
+          if b & 0x80 == 0 {
+            break;
+          }
+          shift += 7;
+        }
+        let len = usize::try_from(val).map_err(|_| -2)?;
+        if tag == 2 && len > 255 {
           return Err(-2);
         }
-        if tag == 2 {
-          let len = extra[i] as usize;
-          i = i.checked_add(1).and_then(|v| v.checked_add(len)).ok_or(-2)?;
-        } else {
-          // merge-mining field: varint length envelope
-          let mut val = 0u64;
-          let mut shift = 0;
-          loop {
-            if i >= extra.len() || shift > 63 {
-              return Err(-2);
-            }
-            let b = extra[i];
-            i += 1;
-            val |= ((b & 0x7f) as u64) << shift;
-            if b & 0x80 == 0 {
-              break;
-            }
-            shift += 7;
-          }
-          let len = usize::try_from(val).map_err(|_| -2)?;
-          i = i.checked_add(len).ok_or(-2)?;
+        let next = i.checked_add(len).ok_or(-2)?;
+        if next > extra.len() {
+          return Err(-2);
         }
+        i = next;
       }
       4 => {
         let mut count = 0u64;
@@ -233,6 +232,9 @@ pub fn build_live_input(
     if output.key != real_key {
       continue;
     }
+    if CompressedPoint::from(proofs_base.commitments[o]) != real_com {
+      continue;
+    }
     let additional = if extra_keys.is_empty() {
       None
     } else {
@@ -303,6 +305,19 @@ mod tests {
     let pk = [0x42u8; 32];
     extra.extend_from_slice(&pk);
     let (primary, additional) = extract_tx_keys(&extra).expect("tag 0x03 must advance past varint + body");
+    assert_eq!(primary, vec![pk]);
+    assert!(additional.is_empty());
+  }
+
+  #[test]
+  fn extract_tx_keys_handles_long_varint_nonce_before_tx_pubkey() {
+    // 130-byte tx_extra_nonce encoded as varint [0x82, 0x01] followed by tx pubkey tag 0x01.
+    let mut extra = vec![0x02, 0x82, 0x01];
+    extra.extend_from_slice(&[0xaa; 130]);
+    extra.push(0x01);
+    let pk = [0x55u8; 32];
+    extra.extend_from_slice(&pk);
+    let (primary, additional) = extract_tx_keys(&extra).expect("varint nonce >= 128 bytes must parse");
     assert_eq!(primary, vec![pk]);
     assert!(additional.is_empty());
   }

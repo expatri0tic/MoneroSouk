@@ -57,7 +57,7 @@ use crate::{
 use crate::crypto;
 use crate::live_input;
 
-pub const ABI_VERSION: u32 = 6;
+pub const ABI_VERSION: u32 = 7;
 pub const MAINNET_FEE_ADDRESS: &str =
   "85EV6M5kTmkBpaSctZuGVcZ429VcJvgvAYsMaVchp4PLZTSxPF8VXir1QjcuwPWp8Y74vVtQH9h4bLQUWef2dQJsCXxLM4f";
 pub const MAX_MINER_FEE_PICONERO: u64 = 5_000_000_000;
@@ -1071,6 +1071,485 @@ pub fn build_tx(
   Ok(out)
 }
 
+// ---------------------------------------------------------------------------
+// ABI v7: Dual-deposit multi-output escrow (Release 3-out, Dispute 2-out,
+// Slot #3-gated zero-fee pre-fiat / timeout refund 1-2 out)
+// ---------------------------------------------------------------------------
+
+#[allow(clippy::too_many_arguments)]
+fn tx_lock_digest_escrow_v3(
+  input_hash: &[u8; 32],
+  primary: &str,
+  secondary: &str,
+  secondary_amount: u64,
+  fee_addr: &str,
+  input_total: u64,
+  fee_base: u64,
+  fee_amt: u64,
+  fee_bps: u32,
+  miner_fee: u64,
+  change: &str,
+  ovk: &[u8; 32],
+  hf: u32,
+  net: u32,
+) -> [u8; 32] {
+  let ovk_hash = sha256_bytes(ovk);
+  let mut h = Sha256::new();
+  h.update(b"xmr-tx-lock-escrow-v3");
+  h.update(input_hash);
+  push_lp(&mut h, primary.as_bytes());
+  push_lp(&mut h, secondary.as_bytes());
+  h.update(secondary_amount.to_le_bytes());
+  push_lp(&mut h, fee_addr.as_bytes());
+  h.update(input_total.to_le_bytes());
+  h.update(fee_base.to_le_bytes());
+  h.update(fee_amt.to_le_bytes());
+  h.update(fee_bps.to_le_bytes());
+  h.update(miner_fee.to_le_bytes());
+  push_lp(&mut h, change.as_bytes());
+  h.update(ovk_hash);
+  h.update(hf.to_le_bytes());
+  h.update(net.to_le_bytes());
+  h.update(3u32.to_le_bytes());
+  h.finalize().into()
+}
+
+fn validate_escrow_fee_policy(
+  net: Network,
+  input_total: u64,
+  secondary_amount: u64,
+  fee_addr_bytes: &[u8],
+  fee_bps: u32,
+  fee_base_amount: u64,
+) -> Result<(Option<MoneroAddress>, u64, bool), i32> {
+  if fee_bps > 250 {
+    return Err(E_ARGS);
+  }
+  if (fee_addr_bytes.is_empty()) != (fee_bps == 0) {
+    return Err(E_ARGS);
+  }
+  if fee_bps == 0 {
+    if fee_base_amount != 0 {
+      return Err(E_ARGS);
+    }
+    // Zero-fee refunds on Mainnet are marked non-protocol so `tx_share`
+    // requires Slot #3 (ARBITER) in the 2-of-3 signing coalition.
+    let fee_is_protocol = net != Network::Mainnet;
+    return Ok((None, 0, fee_is_protocol));
+  }
+  if net == Network::Mainnet && fee_bps < PROTOCOL_FEE_BPS as u32 {
+    return Err(E_CRYPTO);
+  }
+  if fee_base_amount == 0 || fee_base_amount > input_total {
+    return Err(E_ARGS);
+  }
+  // Dual deposits are capped at 30% each (max 160% total; 165% tolerance for rounding).
+  if u128::from(input_total) * 10_000 > u128::from(fee_base_amount) * 16_500 {
+    return Err(E_CRYPTO);
+  }
+  // Secondary deposit-return output on a fee-bearing release cannot exceed 30% (+1% tolerance).
+  if u128::from(secondary_amount) * 10_000 > u128::from(fee_base_amount) * 3_100 {
+    return Err(E_CRYPTO);
+  }
+  let fee_addr = parse_address(fee_addr_bytes, net).map_err(|_| E_CRYPTO)?;
+  let fee_amt = u64::try_from(
+    (u128::from(fee_base_amount) * u128::from(fee_bps)) / 10_000,
+  )
+  .map_err(|_| E_CRYPTO)?;
+  if fee_amt == 0 {
+    return Err(E_CRYPTO);
+  }
+  let fee_is_protocol = (net != Network::Mainnet) || (fee_addr.to_string() == MAINNET_FEE_ADDRESS);
+  Ok((Some(fee_addr), fee_amt, fee_is_protocol))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn verify_escrow_txblob_against_expectations(
+  txblob: &[u8],
+  ev: &SignableTransaction,
+  expected_primary: &[u8],
+  expected_secondary: &[u8],
+  expected_secondary_amount: u64,
+  expected_fee_addr: &[u8],
+  expected_fee_bps: u32,
+  expected_fee_base: u64,
+  expected_change_addr: &[u8],
+  min_input_total: u64,
+) -> Result<([u8; 32], bool), i32> {
+  use monero_wallet::io::{read_byte, read_bytes, read_u64, read_vec, VarInt};
+  let mut cur = txblob;
+  let rct = read_byte(&mut cur).map_err(|_| E_FORMAT)?;
+  let hf = match rct {
+    5 => 14u32,
+    6 => 16u32,
+    _ => return Err(E_FORMAT),
+  };
+  let ovk: [u8; 32] = read_bytes(&mut cur).map_err(|_| E_FORMAT)?;
+  let n_in: u64 = VarInt::read(&mut cur).map_err(|_| E_FORMAT)?;
+  if n_in == 0 || n_in > 8 {
+    return Err(E_FORMAT);
+  }
+  let mut inputs = Vec::with_capacity(n_in as usize);
+  for _ in 0 .. n_in {
+    inputs.push(OutputWithDecoys::read(&mut cur).map_err(|_| E_FORMAT)?);
+  }
+  let n_pay: u64 = VarInt::read(&mut cur).map_err(|_| E_FORMAT)?;
+  if !(2 ..= 4).contains(&n_pay) {
+    return Err(E_CRYPTO);
+  }
+  let mut pays: Vec<(MoneroAddress, u64)> = Vec::new();
+  let mut change_addr: Option<MoneroAddress> = None;
+  for _ in 0 .. n_pay {
+    let kind = read_byte(&mut cur).map_err(|_| E_FORMAT)?;
+    if kind > 1 {
+      return Err(E_CRYPTO);
+    }
+    let addr_bytes = read_vec(|r| read_byte(r), Some(256), &mut cur).map_err(|_| E_FORMAT)?;
+    let s = std::str::from_utf8(&addr_bytes).map_err(|_| E_FORMAT)?;
+    let addr = MoneroAddress::from_str_with_unchecked_network(s).map_err(|_| E_FORMAT)?;
+    if kind == 0 {
+      let amt = read_u64(&mut cur).map_err(|_| E_FORMAT)?;
+      pays.push((addr, amt));
+    } else {
+      if change_addr.is_some() {
+        return Err(E_FORMAT);
+      }
+      change_addr = Some(addr);
+    }
+  }
+  let n_data: u64 = VarInt::read(&mut cur).map_err(|_| E_FORMAT)?;
+  if n_data != 0 {
+    return Err(E_CRYPTO);
+  }
+  if cur.len() != 16 {
+    return Err(E_FORMAT);
+  }
+  let change_parsed = change_addr.ok_or(E_CRYPTO)?;
+  let net = change_parsed.network();
+  #[cfg(target_arch = "wasm32")]
+  if net != Network::Mainnet {
+    return Err(E_CRYPTO);
+  }
+  if net == Network::Mainnet && rct != 6 {
+    return Err(E_CRYPTO);
+  }
+  for (addr, _) in &pays {
+    if addr.network() != net {
+      return Err(E_CRYPTO);
+    }
+  }
+  let miner_fee = ev.necessary_fee();
+  if miner_fee == 0 || miner_fee > MAX_MINER_FEE_PICONERO {
+    return Err(E_CRYPTO);
+  }
+  let input_total: u64 = inputs
+    .iter()
+    .map(|i| i.commitment().amount)
+    .try_fold(0u64, |a, b| a.checked_add(b))
+    .ok_or(E_FORMAT)?;
+  if input_total == 0 || input_total < min_input_total {
+    return Err(E_CRYPTO);
+  }
+  if expected_primary.is_empty() || expected_change_addr.is_empty() {
+    return Err(E_ARGS);
+  }
+  if (expected_secondary.is_empty()) != (expected_secondary_amount == 0) {
+    return Err(E_ARGS);
+  }
+  let want_primary = parse_address(expected_primary, net).map_err(|_| E_CRYPTO)?;
+  let want_change = parse_address(expected_change_addr, net).map_err(|_| E_CRYPTO)?;
+  if change_parsed != want_change {
+    return Err(E_CRYPTO);
+  }
+  let want_secondary = if expected_secondary.is_empty() {
+    None
+  } else {
+    Some(parse_address(expected_secondary, net).map_err(|_| E_CRYPTO)?)
+  };
+  let (want_fee, fee_amt, fee_is_protocol) = validate_escrow_fee_policy(
+    net,
+    input_total,
+    expected_secondary_amount,
+    expected_fee_addr,
+    expected_fee_bps,
+    expected_fee_base,
+  )?;
+  let want_primary_amt = input_total
+    .checked_sub(expected_secondary_amount)
+    .and_then(|v| v.checked_sub(fee_amt))
+    .and_then(|v| v.checked_sub(miner_fee))
+    .ok_or(E_CRYPTO)?;
+  if want_primary_amt == 0 {
+    return Err(E_CRYPTO);
+  }
+
+  let mut expected_pays: Vec<(MoneroAddress, u64)> = vec![(want_primary, want_primary_amt)];
+  if let Some(sec) = want_secondary {
+    expected_pays.push((sec, expected_secondary_amount));
+  }
+  if let Some(fee) = want_fee {
+    expected_pays.push((fee, fee_amt));
+  }
+  if pays.len() != expected_pays.len() {
+    return Err(E_CRYPTO);
+  }
+  let mut remaining = pays;
+  for exp in &expected_pays {
+    let Some(pos) = remaining.iter().position(|item| item == exp) else {
+      return Err(E_CRYPTO);
+    };
+    remaining.swap_remove(pos);
+  }
+
+  let input_hash = input_set_hash(&inputs);
+  let sec_str = want_secondary.as_ref().map(|a| a.to_string()).unwrap_or_default();
+  let fee_str = want_fee.as_ref().map(|a| a.to_string()).unwrap_or_default();
+  let digest = tx_lock_digest_escrow_v3(
+    &input_hash,
+    &want_primary.to_string(),
+    &sec_str,
+    expected_secondary_amount,
+    &fee_str,
+    input_total,
+    expected_fee_base,
+    fee_amt,
+    expected_fee_bps,
+    miner_fee,
+    &want_change.to_string(),
+    &ovk,
+    hf,
+    net_id(net),
+  );
+  Ok((digest, fee_is_protocol))
+}
+
+/// Build a dual-deposit escrow transaction:
+/// - Happy-path release (3 outputs + change): primary=Buyer, secondary=Seller(Ds), fee=0.50%*P
+/// - Slashed dispute (2 outputs + change): primary=Winner, secondary=empty, fee=0.50%*P
+/// - Pre-fiat cancel / timeout refund (1-2 outputs + change): fee_bps=0 (requires Slot #3 to sign)
+///
+/// Returns `u8 2 | u64 miner_fee | u64 input_total | u64 fee_amt | u64 secondary_amount
+/// | u32 tx_len | SignableTransaction::serialize() | u32 nkeys | nkeys*32 | txLockDigest 32`.
+#[allow(clippy::too_many_arguments)]
+pub fn build_escrow_tx(
+  hf: u32,
+  net: u32,
+  ovk: &[u8],
+  inputs_blob: &[u8],
+  primary: &[u8],
+  secondary: &[u8],
+  secondary_amount: u64,
+  fee_addr: &[u8],
+  fee_bps: u32,
+  fee_base_amount: u64,
+  change: &[u8],
+  fee_per_weight: u64,
+  fee_mask: u64,
+) -> Result<Vec<u8>, i32> {
+  if ovk.len() != 32 || primary.is_empty() || change.is_empty() {
+    return Err(E_ARGS);
+  }
+  if (secondary.is_empty()) != (secondary_amount == 0) {
+    return Err(E_ARGS);
+  }
+  #[cfg(target_arch = "wasm32")]
+  if net != 0 {
+    return Err(E_ARGS);
+  }
+  if net == 0 && hf != 15 && hf != 16 {
+    return Err(E_ARGS);
+  }
+  let network = network_of(net)?;
+  let rct = match hf {
+    14 => RctType::ClsagBulletproof,
+    15 | 16 => RctType::ClsagBulletproofPlus,
+    _ => return Err(E_ARGS),
+  };
+  let fee_rate = FeeRate::new(fee_per_weight, fee_mask).ok_or(E_ARGS)?;
+  let inputs = parse_build_inputs(inputs_blob)?;
+  let primary_addr = parse_address(primary, network)?;
+  let secondary_addr = if secondary.is_empty() {
+    None
+  } else {
+    Some(parse_address(secondary, network)?)
+  };
+  let change_addr = parse_address(change, network)?;
+  let input_total: u64 = inputs
+    .iter()
+    .map(|i| i.commitment().amount)
+    .try_fold(0u64, |a, b| a.checked_add(b))
+    .ok_or(E_ARGS)?;
+  let (fee_parsed, fee_amt, _) = validate_escrow_fee_policy(
+    network,
+    input_total,
+    secondary_amount,
+    fee_addr,
+    fee_bps,
+    fee_base_amount,
+  )?;
+  let ovk_arr: [u8; 32] = ovk.try_into().map_err(|_| E_ARGS)?;
+
+  let build = |miner: u64| -> Result<SignableTransaction, SendError> {
+    let primary_amt = input_total
+      .checked_sub(secondary_amount)
+      .and_then(|v| v.checked_sub(fee_amt))
+      .and_then(|v| v.checked_sub(miner))
+      .ok_or(SendError::NotEnoughFunds {
+        inputs: input_total,
+        outputs: input_total,
+        necessary_fee: None,
+      })?;
+    if primary_amt == 0 {
+      return Err(SendError::NotEnoughFunds {
+        inputs: input_total,
+        outputs: input_total,
+        necessary_fee: None,
+      });
+    }
+    let mut payments = vec![(primary_addr, primary_amt)];
+    if let Some(sec) = secondary_addr {
+      payments.push((sec, secondary_amount));
+    }
+    if let Some(fa) = fee_parsed {
+      payments.push((fa, fee_amt));
+    }
+    SignableTransaction::new(
+      rct,
+      Zeroizing::new(ovk_arr),
+      inputs.clone(),
+      payments,
+      Change::fingerprintable(Some(change_addr)),
+      Vec::new(),
+      fee_rate,
+    )
+  };
+
+  let mut miner: u64 = 0;
+  let mut built: Option<SignableTransaction> = None;
+  for _ in 0 .. 8 {
+    match build(miner) {
+      Ok(t) => {
+        let nf = t.necessary_fee();
+        if nf == miner {
+          built = Some(t);
+          break;
+        }
+        miner = nf;
+      }
+      Err(SendError::NotEnoughFunds { necessary_fee: Some(f), .. }) => {
+        if f == miner {
+          return Err(E_CRYPTO);
+        }
+        miner = f;
+      }
+      Err(_) => return Err(E_CRYPTO),
+    }
+  }
+  let tx = built.ok_or(E_CRYPTO)?;
+  if miner == 0 || miner > MAX_MINER_FEE_PICONERO {
+    return Err(E_CRYPTO);
+  }
+  let (tx_key, extra_keys) = tx.transaction_keys();
+  let blob = tx.serialize();
+  let input_hash = input_set_hash(&inputs);
+  let canonical_hf = if hf == 14 { 14 } else { 16 };
+  let sec_str = secondary_addr.as_ref().map(|a| a.to_string()).unwrap_or_default();
+  let fee_str = fee_parsed.as_ref().map(|a| a.to_string()).unwrap_or_default();
+  let lock_digest = tx_lock_digest_escrow_v3(
+    &input_hash,
+    &primary_addr.to_string(),
+    &sec_str,
+    secondary_amount,
+    &fee_str,
+    input_total,
+    fee_base_amount,
+    fee_amt,
+    fee_bps,
+    miner,
+    &change_addr.to_string(),
+    &ovk_arr,
+    canonical_hf,
+    net,
+  );
+
+  let mut out = Vec::with_capacity(45 + blob.len() + 4 + 32 * (1 + extra_keys.len()) + 32);
+  out.push(2u8);
+  out.extend_from_slice(&miner.to_le_bytes());
+  out.extend_from_slice(&input_total.to_le_bytes());
+  out.extend_from_slice(&fee_amt.to_le_bytes());
+  out.extend_from_slice(&secondary_amount.to_le_bytes());
+  out.extend_from_slice(&(blob.len() as u32).to_le_bytes());
+  out.extend_from_slice(&blob);
+  let primary_k: [u8; 32] = <[u8; 32]>::from((*tx_key).clone());
+  out.extend_from_slice(&(1 + extra_keys.len() as u32).to_le_bytes());
+  out.extend_from_slice(&primary_k);
+  for k in extra_keys {
+    let kb: [u8; 32] = <[u8; 32]>::from((*k).clone());
+    out.extend_from_slice(&kb);
+  }
+  out.extend_from_slice(&lock_digest);
+  Ok(out)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn tx_preprocess_escrow(
+  keys_blob: &[u8],
+  txblob: &[u8],
+  seed: &[u8],
+  expected_digest: &[u8],
+  expected_primary: &[u8],
+  expected_secondary: &[u8],
+  expected_secondary_amount: u64,
+  expected_fee_addr: &[u8],
+  expected_fee_bps: u32,
+  expected_fee_base: u64,
+  expected_change_addr: &[u8],
+  min_input_total: u64,
+) -> Result<Vec<u8>, i32> {
+  let mut rng = seed_rng(seed)?;
+  let mut keys_rd = &keys_blob[..];
+  let keys = ThresholdKeys::<Ed25519>::read(&mut keys_rd).map_err(|_| E_FORMAT)?;
+  if !keys_rd.is_empty() {
+    return Err(E_FORMAT);
+  }
+  let mut tx_rd = &txblob[..];
+  let tx = SignableTransaction::read(&mut tx_rd).map_err(|_| E_FORMAT)?;
+  if !tx_rd.is_empty() {
+    return Err(E_FORMAT);
+  }
+  let (got_digest, fee_is_protocol) = verify_escrow_txblob_against_expectations(
+    txblob,
+    &tx,
+    expected_primary,
+    expected_secondary,
+    expected_secondary_amount,
+    expected_fee_addr,
+    expected_fee_bps,
+    expected_fee_base,
+    expected_change_addr,
+    min_input_total,
+  )?;
+  if expected_digest.len() != 32 {
+    return Err(E_ARGS);
+  }
+  if got_digest.as_slice() != expected_digest {
+    return Err(E_CRYPTO);
+  }
+  let is_arbiter = keys.params().i() == p(ARBITER);
+  let machine: TransactionMachine = tx.multisig(keys).map_err(|_| E_CRYPTO)?;
+  let (sign_machine, preprocess) = machine.preprocess(&mut rng);
+  let bytes = preprocess.serialize();
+  let handle = tx_store(TxParty::Preprocessed {
+    machine: Box::new(sign_machine),
+    is_arbiter,
+    fee_is_protocol,
+  });
+  let mut out = Vec::with_capacity(4 + bytes.len());
+  out.extend_from_slice(&handle.to_le_bytes());
+  out.extend_from_slice(&bytes);
+  Ok(out)
+}
+
 /// Deterministic single-input funding fixture for the builder tests and the
 /// local demo: a 16-ring around `group_pub` (with a non-zero key offset), the
 /// real index 3, and the matching mask/amount. Output is one `build_tx` input
@@ -1830,4 +2309,100 @@ pub extern "C" fn xmr_monero_derive_output_key(tx_pub_ptr: u32, tx_pub_len: u32,
 pub extern "C" fn xmr_build_live_input(tx_ptr: u32, tx_len: u32, view_ptr: u32, view_len: u32, spend_ptr: u32, spend_len: u32, ring_ptr: u32, ring_len: u32, out: u32, cap: u32) -> i32 {
   emit(live_input::build_live_input(slice(tx_ptr, tx_len), slice(view_ptr, view_len), slice(spend_ptr, spend_len), slice(ring_ptr, ring_len)), out, cap)
 }
+
+#[allow(clippy::too_many_arguments)]
+#[no_mangle]
+pub extern "C" fn xmr_build_escrow_tx(
+  hf: u32,
+  net: u32,
+  ovk_ptr: u32,
+  ovk_len: u32,
+  inputs_ptr: u32,
+  inputs_len: u32,
+  primary_ptr: u32,
+  primary_len: u32,
+  secondary_ptr: u32,
+  secondary_len: u32,
+  secondary_amount: u64,
+  fee_ptr: u32,
+  fee_len: u32,
+  fee_bps: u32,
+  fee_base_amount: u64,
+  change_ptr: u32,
+  change_len: u32,
+  fee_per_weight: u64,
+  fee_mask: u64,
+  out_ptr: u32,
+  out_len: u32,
+) -> i32 {
+  emit(
+    build_escrow_tx(
+      hf,
+      net,
+      slice(ovk_ptr, ovk_len),
+      slice(inputs_ptr, inputs_len),
+      slice(primary_ptr, primary_len),
+      slice(secondary_ptr, secondary_len),
+      secondary_amount,
+      slice(fee_ptr, fee_len),
+      fee_bps,
+      fee_base_amount,
+      slice(change_ptr, change_len),
+      fee_per_weight,
+      fee_mask,
+    ),
+    out_ptr,
+    out_len,
+  )
+}
+
+#[allow(clippy::too_many_arguments)]
+#[no_mangle]
+pub extern "C" fn xmr_tx_preprocess_escrow(
+  keys_ptr: u32,
+  keys_len: u32,
+  tx_ptr: u32,
+  tx_len: u32,
+  seed_ptr: u32,
+  seed_len: u32,
+  expected_ptr: u32,
+  expected_len: u32,
+  primary_ptr: u32,
+  primary_len: u32,
+  secondary_ptr: u32,
+  secondary_len: u32,
+  secondary_amount: u64,
+  fee_ptr: u32,
+  fee_len: u32,
+  fee_bps: u32,
+  fee_base_amount: u64,
+  change_ptr: u32,
+  change_len: u32,
+  min_input_total: u64,
+  out_ptr: u32,
+  out_len: u32,
+) -> i32 {
+  if expected_len != 32 || primary_len == 0 || change_len == 0 {
+    return E_ARGS;
+  }
+  emit(
+    tx_preprocess_escrow(
+      slice(keys_ptr, keys_len),
+      slice(tx_ptr, tx_len),
+      slice(seed_ptr, seed_len),
+      slice(expected_ptr, expected_len),
+      slice(primary_ptr, primary_len),
+      slice(secondary_ptr, secondary_len),
+      secondary_amount,
+      slice(fee_ptr, fee_len),
+      fee_bps,
+      fee_base_amount,
+      slice(change_ptr, change_len),
+      min_input_total,
+    ),
+    out_ptr,
+    out_len,
+  )
+}
+
 
