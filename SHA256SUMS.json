@@ -33,7 +33,7 @@
     "i18n/zh.json": "b69d2e4603df7be8cf4dd320724b93627c5141b453f0b1c5a68354ea048b44cf",
     "index.html": "67f5d533793b7db9646639cff31faef60d978d70bc322a768be75bf592351ebf",
     "lib/arbiter_auth.mjs": "20533d9d864c5e283405ba2981c5917a3ebe09cc08119edce70fb26c0f9bc2cc",
-    "lib/arbiter_desk.mjs": "e8d4a9b20c0546515834d3d5e494147563752358cdd96ca4c364b8fa06e0a99d",
+    "lib/arbiter_desk.mjs": "48297ce364aec3afef1c4180e2f6b11304a58ffc901abdd753cbdd39b104823b",
     "lib/arbiter_portal.mjs": "cedc90c87e1964b446ebeb6855709ab665314fbd4cf398363cf6b6975062bb16",
     "lib/arbiter_qr.mjs": "deba3122fd4eb7a1ef9ca031773b3fdf7220da539ce43ed84a22c6e03ae56b6f",
     "lib/badges.mjs": "7065fa0476c7f2f71cf3460638470e348a9956769e8b387f1beb9d9f3726f09a",
@@ -61,7 +61,7 @@
     "manifest.webmanifest": "4e3bccc269a79fd2fe1693f28a3bdce35ebceda3ae1eea5f28bfe2a5e9053a48",
     "monero_2of3.wasm": "670c0a584d7be2b96b77381d1e4cedf150de6aff04dc6e63853b680342e08485",
     "styles.css": "77654cce8e43e1990a799d8e4dcecb3a2682961b7a361e5edf2173df519eb83a",
-    "sw.js": "58eb162f6853a44169f12911309bedddd8a5a01756549b97f8828397878ce4fc",
+    "sw.js": "de8a02c733faed3b7b1d5777c3d2b835d116864ced665694d659349ca7ee4096",
     "vault-worker.js": "290b399dfa9a85daaf3993b12ec742a4382330c7c00c4cc50753ab2a067c2886"
   }
 }

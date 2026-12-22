@@ -1804,7 +1804,7 @@ test("27: release pages and docs carry Mainnet Beta, onion-location and zero das
   assert.ok(index.includes("BETA PREVIEW"));
   assert.ok(index.includes("1 XMR"));
   assert.ok(index.includes('href="/arbitrate.html"'));
-  assert.ok(index.includes('href="/app/#arbiter"'));
+  assert.ok(index.includes('href="/arbiter/"'));
   assert.ok(index.includes('href="/verify.html"'));
   assert.ok(index.includes('href="/app/"'));
   assert.ok(index.includes("Maker fee: 0%"));
@@ -3041,5 +3041,233 @@ test("42: beta.6 Chunk 3 EXIF/GPS byte stripping, <=48 KB receipt enforcement, 2
     arbChat.detach();
     for (const tr of transports) tr.close();
     await relay.close();
+  }
+});
+
+test("43: beta.6 Chunk 4 standalone /arbiter/ portal, no-JS /plain/ onion directory & headless 24/7 Slot #3 sentinel + dispute mailer", async () => {
+  const os = await import("node:os");
+  const {
+    renderPlainDirectoryHtml,
+    buildPlainDirectory
+  } = await import("../scripts/build_plain_directory.mjs");
+  const {
+    sanitizeMailHeader,
+    buildDisputeAlertEmail,
+    startArbiterSentinel
+  } = await import("../scripts/arbiter_sentinel.mjs");
+  const {
+    buildTradeInvite,
+    waitForArbiterAccept,
+    sendDisputeTicket
+  } = await import("../client/lib/arbiter_desk.mjs");
+  const { buildNip69OrderTemplate } = await import("../client/lib/nostr_transport.mjs");
+  const { signChatMessage, wrapChatEnvelope } = await import("../client/lib/trade_chat.mjs");
+
+  // 1) Standalone /arbiter/ portal & site links
+  const siteIdx = fs.readFileSync(path.join(ROOT, "site/index.html"), "utf8");
+  assert.equal(siteIdx.includes('/app/#arbiter'), false, "site/index.html must not point to /app/#arbiter");
+  assert.ok(siteIdx.includes('href="/arbiter/"'));
+  assert.ok(siteIdx.includes('href="/plain/"'));
+  const arbHtml = fs.readFileSync(path.join(ROOT, "site/arbiter/index.html"), "utf8");
+  assert.ok(arbHtml.includes('http-equiv="onion-location"'));
+  assert.ok(arbHtml.includes('import { mountArbiterPortal } from "/app/lib/arbiter_portal.mjs"'));
+  assert.ok(arbHtml.includes("combineLiveInputsHex"));
+  for (const sink of ["innerHTML", "outerHTML", "insertAdjacentHTML", "eval(", "\u2013", "\u2014"]) {
+    assert.equal(arbHtml.includes(sink), false, `site/arbiter/index.html must not contain ${sink}`);
+  }
+
+  // 2) No-JS /plain/ directory verifies BIP-340 signatures, forbids <script>, and escapes XSS payloads
+  const wasmBytes = fs.readFileSync(path.join(ROOT, "client", "monero_2of3.wasm"));
+  const { instance } = await WebAssembly.instantiate(wasmBytes, {});
+  const abi = createSignerAbi(instance.exports);
+  const signer = async (op, payload) => abi.call(op, payload);
+
+  const makerSk = "61".repeat(32);
+  const signedOrder = await signNostrEvent({
+    event: buildNip69OrderTemplate({
+      offerId: 'ORD-XSS"><script>alert(1)</script>',
+      side: "MAKER_SELLS_XMR",
+      currency: "THB",
+      rails: ["PromptPay", "<img src=x onerror=alert(1)>"],
+      amountMin: 500,
+      amountMax: 12000,
+      marginBps: 125,
+      depositBps: 2000,
+      allowFirstBuyZeroDeposit: true,
+      arbiterPubHex: OWNER_PUBKEY
+    }),
+    skHex: makerSk,
+    signer
+  });
+  const forgedOrder = { ...signedOrder, id: "aa".repeat(32), sig: "00".repeat(64) };
+  const tmpPlainDir = fs.mkdtempSync(path.join(os.tmpdir(), "msouk-plain-"));
+  try {
+    const built = await buildPlainDirectory({
+      events: [forgedOrder, signedOrder],
+      outDir: tmpPlainDir,
+      generatedAtIso: "2026-12-23T00:00:00Z"
+    });
+    assert.equal(built.offersCount, 1, "forged NIP-69 order must be dropped before HTML build");
+    const plainHtml = fs.readFileSync(built.outFile, "utf8");
+    assert.equal(/<script/i.test(plainHtml), false, "/plain/ must contain zero <script> tags");
+    assert.equal(/<img\b/i.test(plainHtml), false, "XSS <img> tag must be HTML-escaped");
+    assert.ok(plainHtml.includes("&lt;img src=x onerror=alert(1)&gt;"), "XSS payload rendered strictly as escaped text");
+    assert.ok(plainHtml.includes("default-src 'none'; style-src 'self'; img-src 'self'"));
+    assert.ok(plainHtml.includes("monerosouk take --order ORD-XSS&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;"));
+    assert.equal(plainHtml.includes("\u2013") || plainHtml.includes("\u2014"), false);
+  } finally {
+    fs.rmSync(tmpPlainDir, { recursive: true, force: true });
+  }
+  // Ensure repo site/plain/index.html is also valid and zero-JS
+  const repoPlain = fs.readFileSync(path.join(ROOT, "site/plain/index.html"), "utf8");
+  assert.equal(/<script/i.test(repoPlain), false);
+  assert.ok(repoPlain.includes('http-equiv="onion-location"'));
+
+  // 3) Headless 24/7 Slot #3 Sentinel runs live 3-party DKG, persists 0600 share, and fires sanitized dispute alert to arbiter@expatriotic.me
+  assert.equal(sanitizeMailHeader("TRD-1\r\nBcc: evil@attacker.tld"), "TRD-1 Bcc: evil@attacker.tld");
+
+  const arbSk = "71".repeat(32);
+  const buyerSk = "72".repeat(32);
+  const sellerSk = "73".repeat(32);
+  const buyerRoomSk = "74".repeat(32);
+  const sellerRoomSk = "75".repeat(32);
+  const pubOf = async (sk) => (await signer("SECP_XONLY_PUB", { skHex: sk })).pubHex;
+  const arbPub = await pubOf(arbSk);
+  const buyerPub = await pubOf(buyerSk);
+  const sellerPub = await pubOf(sellerSk);
+  const buyerRoomPub = await pubOf(buyerRoomSk);
+  const sellerRoomPub = await pubOf(sellerRoomSk);
+
+  const relay = await startNostrRelayStub();
+  const tmpSentinelDir = fs.mkdtempSync(path.join(os.tmpdir(), "msouk-sentinel-"));
+  const sentAlerts = [];
+  const sentinel = await startArbiterSentinel({
+    signer,
+    secretHex: arbSk,
+    relays: [relay.url],
+    stateDir: tmpSentinelDir,
+    feeAddress: PROTOCOL_FEE_ADDRESS,
+    alertTo: "arbiter@expatriotic.me",
+    sendAlert: async (emailObj) => { sentAlerts.push(emailObj); return { delivered: true }; }
+  });
+  const buyerClient = new NostrRelayClient({ relays: [relay.url], reconnectBaseMs: 25, reconnectMaxMs: 150 });
+  const sellerClient = new NostrRelayClient({ relays: [relay.url], reconnectBaseMs: 25, reconnectMaxMs: 150 });
+
+  try {
+    await new Promise((r) => setTimeout(r, 60));
+    const contract = {
+      tradeId: "TRD-SENTINEL-43",
+      offerEventId: "off-43",
+      buyerNostrPub: buyerPub,
+      sellerNostrPub: sellerPub,
+      arbiterNostrPub: arbPub,
+      buyerRoomPubHex: buyerRoomPub,
+      sellerRoomPubHex: sellerRoomPub,
+      buyerPayoutAddress: MAINNET_RECIPIENT,
+      sellerRefundAddress: MAINNET_FEE_ADDRESS,
+      amountAtomic: "400000000000",
+      feeBps: 50,
+      protocolFeeAddress: PROTOCOL_FEE_ADDRESS,
+      arbiterFeeAddress: PROTOCOL_FEE_ADDRESS,
+      paymentWindowSec: 5400,
+      depositBps: 2000,
+      isTier0: false
+    };
+    const sb = await signDualDepositContract({ contract, role: "buyer", skHex: buyerSk, signer });
+    const ss = await signDualDepositContract({ contract: sb.contract, role: "seller", skHex: sellerSk, signer });
+    const sigs = { buyer: sb.sigHex, seller: ss.sigHex };
+
+    const invite = buildTradeInvite({
+      tradeId: contract.tradeId,
+      arbiterPubHex: arbPub,
+      contract: sb.contract,
+      contractSignatures: sigs
+    });
+    const invCk = await conversationKeyFromSigner({ skHex: buyerRoomSk, peerPubHex: arbPub, signer });
+    const invEv = await signNostrEvent({
+      event: { kind: 1059, tags: [["p", arbPub]], content: await nip44Encrypt(JSON.stringify(invite), invCk) },
+      skHex: buyerRoomSk,
+      signer
+    });
+    await buyerClient.publish(invEv);
+
+    const arbRoomPub = await waitForArbiterAccept({
+      client: buyerClient,
+      tradeId: contract.tradeId,
+      localRoomSeedHex: buyerRoomSk,
+      localRoomPubHex: buyerRoomPub,
+      expectedArbiterPubHex: arbPub,
+      contractDigestHex: sb.digestHex,
+      signer,
+      attempts: 10,
+      timeoutMs: 300
+    });
+    assert.match(arbRoomPub, /^[0-9a-f]{64}$/);
+
+    const peers = [
+      { role: 1, roomPubHex: buyerRoomPub },
+      { role: 2, roomPubHex: sellerRoomPub },
+      { role: 3, roomPubHex: arbRoomPub }
+    ];
+    const buyerCeremony = new TradeRoomCeremony({
+      tradeId: contract.tradeId, role: 1, signer, transport: buyerClient, contractDigestHex: sb.digestHex
+    });
+    buyerCeremony.roomSeedHex = buyerRoomSk;
+    buyerCeremony.roomPubHex = buyerRoomPub;
+    buyerCeremony.setPeers(peers);
+
+    const sellerCeremony = new TradeRoomCeremony({
+      tradeId: contract.tradeId, role: 2, signer, transport: sellerClient, contractDigestHex: sb.digestHex
+    });
+    sellerCeremony.roomSeedHex = sellerRoomSk;
+    sellerCeremony.roomPubHex = sellerRoomPub;
+    sellerCeremony.setPeers(peers);
+
+    await Promise.all([buyerCeremony.runDkg(), sellerCeremony.runDkg()]);
+    buyerCeremony.detach();
+    sellerCeremony.detach();
+    await new Promise((r) => setTimeout(r, 80));
+
+    const storedTrade = sentinel.trades.get(contract.tradeId);
+    assert.ok(storedTrade, "sentinel persisted finalized DKG record");
+    assert.equal(storedTrade.depositAddress, buyerCeremony.depositAddress);
+    assert.ok(fs.existsSync(path.join(tmpSentinelDir, "trades", `${contract.tradeId}.json`)));
+
+    // Forward a BIP-340 signed chat message + open dispute -> alert email fired to arbiter@expatriotic.me
+    const chatMsg = await signChatMessage({
+      tradeId: contract.tradeId, contractDigestHex: sb.digestHex, role: 1,
+      roomSeedHex: buyerRoomSk, msgType: "text", text: "Fiat sent via PromptPay, ref 9912", signer
+    });
+    await buyerClient.publish(await wrapChatEnvelope({ msg: chatMsg, fromSeedHex: buyerRoomSk, toPubHex: arbPub, signer }));
+    await new Promise((r) => setTimeout(r, 60));
+
+    await sendDisputeTicket({
+      activeTrade: {
+        tradeId: contract.tradeId,
+        contract: sb.contract,
+        contractSignatures: sigs,
+        contractDigestHex: sb.digestHex,
+        localRoomSeedHex: buyerRoomSk,
+        depositTxid: "aa".repeat(32),
+        buyerDepositTxid: "bb".repeat(32),
+        ceremony: { roleIndex: 1 }
+      },
+      signer,
+      transport: buyerClient,
+      signDigest: async (msgHex) => (await signer("BIP340_SIGN", { skHex: buyerSk, msgHex, auxHex: "09".repeat(32) })).sigHex
+    });
+    await new Promise((r) => setTimeout(r, 120));
+
+    assert.equal(sentAlerts.length, 1);
+    assert.equal(sentAlerts[0].to, "arbiter@expatriotic.me");
+    assert.ok(sentAlerts[0].subject.includes("TRD-SENTINEL-43"));
+    assert.ok(sentAlerts[0].body.includes("Signed Chat Msgs  : 1"));
+    assert.ok(sentAlerts[0].body.includes("Buyer Deposit TX  : " + "bb".repeat(32)));
+  } finally {
+    buyerClient.close();
+    sellerClient.close();
+    sentinel.close();
+    await relay.close();
+    fs.rmSync(tmpSentinelDir, { recursive: true, force: true });
   }
 });

@@ -439,6 +439,7 @@ export async function sendDisputeTicket({ activeTrade, signer, relays = [], nost
     disputedByNostrPub: localRole === 1 ? contract.buyerNostrPub : contract.sellerNostrPub,
     requestedAt: new Date().toISOString(),
     depositTxid: activeTrade.depositTxid || "",
+    buyerDepositTxid: activeTrade.buyerDepositTxid || "",
     payoutRecipient: localRole === 1 ? contract.buyerPayoutAddress : contract.sellerRefundAddress,
     principal: String(contract.amountAtomic || "0"),
     feeAddress: contract.arbiterFeeAddress || feeOut?.address || ""
