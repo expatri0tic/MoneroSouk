@@ -371,11 +371,20 @@ async function loadMyProfile(ctx) {
   try {
     const rc = makeRelayClient(ctx);
     try {
+      const maxTs = Math.floor(Date.now() / 1000) + 600;
       const events = await rc.queryOnce({
         filter: { authors: [portalState.signer.pubkey], kinds: [30078], limit: 5 },
-        timeoutMs: 2500
+        timeoutMs: 2500,
+        verifyEvent: typeof ctx.verifyEvent === "function" ? ctx.verifyEvent : null
       });
-      const profiles = events.map(parseArbiterProfileEvent).filter((p) => p && p.pubHex.toLowerCase() === portalState.signer.pubkey.toLowerCase());
+      const verifiedEvents = [];
+      for (const ev of events) {
+        if (!ev || String(ev.pubkey || "").toLowerCase() !== portalState.signer.pubkey.toLowerCase()) continue;
+        if (Number(ev.created_at || 0) > maxTs) continue;
+        if (typeof ctx.verifyEvent !== "function" || !(await ctx.verifyEvent(ev))) continue;
+        verifiedEvents.push(ev);
+      }
+      const profiles = verifiedEvents.map(parseArbiterProfileEvent).filter((p) => p && p.pubHex.toLowerCase() === portalState.signer.pubkey.toLowerCase());
       profiles.sort((a, b) => b.createdAt - a.createdAt);
       portalState.profile = profiles[0] || null;
     } finally {
@@ -393,15 +402,25 @@ async function loadOwnerData(ctx) {
   let rc = null;
   try {
     rc = makeRelayClient(ctx);
+    const maxTs = Math.floor(Date.now() / 1000) + 600;
+    const verify = typeof ctx.verifyEvent === "function" ? ctx.verifyEvent : null;
     const [apps, lists] = await Promise.all([
-      rc.queryOnce({ filter: { kinds: [1059], "#p": [OWNER_PUBKEY], limit: 50 }, timeoutMs: 2500 }),
-      rc.queryOnce({ filter: { authors: [OWNER_PUBKEY], kinds: [30008], limit: 50 }, timeoutMs: 2500 })
+      rc.queryOnce({ filter: { kinds: [1059], "#p": [OWNER_PUBKEY], limit: 50 }, timeoutMs: 2500, verifyEvent: verify }),
+      rc.queryOnce({ filter: { authors: [OWNER_PUBKEY], kinds: [30008], limit: 50 }, timeoutMs: 2500, verifyEvent: verify })
     ]);
-    const parsedLists = lists.map(parseActiveArbiterList).filter(Boolean).sort((a, b) => b.createdAt - a.createdAt);
+    const verifiedLists = [];
+    for (const ev of lists) {
+      if (!ev || String(ev.pubkey || "").toLowerCase() !== OWNER_PUBKEY) continue;
+      if (Number(ev.created_at || 0) > maxTs) continue;
+      if (!verify || !(await verify(ev))) continue;
+      verifiedLists.push(ev);
+    }
+    const parsedLists = verifiedLists.map(parseActiveArbiterList).filter(Boolean).sort((a, b) => b.createdAt - a.createdAt);
     portalState.activePubkeys = parsedLists[0]?.arbiters || [];
     const incoming = [];
     for (const ev of apps) {
       try {
+        if (!verify || !(await verify(ev))) continue;
         const plain = await portalState.signer.nip44Decrypt(ev.pubkey, ev.content);
         const packet = applicationFromPayload(plain);
         if (packet) incoming.push({ event: ev, packet });

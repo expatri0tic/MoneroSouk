@@ -250,22 +250,37 @@ export async function completeAndRunLiveDkg({
   let signatures;
   if (packet.format === CONTRACT_PROPOSAL_FORMAT) {
     if (Number(packet.initiatorRole) === localRole) throw new Error("SAME_ROLE_HANDSHAKE");
+    if (activeTrade.tradeId && String(packet.tradeId || "") !== String(activeTrade.tradeId)) {
+      throw new Error("PROPOSAL_TRADE_ID_MISMATCH");
+    }
+    const wantArbPub = String(activeTrade.arbiterPubHex || "").toLowerCase();
+    if (!/^[0-9a-f]{64}$/.test(wantArbPub)) throw new Error("LOCAL_ARBITER_REQUIRED");
+    if (packet.arbiterNostrPub && String(packet.arbiterNostrPub).toLowerCase() !== wantArbPub) {
+      throw new Error("PROPOSAL_ARBITER_MISMATCH");
+    }
+    const wantArbFee = String(activeTrade.arbiterFeeAddress || PROTOCOL_FEE_ADDRESS);
+    if (packet.arbiterFeeAddress && String(packet.arbiterFeeAddress) !== wantArbFee) {
+      throw new Error("PROPOSAL_ARBITER_FEE_MISMATCH");
+    }
+    if (activeTrade.principalPiconero && String(packet.amountAtomic || "") !== String(activeTrade.principalPiconero)) {
+      throw new Error("PROPOSAL_AMOUNT_MISMATCH");
+    }
     const buyerIsLocal = localRole === 1;
     contract = canonicalTradeContract({
-      tradeId: packet.tradeId,
-      offerEventId: packet.offerEventId || packet.tradeId,
+      tradeId: activeTrade.tradeId || packet.tradeId,
+      offerEventId: activeTrade.offerEventId || packet.offerEventId || activeTrade.tradeId || packet.tradeId,
       buyerNostrPub: buyerIsLocal ? nostrPubHex : packet.initiatorNostrPub,
       sellerNostrPub: buyerIsLocal ? packet.initiatorNostrPub : nostrPubHex,
-      arbiterNostrPub: packet.arbiterNostrPub,
+      arbiterNostrPub: wantArbPub,
       buyerRoomPubHex: buyerIsLocal ? localPub : packet.initiatorRoomPubHex,
       sellerRoomPubHex: buyerIsLocal ? packet.initiatorRoomPubHex : localPub,
       buyerPayoutAddress: buyerIsLocal ? activeTrade.receiveAddress : packet.initiatorAddress,
       sellerRefundAddress: buyerIsLocal ? packet.initiatorAddress : activeTrade.receiveAddress,
-      amountAtomic: String(packet.amountAtomic),
-      feeBps: Number(packet.feeBps || PROTOCOL_FEE_BPS_NUM),
-      protocolFeeAddress: packet.protocolFeeAddress || PROTOCOL_FEE_ADDRESS,
-      arbiterFeeAddress: packet.arbiterFeeAddress || PROTOCOL_FEE_ADDRESS,
-      paymentWindowSec: Number(packet.paymentWindowSec || 5400)
+      amountAtomic: String(activeTrade.principalPiconero || packet.amountAtomic),
+      feeBps: PROTOCOL_FEE_BPS_NUM,
+      protocolFeeAddress: PROTOCOL_FEE_ADDRESS,
+      arbiterFeeAddress: wantArbFee,
+      paymentWindowSec: Math.max(60, Number(activeTrade.winMins ? Number(activeTrade.winMins) * 60 : (packet.paymentWindowSec || 5400)))
     });
     const digestHex = await tradeContractDigestHex(contract);
     const sigHex = await signDigest(digestHex);
@@ -283,6 +298,21 @@ export async function completeAndRunLiveDkg({
     throw new Error("UNSUPPORTED_HANDSHAKE_PACKET");
   }
   contract = canonicalTradeContract(packet.contract);
+  const localNostr = String(nostrPubHex).toLowerCase();
+  const expectedLocalNostr = localRole === 1 ? contract.buyerNostrPub : contract.sellerNostrPub;
+  if (expectedLocalNostr !== localNostr) throw new Error("CONTRACT_LOCAL_IDENTITY_MISMATCH");
+  if (activeTrade.tradeId && contract.tradeId !== String(activeTrade.tradeId)) {
+    throw new Error("CONTRACT_TRADE_ID_MISMATCH");
+  }
+  if (activeTrade.arbiterPubHex && contract.arbiterNostrPub !== String(activeTrade.arbiterPubHex).toLowerCase()) {
+    throw new Error("CONTRACT_ARBITER_MISMATCH");
+  }
+  if (activeTrade.arbiterFeeAddress && contract.arbiterFeeAddress !== String(activeTrade.arbiterFeeAddress)) {
+    throw new Error("CONTRACT_ARBITER_FEE_MISMATCH");
+  }
+  if (activeTrade.principalPiconero && contract.amountAtomic !== String(activeTrade.principalPiconero)) {
+    throw new Error("CONTRACT_AMOUNT_MISMATCH");
+  }
   signatures = { ...packet.signatures };
   const digestHex = await tradeContractDigestHex(contract);
   if (!signatures[roleKey]) {
@@ -591,6 +621,9 @@ export async function mountArbiterDesk({
   const desk = {
     trades: new Map(),
     tickets: new Map(),
+    inflightInvites: new Set(),
+    senderInviteCounts: new Map(),
+    activeDkgs: 0,
     status: deskTr("arbiter_desk_listening", "Listening for encrypted trade invites and dispute tickets."),
     destroy() {}
   };
@@ -686,9 +719,10 @@ export async function mountArbiterDesk({
   }
 
   async function resolveTicket(ticket, side) {
-    const trade = desk.trades.get(ticket.trade_id);
+    const tid = String(ticket.trade_id || "").trim();
+    const trade = desk.trades.get(tid);
     if (!trade || !trade.ceremony || !trade.ceremony.keysHex) {
-      desk.status = `${deskTr("arbiter_desk_no_share", "Dispute has no finalized DKG share on this desk")}: ${ticket.trade_id}`;
+      desk.status = `${deskTr("arbiter_desk_no_share", "Dispute has no finalized DKG share on this desk")}: ${tid}`;
       render();
       return;
     }
@@ -697,7 +731,9 @@ export async function mountArbiterDesk({
       const c = verified.contract;
       const recipient = side === "buyer" ? c.buyerPayoutAddress : c.sellerRefundAddress;
       if (!recipient) throw new Error("TICKET_MISSING_ADDRESS");
-      const feeAddress = c.arbiterFeeAddress || ((typeof getArbiterFeeAddress === "function" ? getArbiterFeeAddress() : "") || MAINNET_FEE_ADDRESS);
+      const configuredFee = typeof getArbiterFeeAddress === "function" ? String(getArbiterFeeAddress() || "").trim() : "";
+      const feeAddress = configuredFee || MAINNET_FEE_ADDRESS;
+      if (c.arbiterFeeAddress !== feeAddress) throw new Error("DISPUTE_ARBITER_FEE_MISMATCH");
       let inputsHex = trade.depositInputsHex || null;
       if (typeof verifyDeposit === "function") {
         const d = await verifyDeposit({ trade, contract: c, ticket });
@@ -744,29 +780,41 @@ export async function mountArbiterDesk({
   }
 
   async function handleInvite(msg, ev) {
-    if (!msg || !msg.trade_id || desk.trades.has(msg.trade_id)) return;
+    const tradeId = String((msg && msg.trade_id) || "").trim();
+    if (!tradeId || desk.trades.has(tradeId) || desk.inflightInvites.has(tradeId)) return;
     if (!msg.contract || !msg.contractSignatures) return;
+    const sender = String((ev && ev.pubkey) || "").toLowerCase();
+    const senderCount = desk.senderInviteCounts.get(sender) || 0;
+    if (desk.trades.size >= 64 || desk.activeDkgs >= 4 || senderCount >= 4) return;
+    desk.inflightInvites.add(tradeId);
+    desk.activeDkgs += 1;
+    desk.senderInviteCounts.set(sender, senderCount + 1);
+    let stored = false;
     try {
       const check = await verifyTradeContract({ contract: msg.contract, signatures: msg.contractSignatures, signer: signerCall });
       const contract = check.contract;
-      if (contract.tradeId !== String(msg.trade_id)) throw new Error("INVITE_TRADE_CONTRACT_MISMATCH");
+      if (contract.tradeId !== tradeId) throw new Error("INVITE_TRADE_CONTRACT_MISMATCH");
       const selfPub = authSigner.pubkey.toLowerCase();
       if (contract.arbiterNostrPub !== selfPub) throw new Error("INVITE_WRONG_ARBITER");
       if (!msg.arbiterPubHex || String(msg.arbiterPubHex).toLowerCase() !== selfPub) throw new Error("INVITE_WRONG_ARBITER");
+      const expectedFeeAddr = (typeof getArbiterFeeAddress === "function" ? String(getArbiterFeeAddress() || "").trim() : "") || MAINNET_FEE_ADDRESS;
+      if (contract.arbiterFeeAddress !== expectedFeeAddr) throw new Error("INVITE_FEE_ADDRESS_MISMATCH");
+      if (desk.trades.has(tradeId)) return;
       const trade = {
-        tradeId: msg.trade_id,
+        tradeId,
         initiator: ev.pubkey,
         contract,
         contractSignatures: msg.contractSignatures,
         contractDigestHex: check.digestHex,
         status: deskTr("arbiter_desk_running_dkg", "Running Slot #3 DKG")
       };
-      desk.trades.set(msg.trade_id, trade);
+      desk.trades.set(tradeId, trade);
+      stored = true;
       render();
       const arbiterRoomSeedHex = randomHex(32);
       const arbiterRoomPubHex = await roomPub(signerCall, arbiterRoomSeedHex);
       const ceremony = new TradeRoomCeremony({
-        tradeId: msg.trade_id,
+        tradeId,
         role: 3,
         signer: signerCall,
         transport: client,
@@ -785,7 +833,7 @@ export async function mountArbiterDesk({
         const acceptBody = {
           format: ACCEPT_FORMAT,
           type: "trade-accept",
-          trade_id: msg.trade_id,
+          trade_id: tradeId,
           buyerRoomPubHex: contract.buyerRoomPubHex,
           sellerRoomPubHex: contract.sellerRoomPubHex,
           arbiterRoomPubHex,
@@ -810,38 +858,46 @@ export async function mountArbiterDesk({
       desk.status = `${deskTr("arbiter_desk_finalized", "Slot #3 DKG finalized")}: ${ceremony.depositAddress}`;
       render();
     } catch (err) {
-      const trade = desk.trades.get(msg.trade_id);
+      const trade = stored ? desk.trades.get(tradeId) : null;
       if (trade) {
         trade.status = `${deskTr("arbiter_desk_failed", "DKG failed")}: ${String(err?.message || err)}`;
       }
       desk.status = `${deskTr("arbiter_desk_failed", "DKG failed")}: ${String(err?.message || err)}`;
       render();
+    } finally {
+      desk.inflightInvites.delete(tradeId);
+      desk.activeDkgs = Math.max(0, desk.activeDkgs - 1);
     }
   }
 
   async function onEvent(ev) {
-    if (!ev || ev.kind !== 1059 || typeof ev.content !== "string") return;
+    if (!ev || ev.kind !== 1059 || typeof ev.content !== "string" || ev.content.length > 131072) return false;
     try {
-      if (!(await checkEvent(ev))) return;
+      if (!(await checkEvent(ev))) return false;
       const plain = await authSigner.nip44Decrypt(ev.pubkey, ev.content);
       const msg = JSON.parse(plain);
       if (msg.type === "trade-invite" || msg.format === INVITE_FORMAT) {
         void handleInvite(msg, ev);
       } else if (msg.type === "trade-dispute" || msg.format === DISPUTE_FORMAT) {
-        const trade = desk.trades.get(msg.trade_id);
-        if (!trade) return;
+        const tid = String(msg.trade_id || "").trim();
+        const trade = desk.trades.get(tid);
+        if (!trade) return true;
         await verifyDisputeTicket({ ticket: msg, trade, signerCall });
-        desk.tickets.set(msg.trade_id, msg);
-        desk.status = `${deskTr("arbiter_desk_dispute_received", "Dispute ticket received")}: ${msg.trade_id}`;
+        desk.tickets.set(tid, { ...msg, trade_id: tid });
+        desk.status = `${deskTr("arbiter_desk_dispute_received", "Dispute ticket received")}: ${tid}`;
         render();
       }
-    } catch (_) {}
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   await restoreDeskShares();
   const unsub = client.subscribe(authSigner.pubkey, onEvent, {
     filter: { kinds: [1059], "#p": [authSigner.pubkey], limit: 50 },
-    subId: `desk-${authSigner.pubkey.slice(0, 10)}`
+    subId: `desk-${authSigner.pubkey.slice(0, 10)}`,
+    verifyEvent: checkEvent
   });
   const close = () => {
     try { unsub(); } catch (_) {}

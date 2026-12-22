@@ -173,12 +173,23 @@ export function verifyTxAccepted({ txid, response }) {
 export async function verifyBroadcastTx({
   txid,
   verifyNodes,
+  minQuorum = 2,
+  excludeUrl = null,
   fetchImpl = globalThis.fetch,
   timeoutMs = DEFAULT_TIMEOUT_MS
 }) {
-  const responses = await fetchTransactions(verifyNodes, [txid], { fetchImpl, timeoutMs });
+  const uniq = [];
+  const seen = new Set();
+  for (const n of normalizeNodes(verifyNodes)) {
+    if (excludeUrl && n.url === excludeUrl) continue;
+    if (seen.has(n.url)) continue;
+    seen.add(n.url);
+    uniq.push(n);
+  }
+  if (uniq.length < minQuorum) throw new Error("VERIFY_QUORUM_INSUFFICIENT");
+  const responses = await fetchTransactions(uniq, [txid], { fetchImpl, timeoutMs });
   const checks = responses.map((r) => verifyTxAccepted({ txid, response: r }));
-  return checks[0];
+  return { ...checks[0], confirmedBy: checks.length };
 }
 export async function broadcastSignedTx({
   txHex,
@@ -211,9 +222,11 @@ export async function broadcastSignedTx({
   if (!onion) {
     const primary = normalizeNodes(primaryNode ? [primaryNode] : vnodes)[0];
     if (!primary) throw new Error("EMPTY_PRIMARY_NODE");
+    const clearnetVerify = normalizeNodes([primary, ...vnodes]);
+    const minQuorum = 2;
     try {
       await send(primary);
-      const verified = await verifyBroadcastTx({ txid, verifyNodes: [primary], fetchImpl, timeoutMs });
+      const verified = await verifyBroadcastTx({ txid, verifyNodes: clearnetVerify, minQuorum, fetchImpl, timeoutMs });
       return { broadcastNode: primary.url, primaryNode: primary.url, verified, mode: "clearnet" };
     } catch (err) {
       lastErr = err;
@@ -221,12 +234,14 @@ export async function broadcastSignedTx({
     for (const node of bnodes) {
       try {
         await send(node);
-        let verified;
-        try {
-          verified = await verifyBroadcastTx({ txid, verifyNodes: [primary], fetchImpl, timeoutMs });
-        } catch (_) {
-          verified = await verifyBroadcastTx({ txid, verifyNodes: [node], fetchImpl, timeoutMs });
-        }
+        const verified = await verifyBroadcastTx({
+          txid,
+          verifyNodes: clearnetVerify,
+          minQuorum,
+          excludeUrl: node.url,
+          fetchImpl,
+          timeoutMs
+        });
         return { broadcastNode: node.url, primaryNode: primary.url, verified, failover: true, mode: "clearnet" };
       } catch (err) {
         lastErr = err;
@@ -234,10 +249,18 @@ export async function broadcastSignedTx({
     }
     throw lastErr || new Error("CLEARNET_BROADCAST_FAILED");
   }
+  const torQuorum = vnodes.length >= 2 ? 2 : 1;
   for (const node of bnodes) {
     try {
       await send(node);
-      const verified = await verifyBroadcastTx({ txid, verifyNodes: vnodes, fetchImpl, timeoutMs });
+      const verified = await verifyBroadcastTx({
+        txid,
+        verifyNodes: vnodes,
+        minQuorum: torQuorum,
+        excludeUrl: node.url,
+        fetchImpl,
+        timeoutMs
+      });
       return { broadcastNode: node.url, verified, mode: "tor" };
     } catch (err) {
       lastErr = err;

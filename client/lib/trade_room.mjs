@@ -133,12 +133,23 @@ export class TradeRoomCeremony {
   _key(round, role, attempt) {
     return `${round}|${attempt || ""}|${role}`;
   }
+  _validRoundAttempt(round, attempt) {
+    if (round === "ID_PUB" || round === "DKG_R1" || round === "DKG_R2" || round === "DKG_FINALIZED") {
+      return attempt === "";
+    }
+    if (round === "TX_PROPOSAL" || round === "TX_PREPROCESS" || round === "TX_SHARE" || round === "TX_COMPLETE") {
+      return typeof attempt === "string" && /^[0-9a-f]{16}$/.test(attempt);
+    }
+    if (round === "SIGN_PROPOSAL" || round === "SIGN_PREPROCESS" || round === "SIGN_SHARE" || round === "SIGN_COMPLETE") {
+      return attempt === "" || (typeof attempt === "string" && /^[0-9a-f]{16}$/.test(attempt));
+    }
+    return false;
+  }
   _anyAttempt(round, role) {
-    const prefix = `${round}|`;
     for (const k of this.received.keys()) {
-      if (!k.startsWith(prefix)) continue;
-      const [, att, r] = k.split("|");
-      if (Number(r) === role) return att;
+      const parts = k.split("|");
+      if (parts.length !== 3) continue;
+      if (parts[0] === round && Number(parts[2]) === role) return parts[1];
     }
     return null;
   }
@@ -153,8 +164,11 @@ export class TradeRoomCeremony {
     return w.roles.every((r) => this.received.has(this._key(w.round, r, w.attempt || "")));
   }
   _put(round, role, payload, attempt = "") {
+    if (!this._validRoundAttempt(round, attempt)) return;
+    if (![1, 2, 3].includes(Number(role))) return;
     const k = this._key(round, role, attempt);
     if (this.received.has(k)) return;
+    if (this.received.size >= 64) return;
     this.received.set(k, payload);
     const remaining = this.waiters.filter(
       (w) => w.round === round && (w.attempt === null || (w.attempt || "") === attempt)
@@ -256,7 +270,7 @@ export class TradeRoomCeremony {
     await this._persist("ROUND_DKG_R2");
   }
   async _onEnvelope(env) {
-    if (!env || env.kind !== KIND_GIFT_WRAP || typeof env.content !== "string") return;
+    if (!env || env.kind !== KIND_GIFT_WRAP || typeof env.content !== "string" || env.content.length > 131072) return false;
     for (const peer of this.peers) {
       if (peer.role === this.roleIndex) continue;
       try {
@@ -266,10 +280,13 @@ export class TradeRoomCeremony {
           signer: this.signer
         });
         const plain = await nip44Decrypt(env.content, ck);
+        if (plain.length > 98304) return false;
         const rumor = JSON.parse(plain);
-        if (rumor.trade_id !== this.tradeId) return;
-        if (rumor.role !== peer.role) return;
-        if (rumor.role === this.roleIndex) return;
+        if (rumor.trade_id !== this.tradeId) return false;
+        if (rumor.role !== peer.role) return false;
+        if (rumor.role === this.roleIndex) return false;
+        const attempt = typeof rumor.attempt === "string" ? rumor.attempt : "";
+        if (!this._validRoundAttempt(rumor.round, attempt)) return false;
         let payload = rumor.payload;
         if (rumor.round === "ID_PUB" && !/^[0-9a-f]{64}$/i.test(String(payload && payload.idPubHex || ""))) {
           throw new Error("ID_PUB_BAD_PACKET");
@@ -286,11 +303,12 @@ export class TradeRoomCeremony {
           if (from !== peer.role || to !== this.roleIndex) throw new Error("DKG_R2_ROUTING_MISMATCH");
           payload = { ...rumor.payload, r2Hex };
         }
-        this._put(rumor.round, rumor.role, payload, rumor.attempt || "");
-        return;
+        this._put(rumor.round, rumor.role, payload, attempt);
+        return true;
       } catch (_) {
       }
     }
+    return false;
   }
   async _persist(step) {
     if (!this.journal) return;

@@ -1,6 +1,7 @@
 import { ensureSignerAbi } from "./wasm_signer_runtime.mjs";
 
 const MAX_PLAINTEXT = 0xffffffff;
+const MAX_CIPHERTEXT_B64 = 131072;
 const EXTENDED_PREFIX_THRESHOLD = 65536;
 const te = new TextEncoder();
 const td = new TextDecoder("utf-8", { fatal: true });
@@ -157,7 +158,7 @@ export async function encrypt(plaintext, conversationKey, nonce) {
 }
 
 export async function decrypt(payload, conversationKey) {
-  if (typeof payload !== "string" || payload.length === 0) {
+  if (typeof payload !== "string" || payload.length === 0 || payload.length > MAX_CIPHERTEXT_B64) {
     throw new Error("NIP44_BAD_PAYLOAD_LENGTH");
   }
   if (payload[0] === "#") throw new Error("NIP44_UNKNOWN_VERSION");

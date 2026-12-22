@@ -374,10 +374,13 @@ export class Nip46Session {
       const msg = JSON.parse(decoded);
       if (!this.remotePubkey) {
         const resultStr = typeof msg.result === "string" ? msg.result : "";
-        const secretOk = !this.secret || resultStr === this.secret || resultStr === "ack" ||
-          msg.secret === this.secret || msg.params === this.secret ||
-          (Array.isArray(msg.params) && msg.params.includes(this.secret));
-        if (msg.method === "connect" || secretOk) {
+        const secretOk = this.secret
+          ? (resultStr === this.secret ||
+            msg.secret === this.secret ||
+            msg.params === this.secret ||
+            (Array.isArray(msg.params) && msg.params.includes(this.secret)))
+          : (msg.method === "connect" || resultStr === "ack");
+        if (secretOk) {
           this.remotePubkey = candidate;
           if (this.incomingConnect) {
             const resolve = this.incomingConnect;

@@ -145,6 +145,7 @@ export class NostrRelayClient {
     this.states = new Map();
     this.subscriptions = new Map();
     this.okStatus = new Map();
+    this.publishedIds = new Set();
     this.closed = false;
     for (const url of this.relays) this._connect(url);
   }
@@ -221,35 +222,55 @@ export class NostrRelayClient {
     }
   }
   _onMessage(state, raw) {
+    const rawStr = typeof raw === "string" ? raw : String(raw || "");
+    if (rawStr.length > 262144) return;
     let msg;
     try {
-      msg = JSON.parse(String(raw));
+      msg = JSON.parse(rawStr);
     } catch (_) {
       return;
     }
     if (!Array.isArray(msg) || msg.length < 2) return;
     const type = msg[0];
-    if (type === "EVENT" && msg[2] && msg[2].id) {
+    if (type === "EVENT" && msg[2] && typeof msg[2].id === "string") {
+      const ev = msg[2];
+      if (typeof ev.content === "string" && ev.content.length > 131072) return;
       const sub = this.subscriptions.get(msg[1]);
       if (!sub) return;
-      if (sub.seenIds.has(msg[2].id)) return;
-      sub.seenIds.add(msg[2].id);
-      if (sub.seenIds.size > 10000) {
-        const first = sub.seenIds.values().next().value;
-        sub.seenIds.delete(first);
-      }
+      if (sub.seenIds.has(ev.id)) return;
+      const sigKey = `${ev.id}:${typeof ev.sig === "string" ? ev.sig : ""}`;
+      if (sub.inFlight.has(sigKey)) return;
+      sub.inFlight.add(sigKey);
       Promise.resolve()
-        .then(() => sub.handler(msg[2]))
-        .catch(() => {});
-    } else if (type === "OK") {
-      this.okStatus.set(msg[1], { accepted: msg[2] === true, message: msg[3] || "" });
+        .then(async () => {
+          if (typeof sub.verifyEvent === "function" && !(await sub.verifyEvent(ev))) return;
+          if (sub.seenIds.has(ev.id)) return;
+          const accepted = await sub.handler(ev);
+          if (accepted === false) return;
+          sub.seenIds.add(ev.id);
+          if (sub.seenIds.size > 10000) {
+            const first = sub.seenIds.values().next().value;
+            sub.seenIds.delete(first);
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          sub.inFlight.delete(sigKey);
+        });
+    } else if (type === "OK" && typeof msg[1] === "string") {
+      if (!this.publishedIds.has(msg[1])) return;
+      this.okStatus.set(msg[1], { accepted: msg[2] === true, message: String(msg[3] || "").slice(0, 256) });
+      if (this.okStatus.size > 256) {
+        const first = this.okStatus.keys().next().value;
+        this.okStatus.delete(first);
+      }
     } else if (type === "NOTICE") {
       if (typeof this.onNotice === "function") {
         try { this.onNotice(msg[1], state.url); } catch (_) {}
       }
     }
   }
-  subscribe(pubHex, handler, { filter = null, subId = null } = {}) {
+  subscribe(pubHex, handler, { filter = null, subId = null, verifyEvent = null } = {}) {
     if (!pubHex || typeof handler !== "function") throw new Error("BAD_SUBSCRIPTION");
     const id = subId || `xmr-sub-${Math.random().toString(36).slice(2, 10)}`;
     const resolvedFilter = filter || {
@@ -257,7 +278,7 @@ export class NostrRelayClient {
       "#p": [String(pubHex)],
       limit: 50
     };
-    const sub = { subId: id, filter: resolvedFilter, handler, seenIds: new Set() };
+    const sub = { subId: id, filter: resolvedFilter, handler, verifyEvent, seenIds: new Set(), inFlight: new Set() };
     this.subscriptions.set(id, sub);
     for (const state of this.states.values()) {
       if (state.open) this._sendRaw(state, ["REQ", id, resolvedFilter]);
@@ -291,6 +312,11 @@ export class NostrRelayClient {
     if (!event || !event.id || !event.sig || !event.pubkey) {
       throw new Error("NOSTR_EVENT_MUST_BE_SIGNED");
     }
+    this.publishedIds.add(event.id);
+    if (this.publishedIds.size > 512) {
+      const first = this.publishedIds.values().next().value;
+      this.publishedIds.delete(first);
+    }
     const states = [...this.states.values()];
     const results = await Promise.all(
       states.map(async (state) => {
@@ -303,13 +329,13 @@ export class NostrRelayClient {
     if (count === 0) throw new Error("NOSTR_PUBLISH_FAILED");
     return { relaysSent: count, relaysTotal: states.length };
   }
-  async queryOnce({ filter, timeoutMs = 3500 }) {
+  async queryOnce({ filter, timeoutMs = 3500, verifyEvent = null }) {
     const events = new Map();
     const subId = `xmr-query-${Math.random().toString(36).slice(2, 10)}`;
     const unsub = this.subscribe(
       "query",
       (ev) => { if (ev && ev.id) events.set(ev.id, ev); },
-      { filter, subId }
+      { filter, subId, verifyEvent }
     );
     await new Promise((resolve) => {
       const timer = setTimeout(resolve, timeoutMs);
@@ -329,5 +355,7 @@ export class NostrRelayClient {
       state.open = false;
     }
     this.subscriptions.clear();
+    this.okStatus.clear();
+    this.publishedIds.clear();
   }
 }

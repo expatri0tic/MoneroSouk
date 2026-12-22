@@ -180,6 +180,16 @@ export function mergeOfferBook(events, limit = 50) {
     .sort((a, b) => b.createdAt - a.createdAt || String(a.offerId).localeCompare(String(b.offerId)))
     .slice(0, Math.min(Math.max(1, Number(limit || 50)), 50));
 }
+export async function mergeVerifiedOfferBook(events, { verifyEvent, limit = 50 } = {}) {
+  if (typeof verifyEvent !== "function") throw new Error("VERIFY_EVENT_REQUIRED");
+  const verified = [];
+  for (const ev of events || []) {
+    if (!ev || typeof ev.id !== "string") continue;
+    if (!(await verifyEvent(ev))) continue;
+    verified.push(ev);
+  }
+  return mergeOfferBook(verified, limit);
+}
 export function buildTradeRoomFilter({ ephemeralRoomPubHex }) {
   return {
     kinds: [KIND_TRADE_INTENT, KIND_MAKER_ACCEPT, 1059],
@@ -229,7 +239,7 @@ export function createZeroMetadataWakeupPing(offerId) {
     body: `New trade request (${offerId})`
   };
 }
-export async function fetchOffersOnceLowData({ relays = DEFAULT_RELAYS, filter, timeoutMs = 3500 }) {
+export async function fetchOffersOnceLowData({ relays = DEFAULT_RELAYS, filter, timeoutMs = 3500, verifyEvent = null }) {
   if (typeof globalThis.WebSocket === "undefined") return [];
   const subId = "xmr-" + Math.random().toString(36).slice(2, 8);
   const eventsById = new Map();
@@ -250,9 +260,12 @@ export async function fetchOffersOnceLowData({ relays = DEFAULT_RELAYS, filter, 
           ws.onopen = () => ws.send(JSON.stringify(["REQ", subId, filter]));
           ws.onmessage = (ev) => {
             try {
-              const msg = JSON.parse(ev.data);
+              const raw = String(ev.data || "");
+              if (raw.length > 262144) return;
+              const msg = JSON.parse(raw);
               if (msg[0] === "EVENT" && msg[2] && msg[2].id) {
-                eventsById.set(msg[2].id, msg[2]);
+                const k = `${msg[2].id}:${msg[2].sig || ""}`;
+                eventsById.set(k, msg[2]);
               } else if (msg[0] === "EOSE") {
                 clearTimeout(timer);
                 ws.send(JSON.stringify(["CLOSE", subId]));
@@ -269,5 +282,16 @@ export async function fetchOffersOnceLowData({ relays = DEFAULT_RELAYS, filter, 
       })
   );
   await Promise.all(perRelay);
-  return [...eventsById.values()];
+  const all = [...eventsById.values()];
+  if (typeof verifyEvent !== "function") return all;
+  const out = [];
+  const seen = new Set();
+  for (const ev of all) {
+    if (seen.has(ev.id)) continue;
+    if (await verifyEvent(ev)) {
+      seen.add(ev.id);
+      out.push(ev);
+    }
+  }
+  return out;
 }

@@ -46,6 +46,7 @@ import {
   parseOfferEvent,
   parseArbiterProfileEvent,
   mergeOfferBook,
+  mergeVerifiedOfferBook,
   MakerOfferLockCoordinator,
   createZeroMetadataWakeupPing,
   filterVouchedArbiters,
@@ -1817,13 +1818,14 @@ test("28: clearnet single-primary broadcast happy path and failover without get_
   const txid = "cd".repeat(32);
   const txHex = "deadbeef".repeat(8);
   const primary = CLEARNET_NODE_SETS.lookup[0];
+  const secondary = CLEARNET_NODE_SETS.lookup[1];
   const backup = CLEARNET_NODE_SETS.broadcast[0];
 
   const happySeen = [];
   const happyFetch = async (url, init) => {
     happySeen.push({ url, init });
     if (url === `${primary.url}/send_raw_transaction`) return jsonResponse({ status: "OK" });
-    if (url === `${primary.url}/get_transactions`) {
+    if (url === `${primary.url}/get_transactions` || url === `${secondary.url}/get_transactions`) {
       return jsonResponse({ txs: [{ tx_hash: txid, in_pool: true, block_height: 0 }], missed_tx: [] });
     }
     throw new Error(`unexpected happy fetch ${url}`);
@@ -1841,9 +1843,27 @@ test("28: clearnet single-primary broadcast happy path and failover without get_
   assert.equal(happy.primaryNode, primary.url);
   assert.equal(happy.failover, undefined);
   assert.equal(happy.verified.inPool, true);
-  assert.equal(happySeen.length, 2);
+  assert.equal(happy.verified.confirmedBy, 2, "clearnet broadcast verified across 2 distinct lookup nodes");
+  assert.equal(happySeen.length, 3);
   assert.equal(happySeen.some((x) => x.url.endsWith("/get_outs")), false);
   assert.equal(happySeen.some((x) => CLEARNET_NODE_SETS.broadcast.some((b) => x.url.startsWith(b.url))), false, "zero Set B requests on happy path");
+
+  // Single lying primary node must fail closed when secondary lookup node disagrees.
+  await assert.rejects(() => broadcastSignedTx({
+    txHex,
+    txid,
+    broadcastNodes: [backup],
+    verifyNodes: CLEARNET_NODE_SETS.lookup,
+    primaryNode: primary,
+    isOnion: false,
+    fetchImpl: async (url) => {
+      if (url.endsWith("/send_raw_transaction")) return jsonResponse({ status: "OK" });
+      if (url === `${primary.url}/get_transactions`) {
+        return jsonResponse({ txs: [{ tx_hash: txid, in_pool: true, block_height: 0 }], missed_tx: [] });
+      }
+      return jsonResponse({ txs: [], missed_tx: [txid] });
+    }
+  }), /TX_MISSED_BY_NODE/);
 
   const failSeen = [];
   let primarySendAttempts = 0;
@@ -1854,7 +1874,7 @@ test("28: clearnet single-primary broadcast happy path and failover without get_
       return jsonResponse({ status: "BUSY" });
     }
     if (url === `${backup.url}/send_raw_transaction`) return jsonResponse({ status: "OK" });
-    if (url === `${primary.url}/get_transactions`) {
+    if (url === `${primary.url}/get_transactions` || url === `${secondary.url}/get_transactions`) {
       return jsonResponse({ txs: [{ tx_hash: txid, in_pool: true, block_height: 0 }], missed_tx: [] });
     }
     throw new Error(`unexpected failover fetch ${url}`);
@@ -2490,4 +2510,101 @@ test("37: beta.5 integrity pins, .gitattributes, placeholder-only address, oracl
   assert.equal(portalSrc.includes("export async function dispatchApplication"), false);
   assert.ok(portalSrc.includes('"arbiter_approved", "Approved"'));
   assert.ok(portalSrc.includes("https://github.com/expatri0tic/MoneroSouk/issues/new"));
+});
+
+test("38: beta.6 audit fixes (NIP-46 secret, handshake binding, pipe attempt, seenIds poison, long nonce, NIP-44 cap, verified offers)", async () => {
+  const wasm = fs.readFileSync(path.join(ROOT, "client", "monero_2of3.wasm"));
+  const { instance } = await WebAssembly.instantiate(wasm, {});
+  const abi = createSignerAbi(instance.exports);
+  const signer = async (op, payload) => abi.call(op, payload);
+
+  // 1) NIP-46 rejects connect/ack without matching pairing secret (Audit #1)
+  let pairHandler = null;
+  const mockRelay = {
+    subscribe(_pub, handler) { pairHandler = handler; return () => {}; },
+    async publish() { return { relaysSent: 1, relaysTotal: 1 }; }
+  };
+  const pair = await startNip46Pairing({ signer, relays: ["wss://relay.example"], relayClient: mockRelay, timeoutMs: 250 });
+  const attackerSk = "44".repeat(32);
+  const attackerPub = (await signer("SECP_XONLY_PUB", { skHex: attackerSk })).pubHex;
+  const attCk = await conversationKeyFromSigner({ skHex: attackerSk, peerPubHex: pair.clientPubHex, signer });
+  for (const bogus of [{ id: "1", method: "connect", params: [] }, { id: "2", result: "ack" }]) {
+    await pairHandler({
+      kind: 24133,
+      pubkey: attackerPub,
+      tags: [["p", pair.clientPubHex]],
+      content: await nip44Encrypt(JSON.stringify(bogus), attCk)
+    });
+  }
+  await assert.rejects(() => pair.signerPromise, /NIP46_CONNECT_TIMEOUT/);
+
+  // 2) NIP-44 pre-decode oversize cap (Audit #18)
+  await assert.rejects(() => nip44Decrypt("A".repeat(200000), new Uint8Array(32).fill(1)), /NIP44_BAD_PAYLOAD_LENGTH/);
+
+  // 3) tx_extra_nonce >= 128 bytes varint length scans cleanly (Audit #17)
+  const spendScalar = new Uint8Array(32).fill(5);
+  const viewScalar = new Uint8Array(32).fill(6);
+  const txPub = ed25519ScalarToPoint(new Uint8Array(32).fill(12));
+  const spendPub = ed25519ScalarToPoint(spendScalar);
+  const deriv = ed25519PointScalarMul(ed25519PointScalarMul(txPub, viewScalar), Uint8Array.from([8, ...new Uint8Array(31)]));
+  const hs = ed25519ScalarReduce(keccak256(Uint8Array.from([...deriv, ...encodeVarint(0)])));
+  const outKey = ed25519PointAdd(ed25519ScalarToPoint(hs), spendPub);
+  const longNonceExtra = [0x02, 0x82, 0x01, ...new Array(130).fill(0xab), 0x01, ...txPub];
+  const scanned = scanTransactionOutputs({
+    tx: { extra: longNonceExtra, vout: [{ target: { tagged_key: { key: bytesToHex(outKey), view_tag: "00" } } }] },
+    viewScalarHex: bytesToHex(viewScalar),
+    spendPubHex: bytesToHex(spendPub)
+  });
+  assert.equal(scanned.matches.length, 1);
+
+  // 4) TradeRoomCeremony rejects pipe-injected attempt and bounds received map (Audit #6, #16)
+  const room = new TradeRoomCeremony({ tradeId: "TRD-PIPE", role: 1, signer, transport: { subscribe: () => () => {} } });
+  room._put("TX_PROPOSAL", 2, { attempt: "deadbeefdeadbeef" }, "X|1");
+  assert.equal(room.received.size, 0);
+  for (let i = 0; i < 80; i++) {
+    room._put("TX_PROPOSAL", 2, { ok: i }, i.toString(16).padStart(16, "0"));
+  }
+  assert.equal(room.received.size, 64);
+
+  // 5) NostrRelayClient does not poison seenIds on forged event and ignores unsolicited OK (Audit #8, #15)
+  let delivered = [];
+  const fakeWsInstances = [];
+  class FakeWs {
+    constructor(url) { this.url = url; this.readyState = 1; fakeWsInstances.push(this); }
+    send() {}
+    close() {}
+  }
+  const rc = new NostrRelayClient({ relays: ["wss://relay.example"], WebSocketImpl: FakeWs });
+  const legitSk = "55".repeat(32);
+  const legitEv = await signNostrEvent({ event: { kind: 30078, tags: [], content: "ok" }, skHex: legitSk, signer });
+  const forgedEv = { ...legitEv, sig: "00".repeat(64) };
+  rc.subscribe("sub", (ev) => { delivered.push(ev); }, {
+    subId: "s1",
+    verifyEvent: (ev) => verifyNostrEvent(ev, signer)
+  });
+  rc._onMessage(rc.states.get("wss://relay.example"), JSON.stringify(["EVENT", "s1", forgedEv]));
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(delivered.length, 0);
+  rc._onMessage(rc.states.get("wss://relay.example"), JSON.stringify(["EVENT", "s1", legitEv]));
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(delivered.length, 1);
+  rc._onMessage(rc.states.get("wss://relay.example"), JSON.stringify(["OK", "unsolicited-id", true, ""]));
+  assert.equal(rc.okStatus.size, 0);
+  rc.close();
+
+  // 6) mergeVerifiedOfferBook drops forged offers and keeps signed ones (Audit #14)
+  const goodOffer = await signNostrEvent({
+    event: buildOfferEventTemplate({ offerId: "o1", side: "SELL", currency: "USD", rail: "Zelle", amountMin: "0.1", amountMax: "1", arbiterPubHex: OWNER_PUBKEY }),
+    skHex: legitSk,
+    signer
+  });
+  const badOffer = { ...goodOffer, id: "ff".repeat(32), sig: "00".repeat(64) };
+  const merged = await mergeVerifiedOfferBook([badOffer, goodOffer], { verifyEvent: (ev) => verifyNostrEvent(ev, signer) });
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0].offerId, "o1");
+
+  // 7) Anti-framing _headers file present (Audit #10)
+  const hdrs = fs.readFileSync(path.join(ROOT, "client", "_headers"), "utf8");
+  assert.match(hdrs, /X-Frame-Options:\s*DENY/);
+  assert.match(hdrs, /frame-ancestors\s+'none'/);
 });

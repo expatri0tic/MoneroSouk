@@ -18,6 +18,7 @@ import {
   buildLowDataOfferFilter,
   fetchOffersOnceLowData,
   mergeOfferBook,
+  mergeVerifiedOfferBook,
   deriveTwoKeyIdentitySplit,
   parseArbiterProfileEvent,
   filterVouchedArbiters,
@@ -1038,8 +1039,8 @@ $("btn-refresh-offers").onclick = async () => {
     const relays = relayList();
     const filter = buildLowDataOfferFilter({ currency: activeTakeCurrency(), limit: 50 });
     $("offer-list").textContent = `Querying ${relays.length} relay(s), limit ${filter.limit}, closes on EOSE...`;
-    const events = await fetchOffersOnceLowData({ relays, filter });
-    const offers = mergeOfferBook(events, 50);
+    const events = await fetchOffersOnceLowData({ relays, filter, verifyEvent: verifyNostrEvent });
+    const offers = await mergeVerifiedOfferBook(events, { verifyEvent: verifyNostrEvent, limit: 50 });
     renderOfferBook(offers);
   } catch (err) {
     $("offer-list").textContent = `Offer fetch failed: ${String(err && err.message ? err.message : err)}`;
@@ -1069,9 +1070,17 @@ async function loadArbiterDirectory() {
       verifyEvent: verifyNostrEvent,
       minListCreatedAt
     });
+    const maxAllowedTs = Math.floor(Date.now() / 1000) + 600;
     let maxListTs = minListCreatedAt;
     for (const ev of vouchEvents) {
-      if (ev && ev.kind === 30008 && Number(ev.created_at || 0) > maxListTs && (await verifyNostrEvent(ev))) {
+      if (
+        ev &&
+        ev.kind === 30008 &&
+        String(ev.pubkey || "").toLowerCase() === BOOTSTRAP_OWNER_PUBKEY &&
+        Number(ev.created_at || 0) <= maxAllowedTs &&
+        Number(ev.created_at || 0) > maxListTs &&
+        (await verifyNostrEvent(ev))
+      ) {
         maxListTs = Number(ev.created_at);
       }
     }

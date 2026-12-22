@@ -49,10 +49,9 @@ export function extractTxPublicKeys(extra) {
       continue;
     }
     if (tag === 0x02) {
-      if (i >= bytes.length) throw new Error("TX_EXTRA_TRUNCATED_NONCE");
-      const len = bytes[i++];
-      if (i + len > bytes.length) throw new Error("TX_EXTRA_TRUNCATED_NONCE");
-      i += len;
+      const { val: len, next } = readVarint(bytes, i);
+      if (len > 255 || next + len > bytes.length) throw new Error("TX_EXTRA_TRUNCATED_NONCE");
+      i = next + len;
       continue;
     }
     if (tag === 0x03 || tag === 0xDE) {
