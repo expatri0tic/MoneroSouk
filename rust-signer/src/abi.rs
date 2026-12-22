@@ -51,13 +51,16 @@ use monero_wallet::send::{
 use monero_wallet::OutputWithDecoys;
 
 use crate::{
-  commit_poly, ctx_msg, eval_poly, make_pok, p, scalar_bytes, shared_view_scalar, verify_id_sig,
-  verify_pok, verify_share, IdSig, IdentityKey, Pok,
+  commit_poly, ctx_msg, eval_poly, make_pok, p, scalar_bytes, verify_id_sig,
+  verify_pok, verify_share, IdSig, IdentityKey, Pok, ARBITER, PROTOCOL_FEE_BPS,
 };
 use crate::crypto;
 use crate::live_input;
 
 pub const ABI_VERSION: u32 = 6;
+pub const MAINNET_FEE_ADDRESS: &str =
+  "85EV6M5kTmkBpaSctZuGVcZ429VcJvgvAYsMaVchp4PLZTSxPF8VXir1QjcuwPWp8Y74vVtQH9h4bLQUWef2dQJsCXxLM4f";
+pub const MAX_MINER_FEE_PICONERO: u64 = 5_000_000_000;
 
 pub const E_ARGS: i32 = -1;
 pub const E_FORMAT: i32 = -2;
@@ -113,6 +116,7 @@ struct DkgParty {
   t: u16,
   n: u16,
   coeffs: Vec<DScalar>,
+  view_share: DScalar,
   identity: DScalar,
 }
 
@@ -143,9 +147,18 @@ struct R1 {
   commits: Vec<DPoint>,
   pok_r: DPoint,
   pok_z: DScalar,
+  view_commit: DPoint,
   id_pub: DPoint,
   sig_r: DPoint,
   sig_s: DScalar,
+}
+
+fn canonical_dscalar(bytes: &[u8]) -> Result<DScalar, i32> {
+  let s = dscalar(bytes)?;
+  if scalar_bytes(&s)[..] != bytes[..] {
+    return Err(E_FORMAT);
+  }
+  Ok(s)
 }
 
 fn parse_r1_all(buf: &[u8], expect_n: u16, expect_t: u16) -> Result<Vec<R1>, i32> {
@@ -171,11 +184,12 @@ fn parse_r1_all(buf: &[u8], expect_n: u16, expect_t: u16) -> Result<Vec<R1>, i32
       commits.push(dpoint(take(buf, &mut off, 32)?)?);
     }
     let pok_r = dpoint(take(buf, &mut off, 32)?)?;
-    let pok_z = dscalar(take(buf, &mut off, 32)?)?;
+    let pok_z = canonical_dscalar(take(buf, &mut off, 32)?)?;
+    let view_commit = dpoint(take(buf, &mut off, 32)?)?;
     let id_pub = dpoint(take(buf, &mut off, 32)?)?;
     let sig_r = dpoint(take(buf, &mut off, 32)?)?;
-    let sig_s = dscalar(take(buf, &mut off, 32)?)?;
-    out.push(R1 { n: pn, t: pt, index: pi, commits, pok_r, pok_z, id_pub, sig_r, sig_s });
+    let sig_s = canonical_dscalar(take(buf, &mut off, 32)?)?;
+    out.push(R1 { n: pn, t: pt, index: pi, commits, pok_r, pok_z, view_commit, id_pub, sig_r, sig_s });
   }
   if off != buf.len() {
     return Err(E_FORMAT);
@@ -197,6 +211,7 @@ fn r1_message(r1: &R1) -> Vec<u8> {
       &cbytes,
       &r1.pok_r.compress().to_bytes(),
       &scalar_bytes(&r1.pok_z),
+      &r1.view_commit.compress().to_bytes(),
     ],
   )
 }
@@ -207,6 +222,9 @@ fn check_r1(r1: &R1, pins: &[u8]) -> Result<(), i32> {
   }
   let pin_off = (r1.index as usize - 1) * 32;
   if pins[pin_off .. pin_off + 32] != r1.id_pub.compress().to_bytes()[..] {
+    return Err(E_CRYPTO);
+  }
+  if DPoint(r1.view_commit.0.mul_by_cofactor()) == DPoint::identity() {
     return Err(E_CRYPTO);
   }
   if !verify_pok(r1.index, &r1.commits[0], &Pok { r: r1.pok_r, z: r1.pok_z }) {
@@ -226,7 +244,7 @@ pub fn dkg_id_pub(id_priv: &[u8]) -> Result<Vec<u8>, i32> {
   Ok((DPoint::generator() * s).compress().to_bytes().to_vec())
 }
 
-/// Round 1: our polynomial commitments, Schnorr PoK and identity signature.
+/// Round 1: polynomial commitments, Schnorr PoK, view-share commitment, and identity signature.
 /// Returns `u32 handle | packet`.
 pub fn dkg_r1(index: u16, t: u16, n: u16, seed: &[u8], id_priv: &[u8]) -> Result<Vec<u8>, i32> {
   if t == 0 || t > n || n > 63 || index == 0 || index > n {
@@ -235,10 +253,15 @@ pub fn dkg_r1(index: u16, t: u16, n: u16, seed: &[u8], id_priv: &[u8]) -> Result
   let mut rng = seed_rng(seed)?;
   let identity = dscalar(id_priv)?;
   let coeffs: Vec<DScalar> = (0 .. t).map(|_| DScalar::random(&mut rng)).collect();
+  let mut view_share = DScalar::random(&mut rng);
+  while view_share == DScalar::ZERO {
+    view_share = DScalar::random(&mut rng);
+  }
+  let view_commit = DPoint::generator() * view_share;
   let commits = commit_poly(&coeffs);
   let pok = make_pok(&mut rng, index, coeffs[0]);
 
-  let mut packet: Vec<u8> = Vec::with_capacity(6 + 32 * (t as usize + 5));
+  let mut packet: Vec<u8> = Vec::with_capacity(6 + 32 * (t as usize + 6));
   packet.extend_from_slice(&n.to_le_bytes());
   packet.extend_from_slice(&t.to_le_bytes());
   packet.extend_from_slice(&index.to_le_bytes());
@@ -247,6 +270,7 @@ pub fn dkg_r1(index: u16, t: u16, n: u16, seed: &[u8], id_priv: &[u8]) -> Result
   }
   packet.extend_from_slice(&pok.r.compress().to_bytes());
   packet.extend_from_slice(&scalar_bytes(&pok.z));
+  packet.extend_from_slice(&view_commit.compress().to_bytes());
   let id_pub = DPoint::generator() * identity;
   packet.extend_from_slice(&id_pub.compress().to_bytes());
 
@@ -259,13 +283,14 @@ pub fn dkg_r1(index: u16, t: u16, n: u16, seed: &[u8], id_priv: &[u8]) -> Result
       &commits.iter().flat_map(|c| c.compress().to_bytes()).collect::<Vec<u8>>(),
       &pok.r.compress().to_bytes(),
       &scalar_bytes(&pok.z),
+      &view_commit.compress().to_bytes(),
     ],
   );
   let sig = IdentityKey(identity).sign(&mut rng, &msg);
   packet.extend_from_slice(&sig.r.compress().to_bytes());
   packet.extend_from_slice(&scalar_bytes(&sig.s));
 
-  let handle = dkg_store(DkgParty { index, t, n, coeffs, identity });
+  let handle = dkg_store(DkgParty { index, t, n, coeffs, view_share, identity });
 
   let mut out = Vec::with_capacity(4 + packet.len());
   out.extend_from_slice(&handle.to_le_bytes());
@@ -273,8 +298,8 @@ pub fn dkg_r1(index: u16, t: u16, n: u16, seed: &[u8], id_priv: &[u8]) -> Result
   Ok(out)
 }
 
-/// Round 2: verify every R1 packet against the pinned identities and emit one
-/// signed share per other participant.
+/// Round 2: verify every R1 packet against pinned identities and emit one
+/// signed (spend_share, view_share) packet (132 B) per other participant.
 pub fn dkg_r2(handle: u32, seed: &[u8], r1: &[u8], pins: &[u8]) -> Result<Vec<u8>, i32> {
   let party = dkg_take(handle).ok_or(E_SESSION)?;
   let res = (|| -> Result<Vec<u8>, i32> {
@@ -283,22 +308,30 @@ pub fn dkg_r2(handle: u32, seed: &[u8], r1: &[u8], pins: &[u8]) -> Result<Vec<u8
     for pkt in &parsed {
       check_r1(pkt, pins)?;
     }
+    if (DPoint::generator() * party.view_share)
+      != parsed.iter().find(|p| p.index == party.index).ok_or(E_FORMAT)?.view_commit
+    {
+      return Err(E_CRYPTO);
+    }
     let id = IdentityKey(party.identity);
-    let mut out = Vec::with_capacity((party.n as usize - 1) * 100);
+    let view_bytes = scalar_bytes(&party.view_share);
+    let mut out = Vec::with_capacity((party.n as usize - 1) * 132);
     for j in 1 ..= party.n {
       if j == party.index {
         continue;
       }
       let x = DScalar::from(j as u64);
       let share = eval_poly(&party.coeffs, x);
+      let share_bytes = scalar_bytes(&share);
       let msg = ctx_msg(
         b"xmr-counter-r2",
-        &[&party.index.to_le_bytes(), &j.to_le_bytes(), &scalar_bytes(&share)],
+        &[&party.index.to_le_bytes(), &j.to_le_bytes(), &share_bytes, &view_bytes],
       );
       let sig = id.sign(&mut rng, &msg);
       out.extend_from_slice(&party.index.to_le_bytes());
       out.extend_from_slice(&j.to_le_bytes());
-      out.extend_from_slice(&scalar_bytes(&share));
+      out.extend_from_slice(&share_bytes);
+      out.extend_from_slice(&view_bytes);
       out.extend_from_slice(&sig.r.compress().to_bytes());
       out.extend_from_slice(&scalar_bytes(&sig.s));
     }
@@ -308,8 +341,8 @@ pub fn dkg_r2(handle: u32, seed: &[u8], r1: &[u8], pins: &[u8]) -> Result<Vec<u8
   res
 }
 
-/// Finalize: verify every R2 share and derive this participant's `ThresholdKeys`.
-/// Returns `group_pub 32 | ThresholdKeys serialized`.
+/// Finalize: verify every R2 spend share + R1-committed secret view share, and
+/// derive `(group_pub 32 | secret_view_scalar 32 | ThresholdKeys serialized)`.
 pub fn dkg_finalize(handle: u32, r1: &[u8], pins: &[u8], r2: &[u8]) -> Result<Vec<u8>, i32> {
   let party = dkg_take(handle).ok_or(E_SESSION)?;
   let n = party.n as usize;
@@ -324,14 +357,13 @@ pub fn dkg_finalize(handle: u32, r1: &[u8], pins: &[u8], r2: &[u8]) -> Result<Ve
 
   let mut off = 0usize;
   let mut received: HashMap<u16, DScalar> = HashMap::new();
+  let mut received_views: HashMap<u16, DScalar> = HashMap::new();
   while off < r2.len() {
     let head = take(r2, &mut off, 4)?;
     let from = u16_at(&head[0 .. 2]);
     let to = u16_at(&head[2 .. 4]);
     if to != party.index {
-      // A relayed R2 packet addressed to another participant: ignore it, but
-      // still consume its fixed 96-byte body so framing stays aligned.
-      let _ = take(r2, &mut off, 96)?;
+      let _ = take(r2, &mut off, 128)?;
       continue;
     }
     if from == 0 || from > party.n || from == party.index {
@@ -340,9 +372,13 @@ pub fn dkg_finalize(handle: u32, r1: &[u8], pins: &[u8], r2: &[u8]) -> Result<Ve
     if received.contains_key(&from) {
       return Err(E_FORMAT);
     }
-    let share = dscalar(take(r2, &mut off, 32)?)?;
+    let share = canonical_dscalar(take(r2, &mut off, 32)?)?;
+    let peer_view = canonical_dscalar(take(r2, &mut off, 32)?)?;
+    if peer_view == DScalar::ZERO {
+      return Err(E_CRYPTO);
+    }
     let sig_r = dpoint(take(r2, &mut off, 32)?)?;
-    let sig_s = dscalar(take(r2, &mut off, 32)?)?;
+    let sig_s = canonical_dscalar(take(r2, &mut off, 32)?)?;
 
     let pin_off = (from as usize - 1) * 32;
     let sender = by_index[from as usize].ok_or(E_FORMAT)?;
@@ -351,9 +387,17 @@ pub fn dkg_finalize(handle: u32, r1: &[u8], pins: &[u8], r2: &[u8]) -> Result<Ve
     }
     let msg = ctx_msg(
       b"xmr-counter-r2",
-      &[&from.to_le_bytes(), &party.index.to_le_bytes(), &scalar_bytes(&share)],
+      &[
+        &from.to_le_bytes(),
+        &party.index.to_le_bytes(),
+        &scalar_bytes(&share),
+        &scalar_bytes(&peer_view),
+      ],
     );
     if !verify_id_sig(&sender.id_pub, &msg, &IdSig { r: sig_r, s: sig_s }) {
+      return Err(E_CRYPTO);
+    }
+    if (DPoint::generator() * peer_view) != sender.view_commit {
       return Err(E_CRYPTO);
     }
     let x = DScalar::from(party.index as u64);
@@ -361,9 +405,28 @@ pub fn dkg_finalize(handle: u32, r1: &[u8], pins: &[u8], r2: &[u8]) -> Result<Ve
       return Err(E_CRYPTO);
     }
     received.insert(from, share);
+    received_views.insert(from, peer_view);
   }
   if received.len() != n - 1 {
     return Err(E_FORMAT);
+  }
+  let self_r1 = by_index[party.index as usize].ok_or(E_FORMAT)?;
+  if (DPoint::generator() * party.view_share) != self_r1.view_commit {
+    return Err(E_CRYPTO);
+  }
+
+  let mut total_view = party.view_share;
+  for pv in received_views.values() {
+    total_view += *pv;
+  }
+  if total_view == DScalar::ZERO {
+    return Err(E_CRYPTO);
+  }
+  let expected_view_pub = parsed
+    .iter()
+    .fold(DPoint::identity(), |acc, pkt| acc + pkt.view_commit);
+  if (DPoint::generator() * total_view) != expected_view_pub {
+    return Err(E_CRYPTO);
   }
 
   let mut vshares: HashMap<Participant, DPoint> = HashMap::new();
@@ -391,8 +454,9 @@ pub fn dkg_finalize(handle: u32, r1: &[u8], pins: &[u8], r2: &[u8]) -> Result<Ve
     ThresholdKeys::new(params, Interpolation::Lagrange, Zeroizing::new(secret), vshares)
     .map_err(|_| E_CRYPTO)?;
 
-  let mut out = Vec::with_capacity(32 + 256);
+  let mut out = Vec::with_capacity(64 + 256);
   out.extend_from_slice(&keys.group_key().compress().to_bytes());
+  out.extend_from_slice(&scalar_bytes(&total_view));
   out.extend_from_slice(&keys.serialize());
   Ok(out)
 }
@@ -422,12 +486,7 @@ pub fn test_ring(group_pub: &[u8], seed: u64) -> Result<Vec<u8>, i32> {
   Ok(out)
 }
 
-/// Shared view scalar from the group spend public key.
-pub fn view_scalar(group_pub: &[u8]) -> Result<Vec<u8>, i32> {
-  let g = dpoint(group_pub)?;
-  let v: [u8; 32] = <[u8; 32]>::from(shared_view_scalar(&g));
-  Ok(v.to_vec())
-}
+
 
 // ---------------------------------------------------------------------------
 // Address encoding + transaction building
@@ -703,9 +762,19 @@ fn net_id(network: Network) -> u32 {
   }
 }
 
-/// Recompute the lock digest from a serialized `SignableTransaction`.
-/// `ev` is the matching decoded tx (used only for `necessary_fee()`).
-fn tx_lock_digest_from_txblob(txblob: &[u8], ev: &SignableTransaction) -> Result<[u8; 32], i32> {
+/// Inspect a serialized `SignableTransaction`, verify every output, change address,
+/// miner fee ceiling, and mainnet fee policy against the co-signer's expected terms,
+/// and return `(txLockDigest, fee_is_protocol)`.
+#[allow(clippy::too_many_arguments)]
+fn verify_txblob_against_expectations(
+  txblob: &[u8],
+  ev: &SignableTransaction,
+  expected_recipient: &[u8],
+  expected_fee_addr: &[u8],
+  expected_change_addr: &[u8],
+  expected_fee_bps: u32,
+  min_principal: u64,
+) -> Result<([u8; 32], bool), i32> {
   use monero_wallet::io::{read_byte, read_bytes, read_u64, read_vec, VarInt};
   let mut cur = txblob;
   let rct = read_byte(&mut cur).map_err(|_| E_FORMAT)?;
@@ -724,23 +793,17 @@ fn tx_lock_digest_from_txblob(txblob: &[u8], ev: &SignableTransaction) -> Result
     inputs.push(OutputWithDecoys::read(&mut cur).map_err(|_| E_FORMAT)?);
   }
   let n_pay: u64 = VarInt::read(&mut cur).map_err(|_| E_FORMAT)?;
-  if n_pay < 2 || n_pay > 16 {
-    return Err(E_FORMAT);
+  if !(2 ..= 3).contains(&n_pay) {
+    return Err(E_CRYPTO);
   }
   let mut pays: Vec<(MoneroAddress, u64)> = Vec::new();
   let mut change_addr: Option<MoneroAddress> = None;
   for _ in 0 .. n_pay {
     let kind = read_byte(&mut cur).map_err(|_| E_FORMAT)?;
-    let addr_bytes = match kind {
-      0 => read_vec(|r| read_byte(r), Some(256), &mut cur).map_err(|_| E_FORMAT)?,
-      1 => read_vec(|r| read_byte(r), Some(256), &mut cur).map_err(|_| E_FORMAT)?,
-      2 | 3 => {
-        let _spend: [u8; 32] = read_bytes(&mut cur).map_err(|_| E_FORMAT)?;
-        let _view: [u8; 32] = read_bytes(&mut cur).map_err(|_| E_FORMAT)?;
-        read_vec(|r| read_byte(r), Some(256), &mut cur).map_err(|_| E_FORMAT)?
-      }
-      _ => return Err(E_FORMAT),
-    };
+    if kind > 1 {
+      return Err(E_CRYPTO);
+    }
+    let addr_bytes = read_vec(|r| read_byte(r), Some(256), &mut cur).map_err(|_| E_FORMAT)?;
     let s = std::str::from_utf8(&addr_bytes).map_err(|_| E_FORMAT)?;
     let addr = MoneroAddress::from_str_with_unchecked_network(s).map_err(|_| E_FORMAT)?;
     if kind == 0 {
@@ -753,66 +816,106 @@ fn tx_lock_digest_from_txblob(txblob: &[u8], ev: &SignableTransaction) -> Result
       change_addr = Some(addr);
     }
   }
-  // Skip arbitrary data.
   let n_data: u64 = VarInt::read(&mut cur).map_err(|_| E_FORMAT)?;
-  if n_data > 256 {
-    return Err(E_FORMAT);
+  if n_data != 0 {
+    return Err(E_CRYPTO);
   }
-  for _ in 0 .. n_data {
-    let _part = read_vec(|r| read_byte(r), Some(4096), &mut cur).map_err(|_| E_FORMAT)?;
-  }
-  // FeeRate: per_weight + mask (16 bytes); parsing not needed for the digest.
   if cur.len() != 16 {
     return Err(E_FORMAT);
+  }
+  let change_parsed = change_addr.ok_or(E_CRYPTO)?;
+  let net = change_parsed.network();
+  #[cfg(target_arch = "wasm32")]
+  if net != Network::Mainnet {
+    return Err(E_CRYPTO);
+  }
+  if net == Network::Mainnet && rct != 6 {
+    return Err(E_CRYPTO);
+  }
+  for (addr, _) in &pays {
+    if addr.network() != net {
+      return Err(E_CRYPTO);
+    }
+  }
+  let miner_fee = ev.necessary_fee();
+  if miner_fee == 0 || miner_fee > MAX_MINER_FEE_PICONERO {
+    return Err(E_CRYPTO);
   }
   let principal: u64 = inputs
     .iter()
     .map(|i| i.commitment().amount)
     .try_fold(0u64, |a, b| a.checked_add(b))
     .ok_or(E_FORMAT)?;
-  if pays.is_empty() || pays.len() > 2 {
-    return Err(E_FORMAT);
-  }
-  // Non-change payments: recipient is the larger, tip (if any) is the smaller.
-  pays.sort_by(|a, b| b.1.cmp(&a.1));
-  let (recipient, recipient_amt) = &pays[0];
-  let tip_amt = if pays.len() == 2 { pays[1].1 } else { 0 };
-  let tip_addr = if pays.len() == 2 { pays[1].0.to_string() } else { String::new() };
-  let tip_bps = effective_tip_bps(principal, tip_amt);
-  // MS-01: enforce exact amount conservation and same network across all outputs.
-  if tip_bps > 250 {
+  if principal == 0 || principal < min_principal {
     return Err(E_CRYPTO);
   }
-  let expected_recipient_amt = principal
-    .checked_sub(tip_amt)
-    .and_then(|v| v.checked_sub(ev.necessary_fee()))
-    .ok_or(E_CRYPTO)?;
-  if *recipient_amt != expected_recipient_amt {
+  if expected_recipient.is_empty() || expected_change_addr.is_empty() {
+    return Err(E_ARGS);
+  }
+  if expected_fee_bps > 250 {
+    return Err(E_ARGS);
+  }
+  if net == Network::Mainnet && expected_fee_bps < PROTOCOL_FEE_BPS as u32 {
     return Err(E_CRYPTO);
   }
-  if pays.len() == 2 && pays[1].0.network() != recipient.network() {
+  let want_recipient = parse_address(expected_recipient, net).map_err(|_| E_CRYPTO)?;
+  let want_change = parse_address(expected_change_addr, net).map_err(|_| E_CRYPTO)?;
+  if change_parsed != want_change {
     return Err(E_CRYPTO);
   }
-  if let Some(ch) = change_addr.as_ref() {
-    if ch.network() != recipient.network() {
+  let (tip_addr_str, tip_amt, fee_is_protocol) = if expected_fee_bps == 0 {
+    if !expected_fee_addr.is_empty() || pays.len() != 1 {
       return Err(E_CRYPTO);
     }
-  }
+    let want_rec_amt = principal.checked_sub(miner_fee).ok_or(E_CRYPTO)?;
+    if want_rec_amt == 0 || pays[0] != (want_recipient, want_rec_amt) {
+      return Err(E_CRYPTO);
+    }
+    (String::new(), 0u64, true)
+  } else {
+    if expected_fee_addr.is_empty() || pays.len() != 2 {
+      return Err(E_CRYPTO);
+    }
+    let want_fee = parse_address(expected_fee_addr, net).map_err(|_| E_CRYPTO)?;
+    let want_fee_amt = u64::try_from(
+      (u128::from(principal) * u128::from(expected_fee_bps)) / 10_000,
+    )
+    .map_err(|_| E_CRYPTO)?;
+    if want_fee_amt == 0 {
+      return Err(E_CRYPTO);
+    }
+    let want_rec_amt = principal
+      .checked_sub(want_fee_amt)
+      .and_then(|v| v.checked_sub(miner_fee))
+      .ok_or(E_CRYPTO)?;
+    if want_rec_amt == 0 {
+      return Err(E_CRYPTO);
+    }
+    let p_rec = (want_recipient, want_rec_amt);
+    let p_fee = (want_fee, want_fee_amt);
+    if !((pays[0] == p_rec && pays[1] == p_fee) || (pays[1] == p_rec && pays[0] == p_fee)) {
+      return Err(E_CRYPTO);
+    }
+    let fee_str = want_fee.to_string();
+    let is_proto = (net != Network::Mainnet) || (fee_str == MAINNET_FEE_ADDRESS);
+    (fee_str, want_fee_amt, is_proto)
+  };
+
   let input_hash = input_set_hash(&inputs);
-  let change_str = change_addr.map(|a| a.to_string()).unwrap_or_default();
-  Ok(tx_lock_digest_from_parts(
+  let digest = tx_lock_digest_from_parts(
     &input_hash,
-    &recipient.to_string(),
-    &tip_addr,
+    &want_recipient.to_string(),
+    &tip_addr_str,
     principal,
     tip_amt,
-    tip_bps,
-    ev.necessary_fee(),
-    &change_str,
+    effective_tip_bps(principal, tip_amt),
+    miner_fee,
+    &want_change.to_string(),
     &ovk,
     hf,
-    net_id(recipient.network()),
-  ))
+    net_id(net),
+  );
+  Ok((digest, fee_is_protocol))
 }
 
 /// Build a sweep transaction paying `recipient` the escrow balance minus the
@@ -838,7 +941,14 @@ pub fn build_tx(
   fee_per_weight: u64,
   fee_mask: u64,
 ) -> Result<Vec<u8>, i32> {
-  if tip_bps > 250 || ovk.len() != 32 {
+  if tip_bps > 250 || ovk.len() != 32 || change.is_empty() {
+    return Err(E_ARGS);
+  }
+  #[cfg(target_arch = "wasm32")]
+  if net != 0 {
+    return Err(E_ARGS);
+  }
+  if net == 0 && (tip_bps < PROTOCOL_FEE_BPS as u32 || tip.is_empty() || (hf != 15 && hf != 16)) {
     return Err(E_ARGS);
   }
   let network = network_of(net)?;
@@ -858,11 +968,7 @@ pub fn build_tx(
   if (tip_addr.is_some()) != (tip_bps > 0) {
     return Err(E_ARGS);
   }
-  let change_addr = if change.is_empty() {
-    None
-  } else {
-    Some(parse_address(change, network)?)
-  };
+  let change_addr = Some(parse_address(change, network)?);
   let principal: u64 = inputs
     .iter()
     .map(|i| i.commitment().amount)
@@ -872,6 +978,9 @@ pub fn build_tx(
     (u128::from(principal) * u128::from(tip_bps)) / 10_000,
   )
   .map_err(|_| E_ARGS)?;
+  if tip_bps > 0 && tip_amt == 0 {
+    return Err(E_CRYPTO);
+  }
   let ovk_arr: [u8; 32] = ovk.try_into().map_err(|_| E_ARGS)?;
   let tip_addr_str = tip_addr.as_ref().map(|a| a.to_string()).unwrap_or_default();
 
@@ -921,6 +1030,9 @@ pub fn build_tx(
     }
   }
   let tx = built.ok_or(E_CRYPTO)?;
+  if miner == 0 || miner > MAX_MINER_FEE_PICONERO {
+    return Err(E_CRYPTO);
+  }
   let (tx_key, extra_keys) = tx.transaction_keys();
   let blob = tx.serialize();
 
@@ -1197,7 +1309,11 @@ pub fn sign_complete(handle: u32, shares: &[u8]) -> Result<Vec<u8>, i32> {
 // ---------------------------------------------------------------------------
 
 enum TxParty {
-  Preprocessed(Box<TransactionSignMachine>),
+  Preprocessed {
+    machine: Box<TransactionSignMachine>,
+    is_arbiter: bool,
+    fee_is_protocol: bool,
+  },
   Signing(Box<TransactionSignatureMachine>),
 }
 
@@ -1221,16 +1337,20 @@ fn tx_restore(handle: u32, state: TxParty) {
   }
 }
 
-/// Preprocess from a serialized `SignableTransaction` (the output of
-/// `xmr_build_tx`) and this party's `ThresholdKeys`.
-/// `expected_digest` is empty to skip, or 32 bytes to enforce `txLockDigest`
-/// (mismatch returns `E_CRYPTO`).
-/// Returns `u32 handle | TransactionPreprocess bytes`.
+/// Preprocess from a serialized `SignableTransaction` and this party's `ThresholdKeys`,
+/// verifying all outputs, change address, miner fee ceiling, and fee BPS against the
+/// co-signer's locally expected contract parameters before generating any FROST nonces.
+#[allow(clippy::too_many_arguments)]
 pub fn tx_preprocess(
   keys_blob: &[u8],
   txblob: &[u8],
   seed: &[u8],
   expected_digest: &[u8],
+  expected_recipient: &[u8],
+  expected_fee_addr: &[u8],
+  expected_change_addr: &[u8],
+  expected_fee_bps: u32,
+  min_principal: u64,
 ) -> Result<Vec<u8>, i32> {
   let mut rng = seed_rng(seed)?;
   let mut keys_rd = &keys_blob[..];
@@ -1243,19 +1363,32 @@ pub fn tx_preprocess(
   if !tx_rd.is_empty() {
     return Err(E_FORMAT);
   }
+  let (got_digest, fee_is_protocol) = verify_txblob_against_expectations(
+    txblob,
+    &tx,
+    expected_recipient,
+    expected_fee_addr,
+    expected_change_addr,
+    expected_fee_bps,
+    min_principal,
+  )?;
   if !expected_digest.is_empty() {
     if expected_digest.len() != 32 {
       return Err(E_ARGS);
     }
-    let got = tx_lock_digest_from_txblob(txblob, &tx)?;
-    if got.as_slice() != expected_digest {
+    if got_digest.as_slice() != expected_digest {
       return Err(E_CRYPTO);
     }
   }
+  let is_arbiter = keys.params().i() == p(ARBITER);
   let machine: TransactionMachine = tx.multisig(keys).map_err(|_| E_CRYPTO)?;
   let (sign_machine, preprocess) = machine.preprocess(&mut rng);
   let bytes = preprocess.serialize();
-  let handle = tx_store(TxParty::Preprocessed(Box::new(sign_machine)));
+  let handle = tx_store(TxParty::Preprocessed {
+    machine: Box::new(sign_machine),
+    is_arbiter,
+    fee_is_protocol,
+  });
   let mut out = Vec::with_capacity(4 + bytes.len());
   out.extend_from_slice(&handle.to_le_bytes());
   out.extend_from_slice(&bytes);
@@ -1263,25 +1396,34 @@ pub fn tx_preprocess(
 }
 
 /// Sign round for a whole transaction. `others` holds the other signers'
-/// preprocess frames (`u16 id | u32 len | body`). Returns the share bytes.
+/// preprocess frames (`u16 id | u32 len | body`). Enforces that a non-protocol
+/// fee destination requires Slot #3 (ARBITER) in the signing coalition.
 pub fn tx_share(handle: u32, others: &[u8]) -> Result<Vec<u8>, i32> {
   let party = tx_take(handle).ok_or(E_SESSION)?;
-  let machine = match party {
-    TxParty::Preprocessed(m) => m,
+  let (machine, is_arbiter, fee_is_protocol) = match party {
+    TxParty::Preprocessed { machine, is_arbiter, fee_is_protocol } => {
+      (machine, is_arbiter, fee_is_protocol)
+    }
     other => {
       tx_restore(handle, other);
       return Err(E_SESSION);
     }
   };
   let mut frames = parse_frames(others)?;
+  let has_arbiter = is_arbiter || frames.iter().any(|(id, _)| *id == ARBITER);
+  if !fee_is_protocol && !has_arbiter {
+    return Err(E_CRYPTO);
+  }
   let mut map = HashMap::new();
   for (id, body) in frames.drain(..) {
+    if id == 0 || id > crate::PARTICIPANTS_N {
+      return Err(E_FORMAT);
+    }
     let pp = machine.read_preprocess(&mut &body[..]).map_err(|_| E_FORMAT)?;
     if map.insert(p(id), pp).is_some() {
       return Err(E_FORMAT);
     }
   }
-  // TransactionMachine generates its own message and asserts it is empty.
   let (sig_machine, share) = machine.sign(map, &[]).map_err(|_| E_CRYPTO)?;
   tx_restore(handle, TxParty::Signing(Box::new(sig_machine)));
   Ok(share.serialize())
@@ -1441,10 +1583,7 @@ pub extern "C" fn xmr_dkg_finalize(
   )
 }
 
-#[no_mangle]
-pub extern "C" fn xmr_view_scalar(pub_ptr: u32, pub_len: u32, out_ptr: u32, out_len: u32) -> i32 {
-  emit(view_scalar(slice(pub_ptr, pub_len)), out_ptr, out_len)
-}
+
 
 #[no_mangle]
 pub extern "C" fn xmr_encode_address(
@@ -1507,6 +1646,7 @@ pub extern "C" fn xmr_build_tx(
   )
 }
 
+#[allow(clippy::too_many_arguments)]
 #[no_mangle]
 pub extern "C" fn xmr_tx_preprocess(
   keys_ptr: u32,
@@ -1517,15 +1657,31 @@ pub extern "C" fn xmr_tx_preprocess(
   seed_len: u32,
   expected_ptr: u32,
   expected_len: u32,
+  recipient_ptr: u32,
+  recipient_len: u32,
+  fee_ptr: u32,
+  fee_len: u32,
+  change_ptr: u32,
+  change_len: u32,
+  fee_bps: u32,
+  min_principal: u64,
   out_ptr: u32,
   out_len: u32,
 ) -> i32 {
+  if expected_len != 32 || recipient_len == 0 || fee_len == 0 || change_len == 0 {
+    return E_ARGS;
+  }
   emit(
     tx_preprocess(
       slice(keys_ptr, keys_len),
       slice(tx_ptr, tx_len),
       slice(seed_ptr, seed_len),
       slice(expected_ptr, expected_len),
+      slice(recipient_ptr, recipient_len),
+      slice(fee_ptr, fee_len),
+      slice(change_ptr, change_len),
+      fee_bps,
+      min_principal,
     ),
     out_ptr,
     out_len,

@@ -479,6 +479,7 @@ test("08: wasm per-party DKG (3 parties) agrees on group key and fails closed on
   );
   assert.equal(bad.n, -3);
 
+  assert.equal(e.xmr_view_scalar, undefined, "public view scalar derivation must not be exported");
   const groupPubs = [];
   const keyLens = [];
   const views = [];
@@ -486,13 +487,12 @@ test("08: wasm per-party DKG (3 parties) agrees on group key and fails closed on
     const r = call([r1, pins, r2All], 4096, (p, o, cap) =>
       e.xmr_dkg_finalize(handles[i], p[0], r1.length, p[1], pins.length, p[2], r2All.length, o, cap)
     );
-    assert.ok(r.n > 32, `dkg_finalize failed: ${r.n}`);
+    assert.ok(r.n > 64, `dkg_finalize failed: ${r.n}`);
     const groupPub = r.out.subarray(0, 32);
+    const viewScalar = r.out.subarray(32, 64);
     groupPubs.push(Buffer.from(groupPub).toString("hex"));
-    keyLens.push(r.n - 32);
-    const v = call([groupPub], 64, (p, o, cap) => e.xmr_view_scalar(p[0], 32, o, cap));
-    assert.equal(v.n, 32);
-    views.push(Buffer.from(v.out).toString("hex"));
+    keyLens.push(r.n - 64);
+    views.push(Buffer.from(viewScalar).toString("hex"));
   }
   assert.equal(groupPubs[0], groupPubs[1]);
   assert.equal(groupPubs[1], groupPubs[2]);
@@ -643,10 +643,14 @@ test("11: fixture deposit tx + BUILD_LIVE_INPUT builds real inputs for 2-of-3 tx
   const dispute = await makeSignedRoom("TRD-TX-11B", [2, 3], "PROTOCOL", MAINNET_RECIPIENT, PROTOCOL_FEE_ADDRESS, 50, null);
   assert.equal(dispute.signed.every((s) => s.txidHex === dispute.signed[0].txidHex), true);
 
-  const tipped = await makeSignedRoom("TRD-TX-11C", [1, 2], "ARBITER", MAINNET_RECIPIENT, MAINNET_RECIPIENT, 100, null);
+  const tipped = await makeSignedRoom("TRD-TX-11C", [1, 3], "ARBITER", MAINNET_RECIPIENT, MAINNET_RECIPIENT, 100, null);
   assert.equal(tipped.signed[0].tip, "23958678600");
   assert.notEqual(tipped.signed[0].txidHex, first.txidHex);
   assert.notEqual(tipped.signed[0].txidHex, dispute.signed[0].txidHex);
+  await assert.rejects(
+    () => makeSignedRoom("TRD-TX-11-BYPASS", [1, 2], "ARBITER", MAINNET_RECIPIENT, MAINNET_RECIPIENT, 50, null),
+    /PROTOCOL_FEE_ADDRESS_MISMATCH/
+  );
 
   const feeDestA = await signer("BUILD_TX", {
     hf: 16, net: 0, ovkHex: ovk, inputsHex: fixture.inputsHex, recipient: MAINNET_RECIPIENT,
@@ -817,19 +821,20 @@ test("13: live Nostr transport runs 3-party DKG + 2-of-3 signing over WebSocket 
     // may appear in any relay frame or stored event content.
     assert.equal(r2Outputs.length, 3);
     for (const r2Hex of r2Outputs) {
-      assert.equal(r2Hex.length % 200, 0);
-      for (let off = 0; off < r2Hex.length; off += 200) {
-        const packet = r2Hex.slice(off, off + 200);
+      assert.equal(r2Hex.length % 264, 0);
+      for (let off = 0; off < r2Hex.length; off += 264) {
+        const packet = r2Hex.slice(off, off + 264);
         assert.equal(relay.frames.some((f) => f.includes(packet)), false, "plaintext R2 packet leaked");
       }
     }
     for (const event of relay.events.values()) {
       assert.equal(String(event.content || "").includes("r2Hex"), false);
       assert.equal(String(event.content || "").includes("DKG_R2"), false);
+      assert.equal(String(event.content || "").includes("viewScalarHex"), false);
     }
-    assert.equal(relay.frames.some((f) => f.includes("r2Hex") || f.includes("DKG_R2")), false);
+    assert.equal(relay.frames.some((f) => f.includes("r2Hex") || f.includes("DKG_R2") || f.includes("viewScalarHex")), false);
 
-    // Mandatory R2 split: two 100-byte packets must become two separately
+    // Mandatory R2 split: two 132-byte packets must become two separately
     // encrypted, peer-addressed events; never one concatenated blob.
     const splitEvents = [];
     const splitTransport = { publish: async (ev) => { splitEvents.push(ev); } };
@@ -847,8 +852,8 @@ test("13: live Nostr transport runs 3-party DKG + 2-of-3 signing over WebSocket 
     for (const c of splitParties) {
       c.setPeers(splitParties.map((x) => ({ role: x.roleIndex, roomPubHex: x.roomPubHex })));
     }
-    const p2 = "01000200" + "ab".repeat(96);
-    const p3 = "01000300" + "cd".repeat(96);
+    const p2 = "01000200" + "ab".repeat(128);
+    const p3 = "01000300" + "cd".repeat(128);
     await splitParties[0]._sendDkgR2(p2 + p3);
     assert.equal(splitEvents.length, 2, "one relay event per R2 target");
     for (const ev of splitEvents) {
@@ -862,7 +867,7 @@ test("13: live Nostr transport runs 3-party DKG + 2-of-3 signing over WebSocket 
       });
       const rumor = JSON.parse(await nip44Decrypt(ev.content, ck));
       assert.equal(rumor.round, "DKG_R2");
-      assert.equal(rumor.payload.r2Hex.length, 200);
+      assert.equal(rumor.payload.r2Hex.length, 264);
       assert.ok(rumor.payload.r2Hex === p2 || rumor.payload.r2Hex === p3);
     }
   } finally {
@@ -2160,4 +2165,91 @@ test("34: GBP + global currencies, universal custom payment methods, and homepag
   assert.ok(idx.includes("script-src 'self' 'wasm-unsafe-eval'"), "CSP must permit WASM");
   const home = fs.readFileSync(path.join(ROOT, "site/index.html"), "utf8");
   assert.equal(home.includes("<h3>Open source</h3>"), false, "redundant Open source tile removed");
+});
+
+test("35: f1_repro co-signer rejects swapped txHex outputs, zero-fee tx, and WASM coalition fee bypass", async () => {
+  const wasm = fs.readFileSync(path.join(ROOT, "client", "monero_2of3.wasm"));
+  const { instance } = await WebAssembly.instantiate(wasm, {});
+  const abi = createSignerAbi(instance.exports);
+  const signer = async (op, payload) => abi.call(op, payload);
+  const fx = JSON.parse(fs.readFileSync(path.join(ROOT, "tests", "fixtures", "live_deposit_fixture.json"), "utf8"));
+  const attackerAddr = fx.depositAddress;
+
+  // Checksum address validation via WASM
+  assert.equal((await signer("VALIDATE_ADDRESS", { net: 0, address: MAINNET_RECIPIENT })).valid, true);
+  assert.equal((await signer("VALIDATE_ADDRESS", { net: 0, address: MAINNET_FEE_ADDRESS })).valid, true);
+  assert.equal((await signer("VALIDATE_ADDRESS", { net: 0, address: MAINNET_FEE_ADDRESS.slice(0, -1) + "e" })).valid, false);
+
+  // Mainnet zero-fee or <50 bps fails closed inside Rust WASM BUILD_TX
+  await assert.rejects(() => signer("BUILD_TX", {
+    hf: 16, net: 0, ovkHex: "ab".repeat(32), inputsHex: fx.inputsHex,
+    recipient: MAINNET_RECIPIENT, tip: "", tipBps: 0, change: fx.depositAddress,
+    feePerWeight: 20000, feeMask: 10000
+  }), /WASM_ABI_ERROR:-1/);
+
+  // f1_repro: malicious proposer builds a real tx paying attackerAddr, then lies in TX_PROPOSAL
+  const evilBuilt = await signer("BUILD_TX", {
+    hf: 16, net: 0, ovkHex: "ab".repeat(32), inputsHex: fx.inputsHex,
+    recipient: attackerAddr, tip: PROTOCOL_FEE_ADDRESS, tipBps: 50, change: fx.depositAddress,
+    feePerWeight: 20000, feeMask: 10000
+  });
+  const bus = new LocalRelayBus();
+  const buyer = new TradeRoomCeremony({ tradeId: "TRD-F1-REPRO", role: 1, signer, transport: bus });
+  const seller = new TradeRoomCeremony({ tradeId: "TRD-F1-REPRO", role: 2, signer, transport: bus });
+  await buyer.initRoomKey();
+  await seller.initRoomKey();
+  for (const [idx, c] of [[0, buyer], [1, seller]]) {
+    c.keysHex = fx.keys[idx];
+    c.groupPubHex = fx.groupPubHex;
+    c.viewScalarHex = fx.viewScalarHex;
+    c.depositAddress = fx.depositAddress;
+    c.depositReady = true;
+    c.state = "DKG_FINALIZED";
+  }
+  const peers = [{ role: 1, roomPubHex: buyer.roomPubHex }, { role: 2, roomPubHex: seller.roomPubHex }];
+  buyer.setPeers(peers);
+  seller.setPeers(peers);
+  seller.attach();
+
+  const attempt = "f1f1f1f100000001";
+  await buyer._send("TX_PROPOSAL", {
+    ...evilBuilt,
+    attempt,
+    recipient: MAINNET_RECIPIENT,
+    feeAddress: PROTOCOL_FEE_ADDRESS,
+    feeBps: 50
+  }, attempt);
+
+  await assert.rejects(
+    () => seller.runTxCeremony({
+      coalition: [1, 2],
+      recipient: MAINNET_RECIPIENT,
+      tip: PROTOCOL_FEE_ADDRESS,
+      tipBps: 50,
+      inputsHex: fx.inputsHex,
+      ovkHex: "ab".repeat(32)
+    }),
+    /WASM_ABI_ERROR:-3/
+  );
+
+  // Direct WASM coalition check: [1, 2] cannot co-sign a non-protocol fee destination even if JS checks are removed
+  const arbTx = await signer("BUILD_TX", {
+    hf: 16, net: 0, ovkHex: "ab".repeat(32), inputsHex: fx.inputsHex,
+    recipient: MAINNET_RECIPIENT, tip: MAINNET_RECIPIENT, tipBps: 50, change: fx.depositAddress,
+    feePerWeight: 20000, feeMask: 10000
+  });
+  const pre1 = await signer("TX_PREPROCESS", {
+    keysHex: fx.keys[0], txHex: arbTx.txHex, txLockDigestHex: arbTx.txLockDigestHex,
+    recipient: MAINNET_RECIPIENT, feeAddress: MAINNET_RECIPIENT, change: fx.depositAddress,
+    feeBps: 50, minPrincipal: arbTx.principal, seedHex: "11".repeat(32)
+  });
+  const pre2 = await signer("TX_PREPROCESS", {
+    keysHex: fx.keys[1], txHex: arbTx.txHex, txLockDigestHex: arbTx.txLockDigestHex,
+    recipient: MAINNET_RECIPIENT, feeAddress: MAINNET_RECIPIENT, change: fx.depositAddress,
+    feeBps: 50, minPrincipal: arbTx.principal, seedHex: "22".repeat(32)
+  });
+  await assert.rejects(
+    () => signer("TX_SHARE", { handle: pre1.handle, others: [{ participant: 2, bytesHex: pre2.preprocessHex }] }),
+    /WASM_ABI_ERROR:-3/
+  );
 });

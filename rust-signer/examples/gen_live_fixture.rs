@@ -25,33 +25,39 @@ fn main() {
   }
   let r2_all: Vec<u8> = r2_packets.concat();
   let mut keys_all = Vec::new();
+  let mut view = Vec::new();
   for i in 0..3usize {
     let out = abi::dkg_finalize(handles[i], &r1_all, &pins, &r2_all).unwrap();
     let group = out[0..32].to_vec();
-    let keys = out[32..].to_vec();
-    if i == 0 { assert_eq!(group.len(), 32); }
+    let vs = out[32..64].to_vec();
+    let keys = out[64..].to_vec();
+    if i == 0 {
+      assert_eq!(group.len(), 32);
+      view = vs;
+    }
     keys_all.push((group, keys));
   }
   let group_pub = keys_all[0].0.clone();
-  let view = abi::view_scalar(&group_pub).unwrap();
   let address = abi::encode_address(0, &group_pub, &view).unwrap();
   let address_str = String::from_utf8(address.clone()).unwrap();
   let inputs_blob = abi::test_input(&group_pub, 42).unwrap();
   let ovk = vec![0xabu8; 32];
-  let built = abi::build_tx(16, 0, &ovk, &inputs_blob, &address, &[], 0, &address, 20000, 10000).unwrap();
+  let fee_addr = abi::MAINNET_FEE_ADDRESS.as_bytes();
+  let built = abi::build_tx(16, 0, &ovk, &inputs_blob, &address, fee_addr, 50, &address, 20000, 10000).unwrap();
   if built[0] != 1 { panic!("build version"); }
   let tx_len = u32::from_le_bytes(built[25..29].try_into().unwrap()) as usize;
   let mut off = 29usize;
   let tx_blob = built[off..off+tx_len].to_vec();
   off += tx_len;
   let _nkeys = u32::from_le_bytes(built[off..off+4].try_into().unwrap());
-  let pre1 = abi::tx_preprocess(&keys_all[0].1, &tx_blob, &vec![0x41u8; 32], &[]).unwrap();
-  let pre2 = abi::tx_preprocess(&keys_all[1].1, &tx_blob, &vec![0x42u8; 32], &[]).unwrap();
+  let lock_digest = &built[built.len() - 32 ..];
+  let pre1 = abi::tx_preprocess(&keys_all[0].1, &tx_blob, &vec![0x41u8; 32], lock_digest, &address, fee_addr, &address, 50, 0).unwrap();
+  let pre2 = abi::tx_preprocess(&keys_all[1].1, &tx_blob, &vec![0x42u8; 32], lock_digest, &address, fee_addr, &address, 50, 0).unwrap();
   let h1 = u32::from_le_bytes(pre1[0..4].try_into().unwrap());
   let h2 = u32::from_le_bytes(pre2[0..4].try_into().unwrap());
   let p1 = pre1[4..].to_vec();
   let p2 = pre2[4..].to_vec();
-  let sh1 = abi::tx_share(h1, &abi::frame(2, &p2)).unwrap();
+  let _sh1 = abi::tx_share(h1, &abi::frame(2, &p2)).unwrap();
   let sh2 = abi::tx_share(h2, &abi::frame(1, &p1)).unwrap();
   let done = abi::tx_complete(h1, &abi::frame(2, &sh2)).unwrap();
   let txid = done[0..32].to_vec();

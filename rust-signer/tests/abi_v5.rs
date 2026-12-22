@@ -26,6 +26,7 @@ fn seed32(rng: &mut ChaCha20Rng) -> [u8; 32] {
 struct Dkg {
   keys: [Vec<u8>; 3],
   group_pub: Vec<u8>,
+  view_scalar: Vec<u8>,
 }
 
 fn run_dkg(rng: &mut ChaCha20Rng) -> Dkg {
@@ -50,12 +51,14 @@ fn run_dkg(rng: &mut ChaCha20Rng) -> Dkg {
   }
   let mut keys: [Vec<u8>; 3] = [Vec::new(), Vec::new(), Vec::new()];
   let mut group_pub = Vec::new();
+  let mut view_scalar = Vec::new();
   for i in 0 .. 3usize {
     let out = abi::dkg_finalize(handles[i], &r1, &pins, &r2).unwrap();
     group_pub = out[0 .. 32].to_vec();
-    keys[i] = out[32 ..].to_vec();
+    view_scalar = out[32 .. 64].to_vec();
+    keys[i] = out[64 ..].to_vec();
   }
-  Dkg { keys, group_pub }
+  Dkg { keys, group_pub, view_scalar }
 }
 
 #[test]
@@ -115,15 +118,32 @@ fn parse_build(out: &[u8]) -> Built {
   Built { miner_fee, principal, tip, txblob, tx_keys, lock_digest }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn sign_tx(
   keys: &[(&[u8], u16)],
   txblob: &[u8],
+  expected_digest: &[u8],
+  recipient: &[u8],
+  fee_addr: &[u8],
+  change_addr: &[u8],
+  fee_bps: u32,
+  min_principal: u64,
   rng: &mut ChaCha20Rng,
 ) -> Result<Vec<u8>, i32> {
   let mut handles = Vec::new();
   let mut pps: Vec<(u16, Vec<u8>)> = Vec::new();
   for (blob, id) in keys {
-    let out = abi::tx_preprocess(blob, txblob, &seed32(rng), &[])?;
+    let out = abi::tx_preprocess(
+      blob,
+      txblob,
+      &seed32(rng),
+      expected_digest,
+      recipient,
+      fee_addr,
+      change_addr,
+      fee_bps,
+      min_principal,
+    )?;
     handles.push((u32::from_le_bytes(out[0 .. 4].try_into().unwrap()), *id));
     pps.push((*id, out[4 ..].to_vec()));
   }
@@ -164,7 +184,7 @@ fn abi_v5_build_and_sign_stagenet_style_tx() {
 
   let mut rng = ChaCha20Rng::seed_from_u64(0xAB1E5);
   let d = run_dkg(&mut rng);
-  let vs = abi::view_scalar(&d.group_pub).unwrap();
+  let vs = d.view_scalar.clone();
   let deposit = String::from_utf8(abi::encode_address(1, &d.group_pub, &vs).unwrap()).unwrap();
 
   let inputs = abi::test_input(&d.group_pub, 42).unwrap();
@@ -204,21 +224,46 @@ fn abi_v5_build_and_sign_stagenet_style_tx() {
     &built.txblob,
     &seed32(&mut rng),
     &built.lock_digest,
+    recipient.as_bytes(),
+    &[],
+    deposit.as_bytes(),
+    0,
+    built.principal,
   )
   .unwrap();
   assert!(!pp_ok.is_empty());
   let mut wrong_digest = built.lock_digest;
   wrong_digest[0] ^= 0x01;
-  let err = abi::tx_preprocess(&d.keys[0], &built.txblob, &seed32(&mut rng), &wrong_digest)
-    .unwrap_err();
+  let err = abi::tx_preprocess(
+    &d.keys[0],
+    &built.txblob,
+    &seed32(&mut rng),
+    &wrong_digest,
+    recipient.as_bytes(),
+    &[],
+    deposit.as_bytes(),
+    0,
+    built.principal,
+  )
+  .unwrap_err();
   assert_eq!(err, abi::E_CRYPTO);
-  let err = abi::tx_preprocess(&d.keys[0], &built.txblob, &seed32(&mut rng), &[0u8; 31])
-    .unwrap_err();
+  let err = abi::tx_preprocess(
+    &d.keys[0],
+    &built.txblob,
+    &seed32(&mut rng),
+    &[0u8; 31],
+    recipient.as_bytes(),
+    &[],
+    deposit.as_bytes(),
+    0,
+    built.principal,
+  )
+  .unwrap_err();
   assert_eq!(err, abi::E_ARGS);
 
   // Every party can preprocess the same blob; blobs are same length, distinct.
-  let h0 = abi::tx_preprocess(&d.keys[0], &built.txblob, &seed32(&mut rng), &[]).unwrap();
-  let h1 = abi::tx_preprocess(&d.keys[1], &built.txblob, &seed32(&mut rng), &[]).unwrap();
+  let h0 = abi::tx_preprocess(&d.keys[0], &built.txblob, &seed32(&mut rng), &built.lock_digest, recipient.as_bytes(), &[], deposit.as_bytes(), 0, built.principal).unwrap();
+  let h1 = abi::tx_preprocess(&d.keys[1], &built.txblob, &seed32(&mut rng), &built.lock_digest, recipient.as_bytes(), &[], deposit.as_bytes(), 0, built.principal).unwrap();
   assert_eq!(h0[4 ..].len(), h1[4 ..].len());
   assert_ne!(h0[4 ..], h1[4 ..], "preprocess carries per-party nonce material");
   drop((h0, h1));
@@ -228,6 +273,12 @@ fn abi_v5_build_and_sign_stagenet_style_tx() {
   let signed = sign_tx(
     &[(&d.keys[0], 1), (&d.keys[1], 2)],
     &built.txblob,
+    &built.lock_digest,
+    recipient.as_bytes(),
+    &[],
+    deposit.as_bytes(),
+    0,
+    built.principal,
     &mut rng,
   )
   .expect("BUYER + SELLER must assemble the tx");
@@ -256,11 +307,16 @@ fn abi_v5_build_and_sign_stagenet_style_tx() {
   let signed_b = sign_tx(
     &[(&d.keys[1], 2), (&d.keys[2], 3)],
     &built.txblob,
+    &built.lock_digest,
+    recipient.as_bytes(),
+    &[],
+    deposit.as_bytes(),
+    0,
+    built.principal,
     &mut rng,
   )
   .expect("SELLER + ARBITER must assemble the tx");
   assert_eq!(signed_b[0 .. 32], txid[..], "txid is coalition-independent");
-  // Prunable CLSAG bytes are randomized per signing run; the txid is not.
   assert_ne!(signed_b[32 ..], txbytes[..]);
   let txb: Transaction = Transaction::read(&mut &signed_b[32 ..]).expect("dispute tx parses");
   match &txb {
@@ -279,15 +335,21 @@ fn abi_v5_build_and_sign_stagenet_style_tx() {
   let signed_c = sign_tx(
     &[(&d.keys[0], 1), (&d.keys[1], 2), (&d.keys[2], 3)],
     &built.txblob,
+    &built.lock_digest,
+    recipient.as_bytes(),
+    &[],
+    deposit.as_bytes(),
+    0,
+    built.principal,
     &mut rng,
   )
   .expect("3-of-3 must assemble the tx");
   assert_eq!(signed_c[0 .. 32], txid[..]);
 
   // 1-of-3 must fail, and a tampered tx blob must not parse.
-  assert!(sign_tx(&[(&d.keys[0], 1)], &built.txblob, &mut rng).is_err());
+  assert!(sign_tx(&[(&d.keys[0], 1)], &built.txblob, &built.lock_digest, recipient.as_bytes(), &[], deposit.as_bytes(), 0, built.principal, &mut rng).is_err());
   let bad = built.txblob[.. built.txblob.len() - 9].to_vec();
-  let err = abi::tx_preprocess(&d.keys[0], &bad, &seed32(&mut rng), &[]);
+  let err = abi::tx_preprocess(&d.keys[0], &bad, &seed32(&mut rng), &built.lock_digest, recipient.as_bytes(), &[], deposit.as_bytes(), 0, built.principal);
   assert!(err.is_err(), "truncated SignableTransaction must fail closed");
 
   // Tip path: 100 bps produces a second payment address + smaller recipient net.
@@ -300,14 +362,14 @@ fn abi_v5_build_and_sign_stagenet_style_tx() {
   assert_eq!(tipped.tip, built.principal / 100);
   assert_eq!(tipped.tx_keys.len(), 1);
   assert_ne!(tipped.lock_digest, built.lock_digest, "payout-tier change alters lock");
-  abi::tx_preprocess(&d.keys[0], &tipped.txblob, &seed32(&mut rng), &tipped.lock_digest)
+  abi::tx_preprocess(&d.keys[0], &tipped.txblob, &seed32(&mut rng), &tipped.lock_digest, recipient.as_bytes(), recipient.as_bytes(), deposit.as_bytes(), 100, tipped.principal)
     .expect("tipped tx accepts its own digest");
   assert_eq!(tipped.txblob[0], 6, "SignableTransaction begins with RctType byte");
   assert_eq!(built.txblob[0], 6);
   assert!(tipped.txblob.len() > built.txblob.len(), "extra tip output grows the tx");
 
   // Same fee amount but a different fee destination must alter txLockDigest,
-  // and the old digest must be rejected by tx_preprocess.
+  // and the old fee destination expectation must be rejected by tx_preprocess.
   let alt_tip_out = abi::build_tx(
     16, 1, &ovk, &inputs, recipient.as_bytes(), deposit.as_bytes(), 100, deposit.as_bytes(),
     20_000, 10_000,
@@ -316,13 +378,19 @@ fn abi_v5_build_and_sign_stagenet_style_tx() {
   let alt_tip = parse_build(&alt_tip_out);
   assert_eq!(alt_tip.tip, tipped.tip);
   assert_ne!(alt_tip.lock_digest, tipped.lock_digest, "tip destination alters lock");
-  let err = abi::tx_preprocess(&d.keys[0], &alt_tip.txblob, &seed32(&mut rng), &tipped.lock_digest)
+  let err = abi::tx_preprocess(&d.keys[0], &alt_tip.txblob, &seed32(&mut rng), &alt_tip.lock_digest, recipient.as_bytes(), recipient.as_bytes(), deposit.as_bytes(), 100, alt_tip.principal)
     .unwrap_err();
   assert_eq!(err, abi::E_CRYPTO);
   // The tipped tx signs and assembles too, with its own (different) txid.
   let signed_tip = sign_tx(
     &[(&d.keys[0], 1), (&d.keys[1], 2)],
     &tipped.txblob,
+    &tipped.lock_digest,
+    recipient.as_bytes(),
+    recipient.as_bytes(),
+    deposit.as_bytes(),
+    100,
+    tipped.principal,
     &mut rng,
   )
   .expect("tipped tx must sign");
@@ -357,10 +425,107 @@ fn abi_v5_build_and_sign_stagenet_style_tx() {
     .unwrap();
     let alt = parse_build(&alt);
     assert_ne!(alt.lock_digest, built.lock_digest);
-    let err = abi::tx_preprocess(&d.keys[0], &alt.txblob, &seed32(&mut rng), &built.lock_digest)
+    let err = abi::tx_preprocess(&d.keys[0], &alt.txblob, &seed32(&mut rng), &alt.lock_digest, recipient.as_bytes(), &[], deposit.as_bytes(), 0, alt.principal)
       .unwrap_err();
     assert_eq!(err, abi::E_CRYPTO);
   }
+}
+
+#[test]
+fn f1_repro_mainnet_cosigner_rejects_output_swap_zero_fee_and_coalition_fee_bypass() {
+  let mut rng = ChaCha20Rng::seed_from_u64(0xF1_BEEF);
+  let d = run_dkg(&mut rng);
+  let deposit = String::from_utf8(abi::encode_address(0, &d.group_pub, &d.view_scalar).unwrap()).unwrap();
+  let honest_buyer = b"44AFFq5kSiGBoZ4NMDwYtN18obc8AemS33DBLWs3H7otXft3XjrpDtQGv7SqSsaBYBb98uNbr2VBBEt7f2wfn3RVGQBEP3A";
+  let proto_fee = abi::MAINNET_FEE_ADDRESS.as_bytes();
+  let attacker_addr = deposit.as_bytes();
+  let inputs = abi::test_input(&d.group_pub, 99).unwrap();
+  let ovk = seed32(&mut rng);
+
+  // Mainnet zero-fee or <50 bps is rejected at build_tx.
+  assert_eq!(
+    abi::build_tx(16, 0, &ovk, &inputs, honest_buyer, &[], 0, deposit.as_bytes(), 20_000, 10_000).unwrap_err(),
+    abi::E_ARGS
+  );
+  assert_eq!(
+    abi::build_tx(16, 0, &ovk, &inputs, honest_buyer, proto_fee, 49, deposit.as_bytes(), 20_000, 10_000).unwrap_err(),
+    abi::E_ARGS
+  );
+
+  // f1_repro: proposer builds a mainnet tx paying attacker_addr + its own valid lock_digest,
+  // then claims to co-signer that recipient is honest_buyer.
+  let evil_raw = abi::build_tx(
+    16, 0, &ovk, &inputs, attacker_addr, proto_fee, 50, deposit.as_bytes(), 20_000, 10_000,
+  ).unwrap();
+  let evil = parse_build(&evil_raw);
+  let err = abi::tx_preprocess(
+    &d.keys[1],
+    &evil.txblob,
+    &seed32(&mut rng),
+    &evil.lock_digest,
+    honest_buyer,
+    proto_fee,
+    deposit.as_bytes(),
+    50,
+    evil.principal,
+  ).unwrap_err();
+  assert_eq!(err, abi::E_CRYPTO, "co-signer must reject redirected recipient even when lock_digest matches blob");
+
+  // Redirected change address fails closed.
+  let bad_change_raw = abi::build_tx(
+    16, 0, &ovk, &inputs, honest_buyer, proto_fee, 50, honest_buyer, 20_000, 10_000,
+  ).unwrap();
+  let bad_change = parse_build(&bad_change_raw);
+  assert_eq!(
+    abi::tx_preprocess(
+      &d.keys[1],
+      &bad_change.txblob,
+      &seed32(&mut rng),
+      &bad_change.lock_digest,
+      honest_buyer,
+      proto_fee,
+      deposit.as_bytes(),
+      50,
+      bad_change.principal,
+    ).unwrap_err(),
+    abi::E_CRYPTO
+  );
+
+  // Finding #5: [BUYER=1, SELLER=2] cannot route fee away from MAINNET_FEE_ADDRESS,
+  // whereas [BUYER=1, ARBITER=3] can route 50 bps to the arbiter fee address.
+  let arb_fee_raw = abi::build_tx(
+    16, 0, &ovk, &inputs, honest_buyer, honest_buyer, 50, deposit.as_bytes(), 20_000, 10_000,
+  ).unwrap();
+  let arb_fee_tx = parse_build(&arb_fee_raw);
+  assert_eq!(
+    sign_tx(
+      &[(&d.keys[0], 1), (&d.keys[1], 2)],
+      &arb_fee_tx.txblob,
+      &arb_fee_tx.lock_digest,
+      honest_buyer,
+      honest_buyer,
+      deposit.as_bytes(),
+      50,
+      arb_fee_tx.principal,
+      &mut rng,
+    ).unwrap_err(),
+    abi::E_CRYPTO,
+    "BUYER + SELLER without ARBITER must not bypass MAINNET_FEE_ADDRESS"
+  );
+  assert!(
+    sign_tx(
+      &[(&d.keys[0], 1), (&d.keys[2], 3)],
+      &arb_fee_tx.txblob,
+      &arb_fee_tx.lock_digest,
+      honest_buyer,
+      honest_buyer,
+      deposit.as_bytes(),
+      50,
+      arb_fee_tx.principal,
+      &mut rng,
+    ).is_ok(),
+    "BUYER + ARBITER dispute coalition may route 50 bps to arbiter fee address"
+  );
 }
 
 #[test]
