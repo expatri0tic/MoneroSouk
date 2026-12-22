@@ -27,7 +27,8 @@ import {
   NostrRelayClient,
   relayDefaultsForHost,
   buildOfferEventTemplate,
-  buildArbiterProfileTemplate
+  buildArbiterProfileTemplate,
+  verifyNostrEvent as verifySignedNostrEvent
 } from "./lib/nostr_transport.mjs";
 import { evaluateArbiterOnboarding } from "./lib/badges.mjs";
 import { formatFiatVerificationCode } from "./lib/receipt.mjs";
@@ -1036,12 +1037,7 @@ $("btn-refresh-offers").onclick = async () => {
 };
 let appBooted = false;
 async function verifyNostrEvent(ev) {
-  try {
-    const r = await callWorker("BIP340_VERIFY", { pubHex: ev.pubkey, msgHex: ev.id, sigHex: ev.sig });
-    return Boolean(r && r.ok && r.valid === true);
-  } catch (_) {
-    return false;
-  }
+  return verifySignedNostrEvent(ev, ceremonySigner);
 }
 async function loadArbiterDirectory() {
   const relays = relayList();
@@ -1056,11 +1052,20 @@ async function loadArbiterDirectory() {
       filter: { authors: [BOOTSTRAP_OWNER_PUBKEY], kinds: [8, 30008], limit: 50 },
       timeoutMs: 2500
     });
+    const minListCreatedAt = Number(lsGet("xmr_arbiter_list_ts") || 0);
     const profiles = await filterVouchedArbiters({
       profiles: profileEvents,
       events: vouchEvents,
-      verifyEvent: verifyNostrEvent
+      verifyEvent: verifyNostrEvent,
+      minListCreatedAt
     });
+    let maxListTs = minListCreatedAt;
+    for (const ev of vouchEvents) {
+      if (ev && ev.kind === 30008 && Number(ev.created_at || 0) > maxListTs && (await verifyNostrEvent(ev))) {
+        maxListTs = Number(ev.created_at);
+      }
+    }
+    if (maxListTs > minListCreatedAt) lsSet("xmr_arbiter_list_ts", String(maxListTs));
     arbiterDirectory = profiles;
     syncTakeCurrency();
   } catch (_) {
@@ -1084,6 +1089,7 @@ async function openArbiterRoute() {
       return wasmInfo;
     },
     relays: relayList,
+    verifyEvent: verifyNostrEvent,
     t: (key, fallback) => strings[key] || fallback || key,
     verifyDeposit: async ({ trade, contract, ticket }) => {
       const txid = String(ticket.depositTxid || "").trim().toLowerCase();

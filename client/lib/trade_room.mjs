@@ -73,7 +73,7 @@ export class LocalRelayBus {
   }
 }
 export class TradeRoomCeremony {
-  constructor({ tradeId, role, signer, transport, journal = null, tipBps = PROTOCOL_FEE_BPS_NUM, onPayoutReview = null, feeRouting = "PROTOCOL", contractDigestHex = null }) {
+  constructor({ tradeId, role, signer, transport, journal = null, tipBps = PROTOCOL_FEE_BPS_NUM, onPayoutReview = null, feeRouting = "PROTOCOL", contractDigestHex = null, roundTimeoutMs = 45000 }) {
     this.tradeId = tradeId;
     this.roleIndex = typeof role === "number" ? role : ROLE_INDEX[role];
     if (!this.roleIndex) throw new Error("BAD_ROLE");
@@ -87,6 +87,7 @@ export class TradeRoomCeremony {
     if (!["PROTOCOL", "ARBITER"].includes(feeRouting)) throw new Error("BAD_FEE_ROUTING");
     this.feeRouting = feeRouting;
     this.contractDigestHex = contractDigestHex;
+    this.roundTimeoutMs = Number(roundTimeoutMs || 45000);
     this.depositReady = false;
     this.roomSeedHex = null;
     this.roomPubHex = null;
@@ -153,7 +154,7 @@ export class TradeRoomCeremony {
   }
   _put(round, role, payload, attempt = "") {
     const k = this._key(round, role, attempt);
-    if (this.received.has(k)) return; // idempotent duplicate
+    if (this.received.has(k)) return;
     this.received.set(k, payload);
     const remaining = this.waiters.filter(
       (w) => w.round === round && (w.attempt === null || (w.attempt || "") === attempt)
@@ -161,18 +162,26 @@ export class TradeRoomCeremony {
     for (const w of remaining) {
       if (this._ready(w)) {
         this.waiters = this.waiters.filter((x) => x !== w);
+        if (w.timer) clearTimeout(w.timer);
         w.resolve();
       }
     }
   }
   _waitFor(round, roles, attempt = "") {
-    return new Promise((resolve) => {
-      const w = { round, roles, attempt, resolve };
-      this.waiters.push(w);
+    return new Promise((resolve, reject) => {
+      const w = { round, roles, attempt, resolve, timer: null };
       if (this._ready(w)) {
-        this.waiters = this.waiters.filter((x) => x !== w);
         resolve();
+        return;
       }
+      if (this.roundTimeoutMs > 0) {
+        w.timer = setTimeout(() => {
+          this.waiters = this.waiters.filter((x) => x !== w);
+          reject(new Error(`CEREMONY_ROUND_TIMEOUT:${round}`));
+        }, this.roundTimeoutMs);
+        if (w.timer && typeof w.timer.unref === "function") w.timer.unref();
+      }
+      this.waiters.push(w);
     });
   }
   _rolePayload(round, role, attempt = "") {
@@ -262,6 +271,12 @@ export class TradeRoomCeremony {
         if (rumor.role !== peer.role) return;
         if (rumor.role === this.roleIndex) return;
         let payload = rumor.payload;
+        if (rumor.round === "ID_PUB" && !/^[0-9a-f]{64}$/i.test(String(payload && payload.idPubHex || ""))) {
+          throw new Error("ID_PUB_BAD_PACKET");
+        }
+        if (rumor.round === "DKG_R1" && !/^[0-9a-f]{524}$/i.test(String(payload && payload.packetHex || ""))) {
+          throw new Error("DKG_R1_BAD_PACKET");
+        }
         if (rumor.round === "DKG_R2") {
           const r2Hex = String(rumor.payload && rumor.payload.r2Hex || "");
           if (!/^[0-9a-f]{264}$/i.test(r2Hex)) throw new Error("DKG_R2_BAD_PACKET");

@@ -743,7 +743,8 @@ function renderPortal() {
         t: (key, fallback) => tr(key, fallback),
         getArbiterFeeAddress: () => portalState.profile?.moneroAddress || portalState.profile?.feeAddress || "",
         verifyDeposit: portalCtx.verifyDeposit || null,
-        broadcastTx: portalCtx.broadcastTx || null
+        broadcastTx: portalCtx.broadcastTx || null,
+        verifyEvent: portalCtx.verifyEvent || null
       })).catch((err) => {
         host.textContent = `Arbiter Desk unavailable: ${String(err && err.message ? err.message : err)}`;
       });

@@ -118,6 +118,8 @@ import {
 } from "../client/lib/trade_room.mjs";
 import {
   NostrRelayClient,
+  signNostrEvent,
+  verifyNostrEvent,
   buildOfferEventTemplate,
   buildArbiterProfileTemplate,
   OFFER_NAMESPACE,
@@ -166,7 +168,11 @@ import { qrMatrix, qrPath } from "../client/lib/arbiter_qr.mjs";
 import { seedHexToMnemonic, mnemonicToSeedHex } from "../client/lib/seed_backup.mjs";
 import {
   verifyDisputeTicket,
-  sendDisputeTicket, buildTradeInvite } from "../client/lib/arbiter_desk.mjs";
+  sendDisputeTicket,
+  waitForArbiterAccept,
+  ACCEPT_FORMAT,
+  buildTradeInvite
+} from "../client/lib/arbiter_desk.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const CATALOG = JSON.parse(fs.readFileSync(path.join(ROOT, "client/data/rails.json"), "utf8"));
@@ -2252,4 +2258,192 @@ test("35: f1_repro co-signer rejects swapped txHex outputs, zero-fee tx, and WAS
     () => signer("TX_SHARE", { handle: pre1.handle, others: [{ participant: 2, bytesHex: pre2.preprocessHex }] }),
     /WASM_ABI_ERROR:-3/
   );
+});
+
+test("36: NIP-01 ev.id tamper, kind 30008 rollback, trade-accept MITM, wire dispute ticket, and subaddress 0x04 scan", async () => {
+  const wasm = fs.readFileSync(path.join(ROOT, "client", "monero_2of3.wasm"));
+  const { instance } = await WebAssembly.instantiate(wasm, {});
+  const abi = createSignerAbi(instance.exports);
+  const signer = async (op, payload) => abi.call(op, payload);
+
+  // 1. Recomputed NIP-01 ev.id blocks relay tag mutation on genuine owner-signed kind 8/30008
+  const ownerSk = "71".repeat(32);
+  const ownerPub = (await signer("SECP_XONLY_PUB", { skHex: ownerSk })).pubHex;
+  const goodArbSk = "72".repeat(32);
+  const goodArbPub = (await signer("SECP_XONLY_PUB", { skHex: goodArbSk })).pubHex;
+  const rogueArbSk = "73".repeat(32);
+  const rogueArbPub = (await signer("SECP_XONLY_PUB", { skHex: rogueArbSk })).pubHex;
+
+  const awardEv = await signNostrEvent({
+    event: buildArbiterVouchAwardTemplate({ applicantPubHex: goodArbPub, ownerPubHex: ownerPub }),
+    skHex: ownerSk,
+    signer
+  });
+  const listEv = await signNostrEvent({
+    event: buildActiveArbiterListTemplate({ pubkeys: [goodArbPub] }),
+    skHex: ownerSk,
+    signer
+  });
+  assert.equal(await verifyNostrEvent(awardEv, signer), true);
+
+  // Hostile relay keeps valid ev.id + sig but mutates tags to inject rogueArbPub
+  const mutatedAward = { ...awardEv, tags: [...awardEv.tags, ["p", rogueArbPub]] };
+  assert.equal(await verifyNostrEvent(mutatedAward, signer), false);
+  const rogueProfile = await signNostrEvent({
+    event: buildMainnetArbiterProfileTemplate({
+      pubHex: rogueArbPub,
+      handle: "Rogue",
+      moneroAddress: MAINNET_RECIPIENT,
+      status: "active"
+    }),
+    skHex: rogueArbSk,
+    signer
+  });
+  const goodProfile = await signNostrEvent({
+    event: buildMainnetArbiterProfileTemplate({
+      pubHex: goodArbPub,
+      handle: "Good",
+      moneroAddress: MAINNET_RECIPIENT,
+      status: "active"
+    }),
+    skHex: goodArbSk,
+    signer
+  });
+  const vetted = await filterVouchedArbiters({
+    profiles: [goodProfile, rogueProfile],
+    events: [mutatedAward, awardEv, listEv],
+    ownerPubkey: ownerPub,
+    verifyEvent: (ev) => verifyNostrEvent(ev, signer)
+  });
+  assert.deepEqual(vetted.map((p) => p.pubHex), [goodArbPub]);
+
+  // Rollback guard: stale kind 30008 below minListCreatedAt cannot resurrect revoked arbiter
+  const blockedStale = await filterVouchedArbiters({
+    profiles: [goodProfile],
+    events: [awardEv, { ...listEv, created_at: 100 }],
+    ownerPubkey: ownerPub,
+    minListCreatedAt: 200,
+    verifyEvent: (ev) => verifyNostrEvent(ev, signer)
+  });
+  assert.equal(blockedStale.length, 0);
+
+  // 2. trade-accept MITM: forged accept from attacker key is rejected; arbiter-signed accept succeeds
+  const buyerRoomSeed = "81".repeat(32);
+  const buyerRoomPub = (await signer("SECP_XONLY_PUB", { skHex: buyerRoomSeed })).pubHex;
+  const arbiterRoomSeed = "82".repeat(32);
+  const arbiterRoomPub = (await signer("SECP_XONLY_PUB", { skHex: arbiterRoomSeed })).pubHex;
+  const mitmSeed = "83".repeat(32);
+  const mitmRoomPub = (await signer("SECP_XONLY_PUB", { skHex: mitmSeed })).pubHex;
+  const digestHex = "cc".repeat(32);
+
+  const mitmCk = await conversationKeyFromSigner({ skHex: mitmSeed, peerPubHex: buyerRoomPub, signer });
+  const mitmEv = await signNostrEvent({
+    event: {
+      kind: 1059,
+      tags: [["p", buyerRoomPub]],
+      content: await nip44Encrypt(JSON.stringify({
+        format: ACCEPT_FORMAT, type: "trade-accept", trade_id: "TRD-MITM",
+        arbiterRoomPubHex: mitmRoomPub, contractDigestHex: digestHex
+      }), mitmCk)
+    },
+    skHex: mitmSeed,
+    signer
+  });
+  const realCk = await conversationKeyFromSigner({ skHex: goodArbSk, peerPubHex: buyerRoomPub, signer });
+  const realEv = await signNostrEvent({
+    event: {
+      kind: 1059,
+      tags: [["p", buyerRoomPub]],
+      content: await nip44Encrypt(JSON.stringify({
+        format: ACCEPT_FORMAT, type: "trade-accept", trade_id: "TRD-MITM",
+        arbiterRoomPubHex: arbiterRoomPub, contractDigestHex: digestHex
+      }), realCk)
+    },
+    skHex: goodArbSk,
+    signer
+  });
+  const gotRoom = await waitForArbiterAccept({
+    client: { queryOnce: async () => [mitmEv, realEv] },
+    tradeId: "TRD-MITM",
+    localRoomSeedHex: buyerRoomSeed,
+    localRoomPubHex: buyerRoomPub,
+    expectedArbiterPubHex: goodArbPub,
+    contractDigestHex: digestHex,
+    signer,
+    attempts: 1
+  });
+  assert.equal(gotRoom, arbiterRoomPub, "MITM trade-accept must be ignored in favor of arbiter-signed accept");
+
+  // 3. Wire-relayed dispute ticket through sendKind1059 passes verifyDisputeTicket
+  const buyerSk = "91".repeat(32);
+  const sellerSk = "92".repeat(32);
+  const buyerPub = (await signer("SECP_XONLY_PUB", { skHex: buyerSk })).pubHex;
+  const sellerPub = (await signer("SECP_XONLY_PUB", { skHex: sellerSk })).pubHex;
+  const contract = {
+    tradeId: "TRD-WIRE-36",
+    offerEventId: "ev-36",
+    buyerNostrPub: buyerPub,
+    sellerNostrPub: sellerPub,
+    arbiterNostrPub: goodArbPub,
+    buyerRoomPubHex: buyerRoomPub,
+    sellerRoomPubHex: "93".repeat(32),
+    buyerPayoutAddress: MAINNET_RECIPIENT,
+    sellerRefundAddress: MAINNET_FEE_ADDRESS,
+    amountAtomic: "500000000000",
+    feeBps: 50,
+    protocolFeeAddress: PROTOCOL_FEE_ADDRESS,
+    arbiterFeeAddress: MAINNET_FEE_ADDRESS,
+    paymentWindowSec: 5400
+  };
+  const sb = await signTradeContract({ contract, role: "buyer", skHex: buyerSk, signer });
+  const ss = await signTradeContract({ contract, role: "seller", skHex: sellerSk, signer });
+  const bus = new LocalRelayBus();
+  await sendDisputeTicket({
+    activeTrade: {
+      tradeId: contract.tradeId,
+      contract,
+      contractSignatures: { buyer: sb.sigHex, seller: ss.sigHex },
+      contractDigestHex: sb.digestHex,
+      localRoomSeedHex: buyerRoomSeed,
+      depositTxid: "dd".repeat(32),
+      ceremony: { roleIndex: 1 }
+    },
+    signer,
+    transport: bus,
+    signDigest: async (msgHex) => (await signer("BIP340_SIGN", { skHex: buyerSk, msgHex, auxHex: "02".repeat(32) })).sigHex
+  });
+  const wireEv = bus.log[0];
+  assert.equal(wireEv.tags.some(([t]) => t === "type"), false, "kind 1059 must not leak cleartext type tag");
+  assert.equal(await verifyNostrEvent(wireEv, signer), true);
+  const arbCk = await conversationKeyFromSigner({ skHex: goodArbSk, peerPubHex: wireEv.pubkey, signer });
+  const wireMsg = JSON.parse(await nip44Decrypt(wireEv.content, arbCk));
+  const wireCheck = await verifyDisputeTicket({ ticket: wireMsg, trade: { contractDigestHex: sb.digestHex }, signerCall: signer });
+  assert.equal(wireCheck.disputedBy, buyerPub);
+
+  // 4. Subaddress tx_extra tag 0x04 additional pubkeys scan
+  const spendScalar = new Uint8Array(32).fill(5);
+  const viewScalar = new Uint8Array(32).fill(6);
+  const primaryPub = ed25519ScalarToPoint(new Uint8Array(32).fill(12));
+  const addPub0 = ed25519ScalarToPoint(new Uint8Array(32).fill(13));
+  const addPub1 = ed25519ScalarToPoint(new Uint8Array(32).fill(14));
+  const spendPub = ed25519ScalarToPoint(spendScalar);
+  const deriv = ed25519PointScalarMul(
+    ed25519PointScalarMul(addPub1, viewScalar),
+    Uint8Array.from([8, ...new Uint8Array(31)])
+  );
+  const hs = ed25519ScalarReduce(keccak256(Uint8Array.from([...deriv, ...encodeVarint(1)])));
+  const outKey1 = ed25519PointAdd(ed25519ScalarToPoint(hs), spendPub);
+  const scannedSub = scanTransactionOutputs({
+    tx: {
+      extra: [0x01, ...primaryPub, 0x04, 0x02, ...addPub0, ...addPub1],
+      vout: [
+        { target: { tagged_key: { key: "11".repeat(32), view_tag: "00" } } },
+        { target: { tagged_key: { key: bytesToHex(outKey1), view_tag: "00" } } }
+      ]
+    },
+    viewScalarHex: bytesToHex(viewScalar),
+    spendPubHex: bytesToHex(spendPub)
+  });
+  assert.equal(scannedSub.matches.length, 1);
+  assert.equal(scannedSub.matches[0].outputIndex, 1);
 });

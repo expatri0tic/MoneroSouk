@@ -118,20 +118,25 @@ export async function filterVouchedArbiters({
   profiles = [],
   events = [],
   ownerPubkey = BOOTSTRAP_OWNER_PUBKEY,
-  verifyEvent = null
+  verifyEvent = null,
+  minListCreatedAt = 0,
+  nowSec = Math.floor(Date.now() / 1000)
 } = {}) {
   const owner = String(ownerPubkey || "").toLowerCase();
+  const maxAllowedTs = Number(nowSec) + 600;
   const vouchEvents = [];
   for (const ev of events) {
     if (!ev || ev.pubkey?.toLowerCase() !== owner) continue;
     if (ev.kind !== 8 && ev.kind !== 30008) continue;
-    if (verifyEvent && ev.id && ev.sig) {
-      if (!(await verifyEvent(ev))) continue;
-    }
+    if (Number(ev.created_at || 0) > maxAllowedTs) continue;
+    if (verifyEvent && !(await verifyEvent(ev))) continue;
     vouchEvents.push(ev);
   }
-  const lists = vouchEvents.map(parseActiveArbiterList).filter(Boolean).sort((a, b) => b.createdAt - a.createdAt);
-  const activeSet = lists.length ? new Set(lists[0].arbiters) : null;
+  const lists = vouchEvents
+    .map(parseActiveArbiterList)
+    .filter((l) => l && l.createdAt >= Number(minListCreatedAt || 0))
+    .sort((a, b) => b.createdAt - a.createdAt);
+  const activeSet = lists.length ? new Set(lists[0].arbiters) : (Number(minListCreatedAt || 0) > 0 ? new Set() : null);
   const awarded = new Set();
   for (const ev of vouchEvents) {
     if (ev.kind !== 8) continue;
@@ -151,7 +156,7 @@ export async function filterVouchedArbiters({
     const pub = String(p.pubHex || "").toLowerCase();
     if (!/^[0-9a-f]{64}$/.test(pub)) continue;
     if (p.pubkey && String(p.pubkey).toLowerCase() !== pub) continue;
-    if (raw && verifyEvent && raw.id && raw.sig && !(await verifyEvent(raw))) continue;
+    if (raw && verifyEvent && !(await verifyEvent(raw))) continue;
     if (!p.networks.map((n) => n.toLowerCase()).includes("mainnet")) continue;
     if (p.status !== "active") continue;
     if (!isMainnetAddress(p.moneroAddress)) continue;

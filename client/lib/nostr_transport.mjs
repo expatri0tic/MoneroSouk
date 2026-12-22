@@ -47,6 +47,33 @@ export async function signNostrEvent({ event, skHex, signer }) {
   })).sigHex;
   return { ...event, pubkey, created_at, tags, id, sig };
 }
+export async function computeNostrEventId(ev) {
+  if (!ev || typeof ev !== "object") throw new Error("NOSTR_BAD_EVENT");
+  const pubkey = String(ev.pubkey || "").toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(pubkey)) throw new Error("NOSTR_BAD_PUBKEY");
+  if (!Number.isInteger(ev.created_at) || !Number.isInteger(ev.kind)) throw new Error("NOSTR_BAD_EVENT");
+  if (!Array.isArray(ev.tags) || typeof ev.content !== "string") throw new Error("NOSTR_BAD_EVENT");
+  return bytesToHex(
+    await sha256(utf8Bytes(JSON.stringify([0, pubkey, ev.created_at, ev.kind, ev.tags, ev.content])))
+  );
+}
+export async function verifyNostrEvent(ev, signer) {
+  try {
+    if (!ev || typeof signer !== "function") return false;
+    const id = String(ev.id || "").toLowerCase();
+    const pubkey = String(ev.pubkey || "").toLowerCase();
+    const sig = String(ev.sig || "").toLowerCase();
+    if (!/^[0-9a-f]{64}$/.test(id) || !/^[0-9a-f]{64}$/.test(pubkey) || !/^[0-9a-f]{128}$/.test(sig)) {
+      return false;
+    }
+    const expectedId = await computeNostrEventId({ ...ev, pubkey });
+    if (expectedId !== id) return false;
+    const r = await signer("BIP340_VERIFY", { pubHex: pubkey, msgHex: expectedId, sigHex: sig });
+    return Boolean(r && r.valid === true);
+  } catch (_) {
+    return false;
+  }
+}
 export function buildOfferEventTemplate({
   offerId,
   side,

@@ -347,10 +347,18 @@ export async function tradeContractDigestHex(input) {
   const c = canonicalContract(input);
   return bytesToHex(await sha256(utf8Bytes(JSON.stringify(c))));
 }
+async function verifyContractAddresses(c, signer) {
+  for (const field of ["buyerPayoutAddress", "sellerRefundAddress", "protocolFeeAddress", "arbiterFeeAddress"]) {
+    const r = await signer("VALIDATE_ADDRESS", { net: 0, address: c[field] });
+    if (!r || !r.valid) throw new Error(`BAD_MAINNET_ADDRESS:${field}`);
+  }
+}
 export async function signTradeContract({ contract, role, skHex, signer, auxHex = null }) {
   if (role !== "buyer" && role !== "seller") throw new Error("BAD_CONTRACT_SIGNER_ROLE");
   if (!/^[0-9a-f]{64}$/i.test(String(skHex || ""))) throw new Error("BAD_CONTRACT_SIGNER_KEY");
-  const digestHex = await tradeContractDigestHex(contract);
+  const c = canonicalContract(contract);
+  await verifyContractAddresses(c, signer);
+  const digestHex = await tradeContractDigestHex(c);
   let aux = auxHex;
   if (!aux) { aux = new Uint8Array(32); globalThis.crypto.getRandomValues(aux); aux = bytesToHex(aux); }
   const out = await signer("BIP340_SIGN", { skHex, msgHex: digestHex, auxHex: aux });
@@ -358,6 +366,7 @@ export async function signTradeContract({ contract, role, skHex, signer, auxHex 
 }
 export async function verifyTradeContract({ contract, signatures, signer }) {
   const c = canonicalContract(contract);
+  await verifyContractAddresses(c, signer);
   const digestHex = await tradeContractDigestHex(c);
   const buyerSig = signatures && (signatures.buyer || signatures.buyerSignature);
   const sellerSig = signatures && (signatures.seller || signatures.sellerSignature);
