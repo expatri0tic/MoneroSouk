@@ -35,6 +35,10 @@ fn ed_clamp(seed: &[u8]) -> Result<(DalekScalar, [u8; 32]), i32> {
 
 fn ed_point_bytes(p: &curve25519_dalek::edwards::EdwardsPoint) -> [u8; 32] { p.compress().to_bytes() }
 
+fn is_small_order_point(p: &curve25519_dalek::edwards::EdwardsPoint) -> bool {
+  p.mul_by_cofactor() == curve25519_dalek::edwards::EdwardsPoint::identity()
+}
+
 pub fn ed25519_pub(seed: &[u8]) -> Result<[u8; 32], i32> {
   let (a, _) = ed_clamp(seed)?;
   Ok(ed_point_bytes(&(ED25519_BASEPOINT_POINT * a)))
@@ -69,6 +73,9 @@ pub fn ed25519_verify(pub32: &[u8], msg: &[u8], sig64: &[u8]) -> Result<bool, i3
   let sig: [u8; 64] = sig64.try_into().map_err(|_| -1)?;
   let a = CompressedEdwardsY(p).decompress().ok_or(-2)?;
   let r = CompressedEdwardsY(sig[.. 32].try_into().unwrap()).decompress().ok_or(-2)?;
+  if is_small_order_point(&a) || is_small_order_point(&r) {
+    return Ok(false);
+  }
   let s = match Option::<DalekScalar>::from(DalekScalar::from_canonical_bytes(sig[32 ..].try_into().unwrap())) {
     Some(v) => v,
     None => return Ok(false),
@@ -120,9 +127,13 @@ pub fn ed25519_shared_secret(seed: &[u8], peer_pub: &[u8]) -> Result<[u8; 32], i
   a[0] &= 248;
   a[31] &= 127;
   a[31] |= 64;
+  let peer = point(peer_pub)?;
+  if is_small_order_point(&peer) {
+    return Err(-3);
+  }
   let secret = DalekScalar::from_bytes_mod_order(a);
-  let shared = point(peer_pub)? * secret;
-  if shared == curve25519_dalek::edwards::EdwardsPoint::identity() {
+  let shared = peer * secret;
+  if is_small_order_point(&shared) {
     return Err(-3);
   }
   Ok(shared.compress().to_bytes())
@@ -131,13 +142,17 @@ pub fn ed25519_shared_secret(seed: &[u8], peer_pub: &[u8]) -> Result<[u8; 32], i
 pub fn derive_output_key(tx_pub: &[u8], view_scalar: &[u8], spend_pub: &[u8], output_index: u32) -> Result<[u8; 32], i32> {
   let v = scalar(view_scalar)?;
   let r = point(tx_pub)?;
+  let spend = point(spend_pub)?;
+  if is_small_order_point(&spend) {
+    return Err(-2);
+  }
   let d0 = r * v;
   let deriv = d0.mul_by_cofactor().compress().to_bytes();
   let mut hs_in = Vec::with_capacity(32 + 5);
   hs_in.extend_from_slice(&deriv);
   encode_varint(output_index as u64, &mut hs_in);
   let hs = DalekScalar::from_bytes_mod_order(keccak256(&hs_in));
-  let out = (ED25519_BASEPOINT_POINT * hs) + point(spend_pub)?;
+  let out = (ED25519_BASEPOINT_POINT * hs) + spend;
   Ok(out.compress().to_bytes())
 }
 

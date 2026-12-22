@@ -67,10 +67,9 @@ fn extract_tx_keys(extra: &[u8]) -> Result<(Vec<[u8; 32]>, Vec<[u8; 32]>), i32> 
         }
         if tag == 2 {
           let len = extra[i] as usize;
-          i += 1 + len;
+          i = i.checked_add(1).and_then(|v| v.checked_add(len)).ok_or(-2)?;
         } else {
           // merge-mining field: varint length envelope
-          let start = i;
           let mut val = 0u64;
           let mut shift = 0;
           loop {
@@ -85,7 +84,8 @@ fn extract_tx_keys(extra: &[u8]) -> Result<(Vec<[u8; 32]>, Vec<[u8; 32]>), i32> 
             }
             shift += 7;
           }
-          i = start + val as usize;
+          let len = usize::try_from(val).map_err(|_| -2)?;
+          i = i.checked_add(len).ok_or(-2)?;
         }
       }
       4 => {
@@ -107,8 +107,9 @@ fn extract_tx_keys(extra: &[u8]) -> Result<(Vec<[u8; 32]>, Vec<[u8; 32]>), i32> 
           return Err(-2);
         }
         for _ in 0 .. count {
-          let b: [u8; 32] = extra.get(i .. i + 32).ok_or(-2)?.try_into().unwrap();
-          i += 32;
+          let end = i.checked_add(32).ok_or(-2)?;
+          let b: [u8; 32] = extra.get(i .. end).ok_or(-2)?.try_into().unwrap();
+          i = end;
           extra_keys.push(b);
         }
       }
@@ -127,7 +128,8 @@ fn extract_tx_keys(extra: &[u8]) -> Result<(Vec<[u8; 32]>, Vec<[u8; 32]>), i32> 
           }
           shift += 7;
         }
-        i += count as usize;
+        let len = usize::try_from(count).map_err(|_| -2)?;
+        i = i.checked_add(len).ok_or(-2)?;
       }
       _ => return Err(-2),
     }
@@ -255,6 +257,9 @@ pub fn build_live_input(
       varint(o as u64, &mut si);
       let shared = MScalar::hash(&si);
       let (mask, amount) = decrypt_commitment(shared, &proofs_base.encrypted_amounts[o])?;
+      if amount == 0 {
+        continue;
+      }
       let com = Commitment::new(mask, amount);
       if com.commit().compress() != real_com {
         continue;
@@ -286,4 +291,19 @@ pub fn build_live_input(
     }
   }
   Err(-3)
+}
+
+#[cfg(test)]
+mod tests {
+  use super::extract_tx_keys;
+
+  #[test]
+  fn extract_tx_keys_handles_merge_mining_before_tx_pubkey() {
+    let mut extra = vec![0x03, 0x04, 0xaa, 0xbb, 0xcc, 0xdd, 0x01];
+    let pk = [0x42u8; 32];
+    extra.extend_from_slice(&pk);
+    let (primary, additional) = extract_tx_keys(&extra).expect("tag 0x03 must advance past varint + body");
+    assert_eq!(primary, vec![pk]);
+    assert!(additional.is_empty());
+  }
 }

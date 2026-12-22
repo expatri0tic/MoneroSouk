@@ -362,3 +362,42 @@ fn abi_v5_build_and_sign_stagenet_style_tx() {
     assert_eq!(err, abi::E_CRYPTO);
   }
 }
+
+#[test]
+fn abi_validate_address_enforces_checksum_network_and_length() {
+  let main_sub = b"85EV6M5kTmkBpaSctZuGVcZ429VcJvgvAYsMaVchp4PLZTSxPF8VXir1QjcuwPWp8Y74vVtQH9h4bLQUWef2dQJsCXxLM4f";
+  let main_std = b"44AFFq5kSiGBoZ4NMDwYtN18obc8AemS33DBLWs3H7otXft3XjrpDtQGv7SqSsaBYBb98uNbr2VBBEt7f2wfn3RVGQBEP3A";
+  let stage_std = b"54SYHiF6rYd6ZxrxBFzobgXRVWeMvwCXvdPREvGNb6X5N5LrYdBM2mSJhzPo9SR2VzXPJPRv1wBsu8AbZFAfc8wQNqC78Et";
+
+  assert_eq!(abi::validate_address(0, main_sub), 1);
+  assert_eq!(abi::validate_address(0, main_std), 1);
+  assert_eq!(abi::validate_address(1, main_sub), 0);
+  assert_eq!(abi::validate_address(0, stage_std), 0);
+  assert_eq!(abi::validate_address(1, stage_std), 1);
+  assert_eq!(abi::validate_address(9, main_sub), abi::E_ARGS);
+  assert_eq!(abi::validate_address(0, &main_sub[.. 94]), 0);
+
+  let mut typo = *main_sub;
+  typo[94] = b'e';
+  assert_eq!(abi::validate_address(0, &typo), 0, "1-char checksum typo must fail closed");
+}
+
+#[test]
+fn ed25519_rejects_small_order_identity_forgery() {
+  use xmr_counter_wasm_signer::crypto;
+
+  let mut id_point = [0u8; 32];
+  id_point[0] = 1;
+  let mut forged_sig = [0u8; 64];
+  forged_sig[0] = 1;
+  assert_eq!(
+    crypto::ed25519_verify(&id_point, b"forged message", &forged_sig).unwrap(),
+    false
+  );
+  assert_eq!(crypto::ed25519_shared_secret(&[7u8; 32], &id_point), Err(-3));
+
+  let seed = [9u8; 32];
+  let pk = crypto::ed25519_pub(&seed).unwrap();
+  let sig = crypto::ed25519_sign(&seed, b"genuine message").unwrap();
+  assert_eq!(crypto::ed25519_verify(&pk, b"genuine message", &sig).unwrap(), true);
+}

@@ -447,6 +447,31 @@ fn parse_address(bytes: &[u8], network: Network) -> Result<MoneroAddress, i32> {
   MoneroAddress::from_str(network, s).map_err(|_| E_FORMAT)
 }
 
+/// Validate a 95-char standard or subaddress Monero address (Base58 Keccak-256
+/// checksum, network byte, and Ed25519 spend/view point decompression).
+/// Returns 1 when valid, 0 when invalid, negative on bad network selector.
+pub fn validate_address(net: u32, addr_bytes: &[u8]) -> i32 {
+  let network = match network_of(net) {
+    Ok(n) => n,
+    Err(e) => return e,
+  };
+  if addr_bytes.len() != 95 {
+    return 0;
+  }
+  if net == 0 && addr_bytes[0] != b'4' && addr_bytes[0] != b'8' {
+    return 0;
+  }
+  let s = match std::str::from_utf8(addr_bytes) {
+    Ok(v) => v,
+    Err(_) => return 0,
+  };
+  if MoneroAddress::from_str(network, s).is_ok() {
+    1
+  } else {
+    0
+  }
+}
+
 /// Legacy address for `(network, spend public key, view secret scalar)`.
 ///
 /// `net`: 0 = mainnet, 1 = stagenet, 2 = testnet. The view scalar is what the
@@ -1064,7 +1089,11 @@ pub fn sign_preprocess(
     return Err(E_ARGS);
   }
   let mut rng = seed_rng(seed)?;
-  let keys = ThresholdKeys::<Ed25519>::read(&mut &keys_blob[..]).map_err(|_| E_FORMAT)?;
+  let mut keys_rd = &keys_blob[..];
+  let keys = ThresholdKeys::<Ed25519>::read(&mut keys_rd).map_err(|_| E_FORMAT)?;
+  if !keys_rd.is_empty() {
+    return Err(E_FORMAT);
+  }
   let decoys = parse_ring(ring_buf, real_index)?;
   let real_mask_scalar = Scalar::from(dscalar(input_mask)?);
   let ctx = ClsagContext::new(decoys, Commitment::new(real_mask_scalar, amount))
@@ -1204,8 +1233,16 @@ pub fn tx_preprocess(
   expected_digest: &[u8],
 ) -> Result<Vec<u8>, i32> {
   let mut rng = seed_rng(seed)?;
-  let keys = ThresholdKeys::<Ed25519>::read(&mut &keys_blob[..]).map_err(|_| E_FORMAT)?;
-  let tx = SignableTransaction::read(&mut &txblob[..]).map_err(|_| E_FORMAT)?;
+  let mut keys_rd = &keys_blob[..];
+  let keys = ThresholdKeys::<Ed25519>::read(&mut keys_rd).map_err(|_| E_FORMAT)?;
+  if !keys_rd.is_empty() {
+    return Err(E_FORMAT);
+  }
+  let mut tx_rd = &txblob[..];
+  let tx = SignableTransaction::read(&mut tx_rd).map_err(|_| E_FORMAT)?;
+  if !tx_rd.is_empty() {
+    return Err(E_FORMAT);
+  }
   if !expected_digest.is_empty() {
     if expected_digest.len() != 32 {
       return Err(E_ARGS);
@@ -1424,6 +1461,11 @@ pub extern "C" fn xmr_encode_address(
     out_ptr,
     out_len,
   )
+}
+
+#[no_mangle]
+pub extern "C" fn xmr_validate_address(net: u32, addr_ptr: u32, addr_len: u32) -> i32 {
+  validate_address(net, slice(addr_ptr, addr_len))
 }
 
 #[allow(clippy::too_many_arguments)]

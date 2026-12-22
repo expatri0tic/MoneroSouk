@@ -56,7 +56,7 @@
     "lib/wasm_signer_runtime.mjs": "b4b23435742fc02ac1e07e5304938960fcd68819fc32a91556edc7a5f7941608",
     "lib/watermark.mjs": "0ad679dd7af08c9026b2141e787d5bcc171ba8adec3de5c13d20258d03b4b971",
     "manifest.webmanifest": "4e3bccc269a79fd2fe1693f28a3bdce35ebceda3ae1eea5f28bfe2a5e9053a48",
-    "monero_2of3.wasm": "1a46fc4f70773d8795991c9da6c89cb8c29a600fda9b125d16dec50303f986f0",
+    "monero_2of3.wasm": "63d1a9551bdcaae8f6e9bd230e9a09f70aacb92cd695af1b223a352b21beab9f",
     "styles.css": "9ec28634eee7f5b50c09d7617e38a2834e5f5be99f3f2fcd559ddba803d4f9f9",
     "sw.js": "edb86999cf20f1d23f8e2dfb638affd8cc1ce9ae7fd0c679c2a3641f0df0ba42",
     "vault-worker.js": "59b4023e4dc5e25b0daac8e6ec77052eb124ffa219a927b5fc3a9b8a5ec56332"
