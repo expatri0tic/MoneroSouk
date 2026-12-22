@@ -118,6 +118,8 @@ import {
 } from "../client/lib/trade_room.mjs";
 import {
   NostrRelayClient,
+  signNostrEvent,
+  verifyNostrEvent,
   buildOfferEventTemplate,
   buildArbiterProfileTemplate,
   OFFER_NAMESPACE,
@@ -166,7 +168,11 @@ import { qrMatrix, qrPath } from "../client/lib/arbiter_qr.mjs";
 import { seedHexToMnemonic, mnemonicToSeedHex } from "../client/lib/seed_backup.mjs";
 import {
   verifyDisputeTicket,
-  sendDisputeTicket, buildTradeInvite } from "../client/lib/arbiter_desk.mjs";
+  sendDisputeTicket,
+  waitForArbiterAccept,
+  ACCEPT_FORMAT,
+  buildTradeInvite
+} from "../client/lib/arbiter_desk.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const CATALOG = JSON.parse(fs.readFileSync(path.join(ROOT, "client/data/rails.json"), "utf8"));
@@ -479,6 +485,7 @@ test("08: wasm per-party DKG (3 parties) agrees on group key and fails closed on
   );
   assert.equal(bad.n, -3);
 
+  assert.equal(e.xmr_view_scalar, undefined, "public view scalar derivation must not be exported");
   const groupPubs = [];
   const keyLens = [];
   const views = [];
@@ -486,13 +493,12 @@ test("08: wasm per-party DKG (3 parties) agrees on group key and fails closed on
     const r = call([r1, pins, r2All], 4096, (p, o, cap) =>
       e.xmr_dkg_finalize(handles[i], p[0], r1.length, p[1], pins.length, p[2], r2All.length, o, cap)
     );
-    assert.ok(r.n > 32, `dkg_finalize failed: ${r.n}`);
+    assert.ok(r.n > 64, `dkg_finalize failed: ${r.n}`);
     const groupPub = r.out.subarray(0, 32);
+    const viewScalar = r.out.subarray(32, 64);
     groupPubs.push(Buffer.from(groupPub).toString("hex"));
-    keyLens.push(r.n - 32);
-    const v = call([groupPub], 64, (p, o, cap) => e.xmr_view_scalar(p[0], 32, o, cap));
-    assert.equal(v.n, 32);
-    views.push(Buffer.from(v.out).toString("hex"));
+    keyLens.push(r.n - 64);
+    views.push(Buffer.from(viewScalar).toString("hex"));
   }
   assert.equal(groupPubs[0], groupPubs[1]);
   assert.equal(groupPubs[1], groupPubs[2]);
@@ -643,10 +649,14 @@ test("11: fixture deposit tx + BUILD_LIVE_INPUT builds real inputs for 2-of-3 tx
   const dispute = await makeSignedRoom("TRD-TX-11B", [2, 3], "PROTOCOL", MAINNET_RECIPIENT, PROTOCOL_FEE_ADDRESS, 50, null);
   assert.equal(dispute.signed.every((s) => s.txidHex === dispute.signed[0].txidHex), true);
 
-  const tipped = await makeSignedRoom("TRD-TX-11C", [1, 2], "ARBITER", MAINNET_RECIPIENT, MAINNET_RECIPIENT, 100, null);
+  const tipped = await makeSignedRoom("TRD-TX-11C", [1, 3], "ARBITER", MAINNET_RECIPIENT, MAINNET_RECIPIENT, 100, null);
   assert.equal(tipped.signed[0].tip, "23958678600");
   assert.notEqual(tipped.signed[0].txidHex, first.txidHex);
   assert.notEqual(tipped.signed[0].txidHex, dispute.signed[0].txidHex);
+  await assert.rejects(
+    () => makeSignedRoom("TRD-TX-11-BYPASS", [1, 2], "ARBITER", MAINNET_RECIPIENT, MAINNET_RECIPIENT, 50, null),
+    /PROTOCOL_FEE_ADDRESS_MISMATCH/
+  );
 
   const feeDestA = await signer("BUILD_TX", {
     hf: 16, net: 0, ovkHex: ovk, inputsHex: fixture.inputsHex, recipient: MAINNET_RECIPIENT,
@@ -817,19 +827,20 @@ test("13: live Nostr transport runs 3-party DKG + 2-of-3 signing over WebSocket 
     // may appear in any relay frame or stored event content.
     assert.equal(r2Outputs.length, 3);
     for (const r2Hex of r2Outputs) {
-      assert.equal(r2Hex.length % 200, 0);
-      for (let off = 0; off < r2Hex.length; off += 200) {
-        const packet = r2Hex.slice(off, off + 200);
+      assert.equal(r2Hex.length % 264, 0);
+      for (let off = 0; off < r2Hex.length; off += 264) {
+        const packet = r2Hex.slice(off, off + 264);
         assert.equal(relay.frames.some((f) => f.includes(packet)), false, "plaintext R2 packet leaked");
       }
     }
     for (const event of relay.events.values()) {
       assert.equal(String(event.content || "").includes("r2Hex"), false);
       assert.equal(String(event.content || "").includes("DKG_R2"), false);
+      assert.equal(String(event.content || "").includes("viewScalarHex"), false);
     }
-    assert.equal(relay.frames.some((f) => f.includes("r2Hex") || f.includes("DKG_R2")), false);
+    assert.equal(relay.frames.some((f) => f.includes("r2Hex") || f.includes("DKG_R2") || f.includes("viewScalarHex")), false);
 
-    // Mandatory R2 split: two 100-byte packets must become two separately
+    // Mandatory R2 split: two 132-byte packets must become two separately
     // encrypted, peer-addressed events; never one concatenated blob.
     const splitEvents = [];
     const splitTransport = { publish: async (ev) => { splitEvents.push(ev); } };
@@ -847,8 +858,8 @@ test("13: live Nostr transport runs 3-party DKG + 2-of-3 signing over WebSocket 
     for (const c of splitParties) {
       c.setPeers(splitParties.map((x) => ({ role: x.roleIndex, roomPubHex: x.roomPubHex })));
     }
-    const p2 = "01000200" + "ab".repeat(96);
-    const p3 = "01000300" + "cd".repeat(96);
+    const p2 = "01000200" + "ab".repeat(128);
+    const p3 = "01000300" + "cd".repeat(128);
     await splitParties[0]._sendDkgR2(p2 + p3);
     assert.equal(splitEvents.length, 2, "one relay event per R2 target");
     for (const ev of splitEvents) {
@@ -862,7 +873,7 @@ test("13: live Nostr transport runs 3-party DKG + 2-of-3 signing over WebSocket 
       });
       const rumor = JSON.parse(await nip44Decrypt(ev.content, ck));
       assert.equal(rumor.round, "DKG_R2");
-      assert.equal(rumor.payload.r2Hex.length, 200);
+      assert.equal(rumor.payload.r2Hex.length, 264);
       assert.ok(rumor.payload.r2Hex === p2 || rumor.payload.r2Hex === p3);
     }
   } finally {
@@ -1474,9 +1485,12 @@ test("21: all 29 currencies, 26 locale files, RTL helper and warning-gate onion 
   assert.equal(fakeDoc.documentElement.dir, "ltr");
 });
 
-test("22: service worker v2.0.18 lazy-loads non-English locales", () => {
+test("22: service worker v2.0.19 lazy-loads non-English locales and verifies asset hashes", () => {
   const sw = fs.readFileSync(path.join(ROOT, "client/sw.js"), "utf8");
-  assert.ok(sw.includes('const CACHE = "monerosouk-v2.0.18";'));
+  assert.ok(sw.includes('const CACHE = "monerosouk-v2.0.19";'));
+  assert.ok(sw.includes("ASSET_HASHES"));
+  assert.ok(sw.includes("SW_INTEGRITY_MISMATCH"));
+  assert.ok(sw.includes('if (e.data === "SKIP_WAITING") self.skipWaiting();'));
   assert.ok(sw.includes('"./i18n/en.json"'));
   assert.ok(sw.includes('"./lib/rtl.mjs"'));
   for (const locale of ["zh", "hi", "ar", "fr", "bn", "ur", "ru", "de", "ja", "pcm", "vi", "tl", "es", "pt", "id", "sw", "th"]) {
@@ -1661,7 +1675,7 @@ test("25: arbitrate page is static, dash-free, no XSS sinks, and carries keyfile
   assert.ok(html.includes("monerosouk-arbiter-keyfile.json"));
   assert.ok(html.includes("PGP signed challenge text"));
   assert.ok(html.includes("Build Application Packet"));
-  assert.ok(html.includes("/app/#arbiter-apply"));
+  assert.ok(html.includes("https://github.com/expatri0tic/MoneroSouk/issues/new"));
   assert.ok(html.includes('http-equiv="onion-location"'));
   assert.equal(html.includes("innerHTML"), false);
   assert.equal(html.includes("outerHTML"), false);
@@ -1791,12 +1805,12 @@ test("27: release pages and docs carry Mainnet Beta, onion-location and zero das
   assert.equal(index.includes("Test network only"), false);
   for (const doc of ["README.md", "VERIFYING.md", "site/verify.html"]) {
     const text = fs.readFileSync(path.join(ROOT, doc), "utf8");
-    assert.ok(/v0\.2\.0-beta\.[12]/.test(text), `${doc} release tag`);
+    assert.ok(/v0\.2\.0-beta\.5/.test(text), `${doc} release tag`);
     assert.ok(text.includes("1 XMR"), `${doc} 1 XMR cap`);
     assert.ok(text.includes("4A72 3993 EA02 5855 E799 A0C1 CF39 A7C1 D2E1 C8EC") || text.includes("4A723993EA025855E799A0C1CF39A7C1D2E1C8EC"), `${doc} fingerprint`);
   }
-  assert.ok(fs.readFileSync(path.join(ROOT, "README.md"), "utf8").includes("v0.2.0-beta.2"));
-  assert.ok(fs.readFileSync(path.join(ROOT, "SECURITY.md"), "utf8").includes("v0.2.0-beta.2"));
+  assert.ok(fs.readFileSync(path.join(ROOT, "README.md"), "utf8").includes("v0.2.0-beta.5"));
+  assert.ok(fs.readFileSync(path.join(ROOT, "SECURITY.md"), "utf8").includes("v0.2.0-beta.5"));
 });
 
 test("28: clearnet single-primary broadcast happy path and failover without get_outs retry", async () => {
@@ -2160,4 +2174,320 @@ test("34: GBP + global currencies, universal custom payment methods, and homepag
   assert.ok(idx.includes("script-src 'self' 'wasm-unsafe-eval'"), "CSP must permit WASM");
   const home = fs.readFileSync(path.join(ROOT, "site/index.html"), "utf8");
   assert.equal(home.includes("<h3>Open source</h3>"), false, "redundant Open source tile removed");
+});
+
+test("35: f1_repro co-signer rejects swapped txHex outputs, zero-fee tx, and WASM coalition fee bypass", async () => {
+  const wasm = fs.readFileSync(path.join(ROOT, "client", "monero_2of3.wasm"));
+  const { instance } = await WebAssembly.instantiate(wasm, {});
+  const abi = createSignerAbi(instance.exports);
+  const signer = async (op, payload) => abi.call(op, payload);
+  const fx = JSON.parse(fs.readFileSync(path.join(ROOT, "tests", "fixtures", "live_deposit_fixture.json"), "utf8"));
+  const attackerAddr = fx.depositAddress;
+
+  // Checksum address validation via WASM
+  assert.equal((await signer("VALIDATE_ADDRESS", { net: 0, address: MAINNET_RECIPIENT })).valid, true);
+  assert.equal((await signer("VALIDATE_ADDRESS", { net: 0, address: MAINNET_FEE_ADDRESS })).valid, true);
+  assert.equal((await signer("VALIDATE_ADDRESS", { net: 0, address: MAINNET_FEE_ADDRESS.slice(0, -1) + "e" })).valid, false);
+
+  // Mainnet zero-fee or <50 bps fails closed inside Rust WASM BUILD_TX
+  await assert.rejects(() => signer("BUILD_TX", {
+    hf: 16, net: 0, ovkHex: "ab".repeat(32), inputsHex: fx.inputsHex,
+    recipient: MAINNET_RECIPIENT, tip: "", tipBps: 0, change: fx.depositAddress,
+    feePerWeight: 20000, feeMask: 10000
+  }), /WASM_ABI_ERROR:-1/);
+
+  // f1_repro: malicious proposer builds a real tx paying attackerAddr, then lies in TX_PROPOSAL
+  const evilBuilt = await signer("BUILD_TX", {
+    hf: 16, net: 0, ovkHex: "ab".repeat(32), inputsHex: fx.inputsHex,
+    recipient: attackerAddr, tip: PROTOCOL_FEE_ADDRESS, tipBps: 50, change: fx.depositAddress,
+    feePerWeight: 20000, feeMask: 10000
+  });
+  const bus = new LocalRelayBus();
+  const buyer = new TradeRoomCeremony({ tradeId: "TRD-F1-REPRO", role: 1, signer, transport: bus });
+  const seller = new TradeRoomCeremony({ tradeId: "TRD-F1-REPRO", role: 2, signer, transport: bus });
+  await buyer.initRoomKey();
+  await seller.initRoomKey();
+  for (const [idx, c] of [[0, buyer], [1, seller]]) {
+    c.keysHex = fx.keys[idx];
+    c.groupPubHex = fx.groupPubHex;
+    c.viewScalarHex = fx.viewScalarHex;
+    c.depositAddress = fx.depositAddress;
+    c.depositReady = true;
+    c.state = "DKG_FINALIZED";
+  }
+  const peers = [{ role: 1, roomPubHex: buyer.roomPubHex }, { role: 2, roomPubHex: seller.roomPubHex }];
+  buyer.setPeers(peers);
+  seller.setPeers(peers);
+  seller.attach();
+
+  const attempt = "f1f1f1f100000001";
+  await buyer._send("TX_PROPOSAL", {
+    ...evilBuilt,
+    attempt,
+    recipient: MAINNET_RECIPIENT,
+    feeAddress: PROTOCOL_FEE_ADDRESS,
+    feeBps: 50
+  }, attempt);
+
+  await assert.rejects(
+    () => seller.runTxCeremony({
+      coalition: [1, 2],
+      recipient: MAINNET_RECIPIENT,
+      tip: PROTOCOL_FEE_ADDRESS,
+      tipBps: 50,
+      inputsHex: fx.inputsHex,
+      ovkHex: "ab".repeat(32)
+    }),
+    /WASM_ABI_ERROR:-3/
+  );
+
+  // Direct WASM coalition check: [1, 2] cannot co-sign a non-protocol fee destination even if JS checks are removed
+  const arbTx = await signer("BUILD_TX", {
+    hf: 16, net: 0, ovkHex: "ab".repeat(32), inputsHex: fx.inputsHex,
+    recipient: MAINNET_RECIPIENT, tip: MAINNET_RECIPIENT, tipBps: 50, change: fx.depositAddress,
+    feePerWeight: 20000, feeMask: 10000
+  });
+  const pre1 = await signer("TX_PREPROCESS", {
+    keysHex: fx.keys[0], txHex: arbTx.txHex, txLockDigestHex: arbTx.txLockDigestHex,
+    recipient: MAINNET_RECIPIENT, feeAddress: MAINNET_RECIPIENT, change: fx.depositAddress,
+    feeBps: 50, minPrincipal: arbTx.principal, seedHex: "11".repeat(32)
+  });
+  const pre2 = await signer("TX_PREPROCESS", {
+    keysHex: fx.keys[1], txHex: arbTx.txHex, txLockDigestHex: arbTx.txLockDigestHex,
+    recipient: MAINNET_RECIPIENT, feeAddress: MAINNET_RECIPIENT, change: fx.depositAddress,
+    feeBps: 50, minPrincipal: arbTx.principal, seedHex: "22".repeat(32)
+  });
+  await assert.rejects(
+    () => signer("TX_SHARE", { handle: pre1.handle, others: [{ participant: 2, bytesHex: pre2.preprocessHex }] }),
+    /WASM_ABI_ERROR:-3/
+  );
+});
+
+test("36: NIP-01 ev.id tamper, kind 30008 rollback, trade-accept MITM, wire dispute ticket, and subaddress 0x04 scan", async () => {
+  const wasm = fs.readFileSync(path.join(ROOT, "client", "monero_2of3.wasm"));
+  const { instance } = await WebAssembly.instantiate(wasm, {});
+  const abi = createSignerAbi(instance.exports);
+  const signer = async (op, payload) => abi.call(op, payload);
+
+  // 1. Recomputed NIP-01 ev.id blocks relay tag mutation on genuine owner-signed kind 8/30008
+  const ownerSk = "71".repeat(32);
+  const ownerPub = (await signer("SECP_XONLY_PUB", { skHex: ownerSk })).pubHex;
+  const goodArbSk = "72".repeat(32);
+  const goodArbPub = (await signer("SECP_XONLY_PUB", { skHex: goodArbSk })).pubHex;
+  const rogueArbSk = "73".repeat(32);
+  const rogueArbPub = (await signer("SECP_XONLY_PUB", { skHex: rogueArbSk })).pubHex;
+
+  const awardEv = await signNostrEvent({
+    event: buildArbiterVouchAwardTemplate({ applicantPubHex: goodArbPub, ownerPubHex: ownerPub }),
+    skHex: ownerSk,
+    signer
+  });
+  const listEv = await signNostrEvent({
+    event: buildActiveArbiterListTemplate({ pubkeys: [goodArbPub] }),
+    skHex: ownerSk,
+    signer
+  });
+  assert.equal(await verifyNostrEvent(awardEv, signer), true);
+
+  // Hostile relay keeps valid ev.id + sig but mutates tags to inject rogueArbPub
+  const mutatedAward = { ...awardEv, tags: [...awardEv.tags, ["p", rogueArbPub]] };
+  assert.equal(await verifyNostrEvent(mutatedAward, signer), false);
+  const rogueProfile = await signNostrEvent({
+    event: buildMainnetArbiterProfileTemplate({
+      pubHex: rogueArbPub,
+      handle: "Rogue",
+      moneroAddress: MAINNET_RECIPIENT,
+      status: "active"
+    }),
+    skHex: rogueArbSk,
+    signer
+  });
+  const goodProfile = await signNostrEvent({
+    event: buildMainnetArbiterProfileTemplate({
+      pubHex: goodArbPub,
+      handle: "Good",
+      moneroAddress: MAINNET_RECIPIENT,
+      status: "active"
+    }),
+    skHex: goodArbSk,
+    signer
+  });
+  const vetted = await filterVouchedArbiters({
+    profiles: [goodProfile, rogueProfile],
+    events: [mutatedAward, awardEv, listEv],
+    ownerPubkey: ownerPub,
+    verifyEvent: (ev) => verifyNostrEvent(ev, signer)
+  });
+  assert.deepEqual(vetted.map((p) => p.pubHex), [goodArbPub]);
+
+  // Rollback guard: stale kind 30008 below minListCreatedAt cannot resurrect revoked arbiter
+  const blockedStale = await filterVouchedArbiters({
+    profiles: [goodProfile],
+    events: [awardEv, { ...listEv, created_at: 100 }],
+    ownerPubkey: ownerPub,
+    minListCreatedAt: 200,
+    verifyEvent: (ev) => verifyNostrEvent(ev, signer)
+  });
+  assert.equal(blockedStale.length, 0);
+
+  // 2. trade-accept MITM: forged accept from attacker key is rejected; arbiter-signed accept succeeds
+  const buyerRoomSeed = "81".repeat(32);
+  const buyerRoomPub = (await signer("SECP_XONLY_PUB", { skHex: buyerRoomSeed })).pubHex;
+  const arbiterRoomSeed = "82".repeat(32);
+  const arbiterRoomPub = (await signer("SECP_XONLY_PUB", { skHex: arbiterRoomSeed })).pubHex;
+  const mitmSeed = "83".repeat(32);
+  const mitmRoomPub = (await signer("SECP_XONLY_PUB", { skHex: mitmSeed })).pubHex;
+  const digestHex = "cc".repeat(32);
+
+  const mitmCk = await conversationKeyFromSigner({ skHex: mitmSeed, peerPubHex: buyerRoomPub, signer });
+  const mitmEv = await signNostrEvent({
+    event: {
+      kind: 1059,
+      tags: [["p", buyerRoomPub]],
+      content: await nip44Encrypt(JSON.stringify({
+        format: ACCEPT_FORMAT, type: "trade-accept", trade_id: "TRD-MITM",
+        arbiterRoomPubHex: mitmRoomPub, contractDigestHex: digestHex
+      }), mitmCk)
+    },
+    skHex: mitmSeed,
+    signer
+  });
+  const realCk = await conversationKeyFromSigner({ skHex: goodArbSk, peerPubHex: buyerRoomPub, signer });
+  const realEv = await signNostrEvent({
+    event: {
+      kind: 1059,
+      tags: [["p", buyerRoomPub]],
+      content: await nip44Encrypt(JSON.stringify({
+        format: ACCEPT_FORMAT, type: "trade-accept", trade_id: "TRD-MITM",
+        arbiterRoomPubHex: arbiterRoomPub, contractDigestHex: digestHex
+      }), realCk)
+    },
+    skHex: goodArbSk,
+    signer
+  });
+  const gotRoom = await waitForArbiterAccept({
+    client: { queryOnce: async () => [mitmEv, realEv] },
+    tradeId: "TRD-MITM",
+    localRoomSeedHex: buyerRoomSeed,
+    localRoomPubHex: buyerRoomPub,
+    expectedArbiterPubHex: goodArbPub,
+    contractDigestHex: digestHex,
+    signer,
+    attempts: 1
+  });
+  assert.equal(gotRoom, arbiterRoomPub, "MITM trade-accept must be ignored in favor of arbiter-signed accept");
+
+  // 3. Wire-relayed dispute ticket through sendKind1059 passes verifyDisputeTicket
+  const buyerSk = "91".repeat(32);
+  const sellerSk = "92".repeat(32);
+  const buyerPub = (await signer("SECP_XONLY_PUB", { skHex: buyerSk })).pubHex;
+  const sellerPub = (await signer("SECP_XONLY_PUB", { skHex: sellerSk })).pubHex;
+  const contract = {
+    tradeId: "TRD-WIRE-36",
+    offerEventId: "ev-36",
+    buyerNostrPub: buyerPub,
+    sellerNostrPub: sellerPub,
+    arbiterNostrPub: goodArbPub,
+    buyerRoomPubHex: buyerRoomPub,
+    sellerRoomPubHex: "93".repeat(32),
+    buyerPayoutAddress: MAINNET_RECIPIENT,
+    sellerRefundAddress: MAINNET_FEE_ADDRESS,
+    amountAtomic: "500000000000",
+    feeBps: 50,
+    protocolFeeAddress: PROTOCOL_FEE_ADDRESS,
+    arbiterFeeAddress: MAINNET_FEE_ADDRESS,
+    paymentWindowSec: 5400
+  };
+  const sb = await signTradeContract({ contract, role: "buyer", skHex: buyerSk, signer });
+  const ss = await signTradeContract({ contract, role: "seller", skHex: sellerSk, signer });
+  const bus = new LocalRelayBus();
+  await sendDisputeTicket({
+    activeTrade: {
+      tradeId: contract.tradeId,
+      contract,
+      contractSignatures: { buyer: sb.sigHex, seller: ss.sigHex },
+      contractDigestHex: sb.digestHex,
+      localRoomSeedHex: buyerRoomSeed,
+      depositTxid: "dd".repeat(32),
+      ceremony: { roleIndex: 1 }
+    },
+    signer,
+    transport: bus,
+    signDigest: async (msgHex) => (await signer("BIP340_SIGN", { skHex: buyerSk, msgHex, auxHex: "02".repeat(32) })).sigHex
+  });
+  const wireEv = bus.log[0];
+  assert.equal(wireEv.tags.some(([t]) => t === "type"), false, "kind 1059 must not leak cleartext type tag");
+  assert.equal(await verifyNostrEvent(wireEv, signer), true);
+  const arbCk = await conversationKeyFromSigner({ skHex: goodArbSk, peerPubHex: wireEv.pubkey, signer });
+  const wireMsg = JSON.parse(await nip44Decrypt(wireEv.content, arbCk));
+  const wireCheck = await verifyDisputeTicket({ ticket: wireMsg, trade: { contractDigestHex: sb.digestHex }, signerCall: signer });
+  assert.equal(wireCheck.disputedBy, buyerPub);
+
+  // 4. Subaddress tx_extra tag 0x04 additional pubkeys scan
+  const spendScalar = new Uint8Array(32).fill(5);
+  const viewScalar = new Uint8Array(32).fill(6);
+  const primaryPub = ed25519ScalarToPoint(new Uint8Array(32).fill(12));
+  const addPub0 = ed25519ScalarToPoint(new Uint8Array(32).fill(13));
+  const addPub1 = ed25519ScalarToPoint(new Uint8Array(32).fill(14));
+  const spendPub = ed25519ScalarToPoint(spendScalar);
+  const deriv = ed25519PointScalarMul(
+    ed25519PointScalarMul(addPub1, viewScalar),
+    Uint8Array.from([8, ...new Uint8Array(31)])
+  );
+  const hs = ed25519ScalarReduce(keccak256(Uint8Array.from([...deriv, ...encodeVarint(1)])));
+  const outKey1 = ed25519PointAdd(ed25519ScalarToPoint(hs), spendPub);
+  const scannedSub = scanTransactionOutputs({
+    tx: {
+      extra: [0x01, ...primaryPub, 0x04, 0x02, ...addPub0, ...addPub1],
+      vout: [
+        { target: { tagged_key: { key: "11".repeat(32), view_tag: "00" } } },
+        { target: { tagged_key: { key: bytesToHex(outKey1), view_tag: "00" } } }
+      ]
+    },
+    viewScalarHex: bytesToHex(viewScalar),
+    spendPubHex: bytesToHex(spendPub)
+  });
+  assert.equal(scannedSub.matches.length, 1);
+  assert.equal(scannedSub.matches[0].outputIndex, 1);
+});
+
+test("37: beta.5 integrity pins, .gitattributes, placeholder-only address, oracle date/band guards, portal cleanup", async () => {
+  assert.equal(fs.readFileSync(path.join(ROOT, ".gitattributes"), "utf8").trim(), "* -text");
+
+  const idxHtml = fs.readFileSync(path.join(ROOT, "client/index.html"), "utf8");
+  assert.equal(idxHtml.includes('value="44AFFq5k'), false);
+  assert.ok(idxHtml.includes('id="inp-dest" type="text" dir="ltr" value=""'));
+
+  const sums = JSON.parse(fs.readFileSync(path.join(ROOT, "SHA256SUMS.json"), "utf8"));
+  const { EXPECTED_WASM_SHA256 } = await import("../client/lib/wasm_signer_runtime.mjs");
+  assert.match(EXPECTED_WASM_SHA256, /^[0-9a-f]{64}$/);
+  assert.equal(EXPECTED_WASM_SHA256, sums.files["monero_2of3.wasm"]);
+  const swCode = fs.readFileSync(path.join(ROOT, "client/sw.js"), "utf8");
+  assert.ok(swCode.includes(sums.files["monero_2of3.wasm"]));
+  assert.ok(swCode.includes('"lib/arbiter_desk.mjs"'));
+  assert.equal(/addEventListener\("install"[\s\S]*?skipWaiting[\s\S]*?addEventListener\("message"/.test(swCode), false);
+
+  const badSingle = selectSpotPrice([{ source: "a", price: 120 }], { referencePrice: 100 });
+  assert.equal(badSingle.ok, false);
+  assert.equal(badSingle.reason, "SINGLE_FEED_OUT_OF_BAND");
+  const okSingle = selectSpotPrice([{ source: "a", price: 104 }], { referencePrice: 100 });
+  assert.equal(okSingle.ok, true);
+
+  const staleFx = await fetchPriceOracle({
+    fetchImpl: async (url) => {
+      if (url === PRICE_ENDPOINTS.coingecko) return jsonResponse({ monero: { usd: 100 } });
+      if (url === PRICE_ENDPOINTS.coinpaprika) return jsonResponse({ quotes: { USD: { price: 101 } } });
+      if (url === PRICE_ENDPOINTS.coinlore) return jsonResponse([{ symbol: "XMR", price_usd: "102" }]);
+      return jsonResponse({ date: "2026-01-01", usd: { eur: 0.9 } });
+    },
+    now: Date.UTC(2026, 11, 22, 0, 0, 0)
+  });
+  assert.equal(staleFx.ok, true);
+  assert.equal(staleFx.fx.ok, false);
+  assert.equal(rateForCurrency(staleFx, "EUR"), null);
+
+  const portalSrc = fs.readFileSync(path.join(ROOT, "client/lib/arbiter_portal.mjs"), "utf8");
+  assert.equal(portalSrc.includes("export async function dispatchApplication"), false);
+  assert.ok(portalSrc.includes('"arbiter_approved", "Approved"'));
+  assert.ok(portalSrc.includes("https://github.com/expatri0tic/MoneroSouk/issues/new"));
 });

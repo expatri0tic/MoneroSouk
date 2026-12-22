@@ -25,6 +25,7 @@ fn hexs(b: &[u8]) -> String {
 struct DkgOut {
   keys: [Vec<u8>; 3],
   group_pub: [Vec<u8>; 3],
+  view_scalar: [Vec<u8>; 3],
   r1_all: Vec<u8>,
   r2_all: Vec<u8>,
   r2_party: Vec<Vec<u8>>,
@@ -67,12 +68,14 @@ fn run_dkg(rng: &mut ChaCha20Rng) -> DkgOut {
 
   let mut keys: [Vec<u8>; 3] = [Vec::new(), Vec::new(), Vec::new()];
   let mut group_pub: [Vec<u8>; 3] = [Vec::new(), Vec::new(), Vec::new()];
+  let mut view_scalar: [Vec<u8>; 3] = [Vec::new(), Vec::new(), Vec::new()];
   for i in 0 .. 3usize {
     let out = abi::dkg_finalize(handles[i], &r1, &pins, &r2_all).unwrap();
     group_pub[i] = out[0 .. 32].to_vec();
-    keys[i] = out[32 ..].to_vec();
+    view_scalar[i] = out[32 .. 64].to_vec();
+    keys[i] = out[64 ..].to_vec();
   }
-  DkgOut { keys, group_pub, r1_all: r1, r2_all, r2_party, pins }
+  DkgOut { keys, group_pub, view_scalar, r1_all: r1, r2_all, r2_party, pins }
 }
 
 fn ring_bytes(ring: &[[monero_wallet::ed25519::Point; 2]]) -> Vec<u8> {
@@ -98,12 +101,11 @@ fn abi_per_party_dkg_matches_all_three_parties() {
   assert_eq!(d.keys[1].len(), d.keys[2].len());
   assert!(!hexs(&d.group_pub[0]).starts_with("000000"));
 
-  let v0 = abi::view_scalar(&d.group_pub[0]).unwrap();
-  let v1 = abi::view_scalar(&d.group_pub[1]).unwrap();
-  let v2 = abi::view_scalar(&d.group_pub[2]).unwrap();
-  assert_eq!(v0, v1);
-  assert_eq!(v1, v2);
-  assert_eq!(v0.len(), 32);
+  assert_eq!(d.view_scalar[0], d.view_scalar[1]);
+  assert_eq!(d.view_scalar[1], d.view_scalar[2]);
+  assert_eq!(d.view_scalar[0].len(), 32);
+  assert_ne!(d.view_scalar[0], vec![0u8; 32]);
+  assert_eq!(d.r2_all.len(), 3 * 2 * 132);
 }
 
 #[test]

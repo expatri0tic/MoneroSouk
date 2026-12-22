@@ -264,6 +264,17 @@ pub(crate) fn verify_pok(from: u16, c0: &DPoint, pok: &Pok) -> bool {
   (DPoint::generator() * pok.z) == (pok.r + *c0 * c)
 }
 
+/// Authenticated 2-of-3 DKG returning both FROST keys and the secret shared view scalar.
+pub fn run_authenticated_dkg_with_view<R: RngCore + CryptoRng>(
+  rng: &mut R,
+  threshold: u16,
+  participants: u16,
+  identities: &HashMap<Participant, IdentityKey>,
+  pinned: &HashMap<Participant, DPoint>,
+) -> Result<(Keys, [u8; 32]), String> {
+  run_dkg_with_auth(rng, threshold, participants, Some(identities), Some(pinned))
+}
+
 /// Authenticated 2-of-3 DKG: every round-1/round-2 packet is signed by the
 /// sender's pinned Ed25519 identity key; any failure aborts.
 pub fn run_authenticated_dkg<R: RngCore + CryptoRng>(
@@ -273,7 +284,7 @@ pub fn run_authenticated_dkg<R: RngCore + CryptoRng>(
   identities: &HashMap<Participant, IdentityKey>,
   pinned: &HashMap<Participant, DPoint>,
 ) -> Result<Keys, String> {
-  run_dkg_with_auth(rng, threshold, participants, Some(identities), Some(pinned))
+  run_dkg_with_auth(rng, threshold, participants, Some(identities), Some(pinned)).map(|(k, _)| k)
 }
 
 /// DKG with Schnorr PoK only (no identity pins).
@@ -282,7 +293,16 @@ pub fn run_interactive_dkg<R: RngCore + CryptoRng>(
   threshold: u16,
   participants: u16,
 ) -> Result<Keys, String> {
-  run_dkg_with_auth(rng, threshold, participants, None, None)
+  run_dkg_with_auth(rng, threshold, participants, None, None).map(|(k, _)| k)
+}
+
+fn non_zero_scalar<R: RngCore + CryptoRng>(rng: &mut R) -> DScalar {
+  loop {
+    let s = DScalar::random(&mut *rng);
+    if s != DScalar::ZERO {
+      return s;
+    }
+  }
 }
 
 fn run_dkg_with_auth<R: RngCore + CryptoRng>(
@@ -291,7 +311,7 @@ fn run_dkg_with_auth<R: RngCore + CryptoRng>(
   participants: u16,
   identities: Option<&HashMap<Participant, IdentityKey>>,
   pinned: Option<&HashMap<Participant, DPoint>>,
-) -> Result<Keys, String> {
+) -> Result<(Keys, [u8; 32]), String> {
   let n = participants as usize;
   let t = threshold as usize;
   if t == 0 || t > participants as usize || participants > 63 {
@@ -311,12 +331,16 @@ fn run_dkg_with_auth<R: RngCore + CryptoRng>(
 
   let mut polys: Vec<Vec<DScalar>> = Vec::with_capacity(n);
   let mut commits: Vec<Vec<DPoint>> = Vec::with_capacity(n);
+  let mut view_shares: Vec<DScalar> = Vec::with_capacity(n);
+  let mut view_commits: Vec<DPoint> = Vec::with_capacity(n);
   let mut poks: Vec<Pok> = Vec::with_capacity(n);
   let mut r1_sigs: Vec<Option<IdSig>> = Vec::with_capacity(n);
   let mut r1_msgs: Vec<Vec<u8>> = Vec::with_capacity(n);
   for i_idx in 0 .. n {
     let coeffs: Vec<DScalar> = (0 .. t).map(|_| DScalar::random(&mut *rng)).collect();
     let cs = commit_poly(&coeffs);
+    let vs = non_zero_scalar(&mut *rng);
+    let vc = DPoint::generator() * vs;
     let pok = make_pok(&mut *rng, (i_idx + 1) as u16, coeffs[0]);
     let mut cbytes: Vec<u8> = Vec::new();
     for c in &cs {
@@ -324,6 +348,7 @@ fn run_dkg_with_auth<R: RngCore + CryptoRng>(
     }
     let rbytes = pok.r.compress().to_bytes();
     let zbytes = scalar_bytes(&pok.z);
+    let vcbytes = vc.compress().to_bytes();
     let msg = ctx_msg(
       b"xmr-counter-r1",
       &[
@@ -333,6 +358,7 @@ fn run_dkg_with_auth<R: RngCore + CryptoRng>(
         &cbytes,
         &rbytes,
         &zbytes,
+        &vcbytes,
       ],
     );
     let sig = identities.map(|ids| ids[&p((i_idx + 1) as u16)].sign(&mut *rng, &msg));
@@ -341,6 +367,8 @@ fn run_dkg_with_auth<R: RngCore + CryptoRng>(
     poks.push(pok);
     commits.push(cs);
     polys.push(coeffs);
+    view_shares.push(vs);
+    view_commits.push(vc);
   }
   for i_idx in 0 .. n {
     let from = (i_idx + 1) as u16;
@@ -370,6 +398,16 @@ fn run_dkg_with_auth<R: RngCore + CryptoRng>(
   }
 
   let mut keys: Keys = HashMap::new();
+  let mut total_view = DScalar::ZERO;
+  for i_idx in 0 .. n {
+    if (DPoint::generator() * view_shares[i_idx]) != view_commits[i_idx] {
+      return Err(format!("bad view commitment from participant {}", i_idx + 1));
+    }
+    total_view += view_shares[i_idx];
+  }
+  if total_view == DScalar::ZERO {
+    return Err("zero shared view scalar".into());
+  }
   for (j_idx, j) in parts.iter().enumerate() {
     let x = DScalar::from((j_idx + 1) as u64);
     let mut secret = DScalar::ZERO;
@@ -381,6 +419,7 @@ fn run_dkg_with_auth<R: RngCore + CryptoRng>(
           &((i_idx + 1) as u16).to_le_bytes(),
           &((j_idx + 1) as u16).to_le_bytes(),
           &scalar_bytes(&s_ij),
+          &scalar_bytes(&view_shares[i_idx]),
         ],
       );
       if let (Some(ids), Some(pins)) = (identities, pinned) {
@@ -400,14 +439,7 @@ fn run_dkg_with_auth<R: RngCore + CryptoRng>(
       .map_err(|e| format!("{e:?}"))?;
     keys.insert(*j, k);
   }
-  Ok(keys)
-}
-
-/// Deterministic shared view scalar from the group spend public key.
-pub fn shared_view_scalar(group_spend: &DPoint) -> Scalar {
-  let mut data = b"xmr-counter-2of3-shared-view".to_vec();
-  data.extend_from_slice(&group_spend.compress().to_bytes());
-  Scalar::hash(data)
+  Ok((keys, scalar_bytes(&total_view)))
 }
 
 // ---------------------------------------------------------------------------

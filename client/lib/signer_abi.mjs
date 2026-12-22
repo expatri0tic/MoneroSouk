@@ -8,6 +8,7 @@ export const SIGNER_OPS = new Set([
   "DKG_R2",
   "DKG_FINALIZE",
   "ENCODE_ADDRESS",
+  "VALIDATE_ADDRESS",
   "BUILD_LIVE_INPUT",
   "BUILD_TX",
   "TX_PREPROCESS",
@@ -149,8 +150,8 @@ export function createSignerAbi(e) {
         ex.xmr_dkg_finalize(payload.handle, p[0], r1.length, p[1], pins.length, p[2], r2.length, o, cap)
       );
       const groupPub = out.subarray(0, 32);
-      const keys = out.subarray(32);
-      const vs = abiCall([groupPub], 64, (ex, p, o, cap) => ex.xmr_view_scalar(p[0], 32, o, cap));
+      const vs = out.subarray(32, 64);
+      const keys = out.subarray(64);
       return {
         groupPubHex: toHex(groupPub),
         keysHex: toHex(keys),
@@ -164,6 +165,11 @@ export function createSignerAbi(e) {
         ex.xmr_encode_address(payload.net, p[0], spend.length, p[1], view.length, o, cap)
       );
       return { address: dec.decode(out) };
+    }
+    if (op === "VALIDATE_ADDRESS") {
+      const addr = enc.encode(String(payload.address || ""));
+      const net = payload.net === undefined ? 0 : Number(payload.net);
+      return verifyCall([addr], (ex, p) => ex.xmr_validate_address(net, p[0], addr.length));
     }
     if (op === "BUILD_LIVE_INPUT") {
       const tx = hexToBytes(payload.txHex);
@@ -227,10 +233,17 @@ export function createSignerAbi(e) {
       const tx = hexToBytes(payload.txHex);
       const seed = hexToBytes(payload.seedHex);
       const expected = payload.txLockDigestHex ? hexToBytes(payload.txLockDigestHex) : new Uint8Array(0);
-      const out = abiCall([keys, tx, seed, expected], 8192, (ex, p, o, cap) =>
+      const recipient = enc.encode(String(payload.recipient || ""));
+      const feeAddr = enc.encode(String(payload.feeAddress || ""));
+      const change = enc.encode(String(payload.change || ""));
+      const feeBps = Number(payload.feeBps || 0);
+      const minPrincipal = BigInt(payload.minPrincipal || 0);
+      const out = abiCall([keys, tx, seed, expected, recipient, feeAddr, change], 8192, (ex, p, o, cap) =>
         ex.xmr_tx_preprocess(
           p[0], keys.length, p[1], tx.length, p[2], seed.length,
-          p[3], expected.length, o, cap
+          p[3], expected.length,
+          p[4], recipient.length, p[5], feeAddr.length, p[6], change.length,
+          feeBps, minPrincipal, o, cap
         )
       );
       return { handle: u32le(out, 0), preprocessHex: toHex(out.subarray(4)) };

@@ -108,7 +108,7 @@
       <button id="btn-build-packet" class="btn btn-primary" type="button">Build Application Packet</button>
       <button id="btn-copy-packet" class="btn" type="button" disabled>Copy JSON</button>
       <button id="btn-download-packet" class="btn" type="button" disabled>Download JSON</button>
-      <button id="btn-open-app" class="btn" type="button" disabled>Open App to Send Encrypted</button>
+      <a id="btn-open-issue" class="btn" href="https://github.com/expatri0tic/MoneroSouk/issues/new" target="_blank" rel="noopener noreferrer">Submit on GitHub Issues</a>
     </div>
     <p id="packet-status" class="status">Complete the required fields to build the application packet.</p>
     <pre id="packet-output" class="mono-output"></pre>
@@ -119,10 +119,9 @@
     <div class="card">
       <p>The application packet can be sent by any one of these routes:</p>
       <ol>
-        <li>Open <code>/app/#arbiter-apply</code> and dispatch the packet as a NIP-44 encrypted kind 1059 event to expatri0tic over Nostr relays. The app needs a login signer first.</li>
+        <li>Open a GitHub issue at <a href="https://github.com/expatri0tic/MoneroSouk/issues/new" rel="noopener">github.com/expatri0tic/MoneroSouk</a> and paste the JSON packet so it is publicly verifiable and never dropped by relays.</li>
         <li>Use the contact page at <a href="https://expatriotic.me/contact" rel="noopener">expatriotic.me/contact</a>.</li>
         <li>Send a Matrix message to <code>@expatriotic:matrix.org</code>.</li>
-        <li>Open a GitHub issue at <a href="https://github.com/expatri0tic/MoneroSouk/issues/new" rel="noopener">github.com/expatri0tic/MoneroSouk</a> and include the packet.</li>
       </ol>
       <p>Approval publishes a NIP-58 vouch from the bootstrap owner key. An approved profile becomes visible in the Trade Counter arbiter list.</p>
     </div>
@@ -310,13 +309,11 @@ $("btn-build-packet").addEventListener("click", () => {
     $("packet-output").textContent = JSON.stringify(packet, null, 2);
     $("btn-copy-packet").disabled = false;
     $("btn-download-packet").disabled = false;
-    $("btn-open-app").disabled = false;
-    setStatus("packet-status", "Application packet ready. Copy, download, or open the app to send it encrypted.", "ok");
+    setStatus("packet-status", "Application packet ready. Copy or download the JSON and paste it into a GitHub Issue.", "ok");
   } catch (err) {
     state.packet = null;
     $("btn-copy-packet").disabled = true;
     $("btn-download-packet").disabled = true;
-    $("btn-open-app").disabled = true;
     setStatus("packet-status", "Packet incomplete: " + String(err?.message || err), "error");
   }
 });
@@ -337,11 +334,7 @@ $("btn-download-packet").addEventListener("click", () => {
   setStatus("packet-status", "Application packet downloaded.", "ok");
 });
 
-$("btn-open-app").addEventListener("click", () => {
-  if (!state.packet) return;
-  localStorage.setItem(APPLICATION_STORAGE_KEY, JSON.stringify(state.packet));
-  window.location.href = "/app/#arbiter-apply";
-});
+
 
 refreshChallenge();
 </script>

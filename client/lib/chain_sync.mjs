@@ -324,7 +324,12 @@ export async function fetchOutputIndices(nodes, txid, { fetchImpl = globalThis.f
       timeoutMs
     })
   ));
-  return results[0].o_indexes || [];
+  const first = results[0].o_indexes || [];
+  const ref = JSON.stringify(first);
+  for (const r of results.slice(1)) {
+    if (JSON.stringify(r.o_indexes || []) !== ref) throw new Error("OUTPUT_INDICES_MISMATCH_ACROSS_NODES");
+  }
+  return first;
 }
 function randUnit() {
   const b = new Uint32Array(1);
@@ -394,71 +399,84 @@ export async function prepareLiveDepositInput({
   });
   const txRecord = records[0];
   const blockHeight = Number(txRecord.block_height || 0);
-  const confs = confirmationsForHeight({ blockHeight, chainHeight: info.height });
+  const minChainHeight = Math.min(...info.infos.map((i) => Number(i.height || 0)));
+  const confs = confirmationsForHeight({ blockHeight, chainHeight: minChainHeight });
   if (blockHeight <= 0 || confs < minConfirmations) throw new Error(`DEPOSIT_INSUFFICIENT_CONFS:${confs}`);
   const txHex = String(txRecord.as_hex || "").toLowerCase();
   if (!/^[0-9a-f]+$/.test(txHex)) throw new Error("DEPOSIT_RAW_TX_MISSING");
+  const refIdxJson = Array.isArray(txRecord.output_indices) && txRecord.output_indices.length
+    ? JSON.stringify(txRecord.output_indices)
+    : null;
   for (const rec of records.slice(1)) {
     if (String(rec.as_hex || "").toLowerCase() !== txHex) throw new Error("DEPOSIT_TX_MISMATCH_ACROSS_NODES");
+    if (Number(rec.block_height || 0) !== blockHeight) throw new Error("DEPOSIT_HEIGHT_MISMATCH_ACROSS_NODES");
+    if (refIdxJson && JSON.stringify(rec.output_indices || []) !== refIdxJson) {
+      throw new Error("OUTPUT_INDICES_MISMATCH_ACROSS_NODES");
+    }
   }
   const txJson = typeof txRecord.as_json === "string" ? JSON.parse(txRecord.as_json) : null;
   if (!txJson) throw new Error("DEPOSIT_TX_NOT_DECODED");
   const scanned = scanTransactionOutputs({ tx: txJson, viewScalarHex, spendPubHex });
-  const match = scanned.matches?.[0];
-  if (!match) throw new Error("DEPOSIT_OUTPUT_NOT_FOUND");
-  const oIndexes = Array.isArray(txRecord.output_indices) && txRecord.output_indices.length
+  if (!scanned.matches || !scanned.matches.length) throw new Error("DEPOSIT_OUTPUT_NOT_FOUND");
+  const oIndexes = refIdxJson
     ? txRecord.output_indices
     : await fetchOutputIndices(lookupNodes, txid, { fetchImpl, timeoutMs });
-  const realOutputIndex = oIndexes[match.outputIndex];
-  if (!Number.isInteger(realOutputIndex)) throw new Error("DEPOSIT_OUTPUT_INDEX_MISSING");
-  const resolvedCandidates = candidateIndices == null
-    ? buildLiveCandidateIndices(realOutputIndex)
-    : candidateIndices;
-  if (!resolvedCandidates.includes(realOutputIndex)) throw new Error("REAL_OUTPUT_MISSING_FROM_CANDIDATES");
-  const ring = await fetchDecoyRingFromLookupNodes({
-    lookupNodes,
-    realOutputIndex,
-    candidateIndices: resolvedCandidates,
-    fetchImpl,
-    timeoutMs
-  });
-  const realIndex = ring.findIndex((r) => r.index === realOutputIndex);
-  if (realIndex < 0) throw new Error("REAL_OUTPUT_MISSING_FROM_RING");
-  const ringBuf = new Uint8Array(4 + ring.length * 72 + 4);
-  const dv = new DataView(ringBuf.buffer);
-  dv.setUint32(0, ring.length, true);
-  let off = 4;
-  for (const r of ring) {
-    dv.setBigUint64(off, BigInt(r.index), true);
-    off += 8;
-    ringBuf.set(hexToBytes(r.key), off);
-    off += 32;
-    ringBuf.set(hexToBytes(r.mask), off);
-    off += 32;
+  let lastErr = null;
+  for (const match of scanned.matches) {
+    const realOutputIndex = oIndexes[match.outputIndex];
+    if (!Number.isInteger(realOutputIndex)) { lastErr = new Error("DEPOSIT_OUTPUT_INDEX_MISSING"); continue; }
+    const resolvedCandidates = candidateIndices == null
+      ? buildLiveCandidateIndices(realOutputIndex)
+      : candidateIndices;
+    if (!resolvedCandidates.includes(realOutputIndex)) throw new Error("REAL_OUTPUT_MISSING_FROM_CANDIDATES");
+    const ring = await fetchDecoyRingFromLookupNodes({
+      lookupNodes,
+      realOutputIndex,
+      candidateIndices: resolvedCandidates,
+      fetchImpl,
+      timeoutMs
+    });
+    const realIndex = ring.findIndex((r) => r.index === realOutputIndex);
+    if (realIndex < 0) throw new Error("REAL_OUTPUT_MISSING_FROM_RING");
+    const ringBuf = new Uint8Array(4 + ring.length * 72 + 4);
+    const dv = new DataView(ringBuf.buffer);
+    dv.setUint32(0, ring.length, true);
+    let off = 4;
+    for (const r of ring) {
+      dv.setBigUint64(off, BigInt(r.index), true);
+      off += 8;
+      ringBuf.set(hexToBytes(r.key), off);
+      off += 32;
+      ringBuf.set(hexToBytes(r.mask), off);
+      off += 32;
+    }
+    dv.setUint32(off, realIndex, true);
+    let ringHex = "";
+    for (const b of ringBuf) ringHex += b.toString(16).padStart(2, "0");
+    const { inputsHex } = await signer("BUILD_LIVE_INPUT", {
+      txHex,
+      viewScalarHex,
+      spendPubHex,
+      ringHex
+    });
+    if (typeof inputsHex !== "string" || inputsHex.length < 16) throw new Error("BUILD_LIVE_INPUT_FAILED");
+    const raw = new Uint8Array(inputsHex.length / 2);
+    for (let i = 0; i < raw.length; i++) raw[i] = parseInt(inputsHex.slice(i * 2, i * 2 + 2), 16);
+    const amount = new DataView(raw.buffer).getBigUint64(raw.length - 8, true);
+    if (requiredAtomic != null && amount < BigInt(requiredAtomic)) {
+      lastErr = new Error("DEPOSIT_AMOUNT_TOO_LOW");
+      continue;
+    }
+    return {
+      txid: String(txid).toLowerCase(),
+      txHex,
+      ringHex,
+      inputsHex,
+      amountAtomic: amount.toString(),
+      realOutputIndex,
+      confirmations: confs,
+      groupPubHex
+    };
   }
-  dv.setUint32(off, realIndex, true);
-  let ringHex = "";
-  for (const b of ringBuf) ringHex += b.toString(16).padStart(2, "0");
-  const { inputsHex } = await signer("BUILD_LIVE_INPUT", {
-    txHex,
-    viewScalarHex,
-    spendPubHex,
-    ringHex
-  });
-  if (typeof inputsHex !== "string" || inputsHex.length < 16) throw new Error("BUILD_LIVE_INPUT_FAILED");
-  const raw = new Uint8Array(inputsHex.length / 2);
-  for (let i = 0; i < raw.length; i++) raw[i] = parseInt(inputsHex.slice(i * 2, i * 2 + 2), 16);
-  const amountView = new DataView(raw.buffer);
-  const amount = amountView.getBigUint64(raw.length - 8, true);
-  if (requiredAtomic != null && amount < BigInt(requiredAtomic)) throw new Error("DEPOSIT_AMOUNT_TOO_LOW");
-  return {
-    txid: String(txid).toLowerCase(),
-    txHex,
-    ringHex,
-    inputsHex,
-    amountAtomic: amount.toString(),
-    realOutputIndex,
-    confirmations: confs,
-    groupPubHex
-  };
+  throw lastErr || new Error("DEPOSIT_OUTPUT_NOT_FOUND");
 }

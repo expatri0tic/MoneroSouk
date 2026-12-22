@@ -1,5 +1,6 @@
 export const ORACLE_CACHE_MS = 120_000;
 export const PRICE_BAND_BPS = 500;
+export const MAX_FX_AGE_MS = 7 * 86_400_000;
 export const PRICE_ENDPOINTS = Object.freeze({
   coingecko: "https://api.coingecko.com/api/v3/simple/price?ids=monero&vs_currencies=usd",
   coinpaprika: "https://api.coinpaprika.com/v1/tickers/xmr-monero?quotes=USD",
@@ -33,17 +34,24 @@ export function medianPrice(values = []) {
   return nums.length % 2 ? nums[mid] : (nums[mid - 1] + nums[mid]) / 2;
 }
 
-export function selectSpotPrice(responses = []) {
+export function selectSpotPrice(responses = [], { referencePrice = null } = {}) {
   const valid = (Array.isArray(responses) ? responses : [])
     .filter((r) => r && validPrice(r.price) != null)
     .map((r) => ({ source: String(r.source), price: validPrice(r.price) }));
   if (!valid.length) return { ok: false, reason: "NO_PRICE_FEED", responses: [] };
+  const band = 1 + PRICE_BAND_BPS / 10_000;
   if (valid.length === 1) {
+    const ref = validPrice(referencePrice);
+    if (ref != null) {
+      const ratio = valid[0].price > ref ? valid[0].price / ref : ref / valid[0].price;
+      if (ratio > band) {
+        return { ok: false, reason: "SINGLE_FEED_OUT_OF_BAND", responses: valid };
+      }
+    }
     return { ok: true, price: valid[0].price, sources: [valid[0].source], method: "single", responses: valid };
   }
 
   const sorted = [...valid].sort((a, b) => a.price - b.price);
-  const band = 1 + PRICE_BAND_BPS / 10_000;
   let best = [];
   for (let i = 0; i < sorted.length; i++) {
     let j = i;
@@ -87,16 +95,26 @@ export async function fetchPriceFeeds(fetchImpl = globalThis.fetch) {
   }));
 }
 
-export async function fetchUsdRates(fetchImpl = globalThis.fetch) {
+export async function fetchUsdRates(fetchImpl = globalThis.fetch, now = Date.now()) {
   const sources = [
     ["jsdelivr", PRICE_ENDPOINTS.fxPrimary],
     ["pages.dev", PRICE_ENDPOINTS.fxFallback]
   ];
   const errors = [];
+  const stamp = Number(now);
   for (const [source, url] of sources) {
     try {
       const data = await fetchJson(fetchImpl, url);
       if (!data || !data.usd || typeof data.usd !== "object") throw new Error("BAD_FX_PAYLOAD");
+      if (data.date != null) {
+        const ds = String(data.date).trim();
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(ds)) throw new Error("BAD_FX_DATE");
+        const dateMs = Date.parse(`${ds}T00:00:00Z`);
+        if (!Number.isFinite(dateMs)) throw new Error("BAD_FX_DATE");
+        if (stamp >= Date.UTC(2025, 0, 1) && stamp - dateMs > MAX_FX_AGE_MS) {
+          throw new Error("STALE_FX_DATE");
+        }
+      }
       return { ok: true, source, date: data.date || null, rates: data.usd, errors };
     } catch (err) {
       errors.push({ source, error: String(err && err.message ? err.message : err) });
@@ -105,13 +123,13 @@ export async function fetchUsdRates(fetchImpl = globalThis.fetch) {
   return { ok: false, source: null, date: null, rates: null, errors };
 }
 
-export async function fetchPriceOracle({ fetchImpl = globalThis.fetch, now = Date.now() } = {}) {
+export async function fetchPriceOracle({ fetchImpl = globalThis.fetch, now = Date.now(), referencePrice = null } = {}) {
   const stamp = Number(now);
   const [feeds, fx] = await Promise.all([
     fetchPriceFeeds(fetchImpl),
-    fetchUsdRates(fetchImpl)
+    fetchUsdRates(fetchImpl, stamp)
   ]);
-  const spot = selectSpotPrice(feeds);
+  const spot = selectSpotPrice(feeds, { referencePrice });
   const timestamp = new Date(stamp).toISOString();
   if (!spot.ok) {
     return { ok: false, reason: spot.reason, xmrUsd: null, sources: [], method: null, feeds, fx, timestamp, ts: stamp };
@@ -159,7 +177,8 @@ export async function getPriceOracle({ fetchImpl = globalThis.fetch, now = Date.
     return { ...cache.value, cached: true };
   }
   if (!force && cache.promise) return cache.promise;
-  const p = fetchPriceOracle({ fetchImpl, now: stamp }).then((value) => {
+  const prevRef = cache.value && cache.value.ok ? cache.value.xmrUsd : null;
+  const p = fetchPriceOracle({ fetchImpl, now: stamp, referencePrice: prevRef }).then((value) => {
     cache = { at: stamp, value, promise: null };
     return value;
   }).catch((err) => {

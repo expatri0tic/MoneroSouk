@@ -5,9 +5,9 @@ use dalek_ff_group::EdwardsPoint as DPoint;
 use frost::{curve::Ed25519, dkg::{DkgError, Participant, ThresholdKeys}};
 use xmr_counter_wasm_signer::{
   compute_protocol_split, converge_sweep_fee, make_ring, p, run_authenticated_dkg,
-  run_interactive_dkg, shared_view_scalar, sign_2of3, sign_coalition, verify_pinned_ed25519,
-  IdentityKey, TradeSide, ARBITER, BUYER, PARTICIPANTS_N, PROTOCOL_FEE_BPS, SELLER,
-  THRESHOLD_T,
+  run_authenticated_dkg_with_view, run_interactive_dkg, sign_2of3, sign_coalition,
+  verify_pinned_ed25519, IdentityKey, TradeSide, ARBITER, BUYER, PARTICIPANTS_N, PROTOCOL_FEE_BPS,
+  SELLER, THRESHOLD_T,
 };
 type Keys = HashMap<Participant, ThresholdKeys<Ed25519>>;
 
@@ -65,11 +65,14 @@ fn gate2_single_rejected_pairs_sign() {
     assert!(sign_with(&keys, &[a, b]).is_ok(), "{a}+{b} must sign");
   }
   let gk = keys[&p(BUYER)].group_key();
-  let v = shared_view_scalar(&gk);
   for i in [SELLER, ARBITER] {
     assert_eq!(keys[&p(i)].group_key(), gk);
-    assert_eq!(shared_view_scalar(&keys[&p(i)].group_key()), v);
   }
+  let (ids, pins) = id_set();
+  let (_, v1) = run_authenticated_dkg_with_view(&mut OsRng, THRESHOLD_T, PARTICIPANTS_N, &ids, &pins).unwrap();
+  let (_, v2) = run_authenticated_dkg_with_view(&mut OsRng, THRESHOLD_T, PARTICIPANTS_N, &ids, &pins).unwrap();
+  assert_ne!(v1, [0u8; 32]);
+  assert_ne!(v1, v2, "secret DKG view scalar must be randomized per ceremony");
 }
 
 #[test]

@@ -24,6 +24,30 @@ export function randomHex32() {
   globalThis.crypto.getRandomValues(b);
   return bytesToHex(b);
 }
+
+function sumBuildInputsAtomic(inputsHex) {
+  const buf = hexToBytes(inputsHex);
+  const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  if (buf.length < 4) throw new Error("BAD_INPUTS");
+  const n = dv.getUint32(0, true);
+  if (n < 1 || n > 8) throw new Error("BAD_INPUTS");
+  let off = 4;
+  let total = 0n;
+  for (let i = 0; i < n; i++) {
+    if (off + 4 > buf.length) throw new Error("BAD_INPUTS");
+    const count = dv.getUint32(off, true);
+    off += 4;
+    const recBytes = count * 72 + 4 + 32 + 32;
+    if (count < 1 || count > 20 || off + recBytes + 8 > buf.length) throw new Error("BAD_INPUTS");
+    off += recBytes;
+    const amt = dv.getBigUint64(off, true);
+    if (amt <= 0n) throw new Error("BAD_INPUTS");
+    total += amt;
+    off += 8;
+  }
+  if (off !== buf.length) throw new Error("BAD_INPUTS");
+  return total;
+}
 /** In-process relay bus for tests and single-device demos. */
 export class LocalRelayBus {
   constructor() {
@@ -49,7 +73,7 @@ export class LocalRelayBus {
   }
 }
 export class TradeRoomCeremony {
-  constructor({ tradeId, role, signer, transport, journal = null, tipBps = PROTOCOL_FEE_BPS_NUM, onPayoutReview = null, feeRouting = "PROTOCOL", contractDigestHex = null }) {
+  constructor({ tradeId, role, signer, transport, journal = null, tipBps = PROTOCOL_FEE_BPS_NUM, onPayoutReview = null, feeRouting = "PROTOCOL", contractDigestHex = null, roundTimeoutMs = 45000 }) {
     this.tradeId = tradeId;
     this.roleIndex = typeof role === "number" ? role : ROLE_INDEX[role];
     if (!this.roleIndex) throw new Error("BAD_ROLE");
@@ -63,6 +87,7 @@ export class TradeRoomCeremony {
     if (!["PROTOCOL", "ARBITER"].includes(feeRouting)) throw new Error("BAD_FEE_ROUTING");
     this.feeRouting = feeRouting;
     this.contractDigestHex = contractDigestHex;
+    this.roundTimeoutMs = Number(roundTimeoutMs || 45000);
     this.depositReady = false;
     this.roomSeedHex = null;
     this.roomPubHex = null;
@@ -129,7 +154,7 @@ export class TradeRoomCeremony {
   }
   _put(round, role, payload, attempt = "") {
     const k = this._key(round, role, attempt);
-    if (this.received.has(k)) return; // idempotent duplicate
+    if (this.received.has(k)) return;
     this.received.set(k, payload);
     const remaining = this.waiters.filter(
       (w) => w.round === round && (w.attempt === null || (w.attempt || "") === attempt)
@@ -137,18 +162,26 @@ export class TradeRoomCeremony {
     for (const w of remaining) {
       if (this._ready(w)) {
         this.waiters = this.waiters.filter((x) => x !== w);
+        if (w.timer) clearTimeout(w.timer);
         w.resolve();
       }
     }
   }
   _waitFor(round, roles, attempt = "") {
-    return new Promise((resolve) => {
-      const w = { round, roles, attempt, resolve };
-      this.waiters.push(w);
+    return new Promise((resolve, reject) => {
+      const w = { round, roles, attempt, resolve, timer: null };
       if (this._ready(w)) {
-        this.waiters = this.waiters.filter((x) => x !== w);
         resolve();
+        return;
       }
+      if (this.roundTimeoutMs > 0) {
+        w.timer = setTimeout(() => {
+          this.waiters = this.waiters.filter((x) => x !== w);
+          reject(new Error(`CEREMONY_ROUND_TIMEOUT:${round}`));
+        }, this.roundTimeoutMs);
+        if (w.timer && typeof w.timer.unref === "function") w.timer.unref();
+      }
+      this.waiters.push(w);
     });
   }
   _rolePayload(round, role, attempt = "") {
@@ -205,12 +238,12 @@ export class TradeRoomCeremony {
     await this._persist(`ROUND_${round}`);
   }
   async _sendDkgR2(r2Hex) {
-    if (typeof r2Hex !== "string" || r2Hex.length === 0 || r2Hex.length % 200 !== 0) {
+    if (typeof r2Hex !== "string" || r2Hex.length === 0 || r2Hex.length % 264 !== 0) {
       throw new Error("DKG_R2_BAD_PACKETS");
     }
     this._put("DKG_R2", this.roleIndex, { r2Hex: "" }, "");
-    for (let off = 0; off < r2Hex.length; off += 200) {
-      const packetHex = r2Hex.slice(off, off + 200);
+    for (let off = 0; off < r2Hex.length; off += 264) {
+      const packetHex = r2Hex.slice(off, off + 264);
       const head = hexToBytes(packetHex.slice(0, 8));
       const from = head[0] | (head[1] << 8);
       const to = head[2] | (head[3] << 8);
@@ -235,13 +268,23 @@ export class TradeRoomCeremony {
         const plain = await nip44Decrypt(env.content, ck);
         const rumor = JSON.parse(plain);
         if (rumor.trade_id !== this.tradeId) return;
-        if (rumor.role !== peer.role) return; // MS-02: bind inner role to authenticated sender key
+        if (rumor.role !== peer.role) return;
         if (rumor.role === this.roleIndex) return;
-        const payload = rumor.round === "DKG_R2"
-          ? { ...rumor.payload, r2Hex: String(rumor.payload && rumor.payload.r2Hex || "") }
-          : rumor.payload;
-        if (rumor.round === "DKG_R2" && payload.r2Hex.length !== 200) {
-          throw new Error("DKG_R2_BAD_PACKET");
+        let payload = rumor.payload;
+        if (rumor.round === "ID_PUB" && !/^[0-9a-f]{64}$/i.test(String(payload && payload.idPubHex || ""))) {
+          throw new Error("ID_PUB_BAD_PACKET");
+        }
+        if (rumor.round === "DKG_R1" && !/^[0-9a-f]{524}$/i.test(String(payload && payload.packetHex || ""))) {
+          throw new Error("DKG_R1_BAD_PACKET");
+        }
+        if (rumor.round === "DKG_R2") {
+          const r2Hex = String(rumor.payload && rumor.payload.r2Hex || "");
+          if (!/^[0-9a-f]{264}$/i.test(r2Hex)) throw new Error("DKG_R2_BAD_PACKET");
+          const head = hexToBytes(r2Hex.slice(0, 8));
+          const from = head[0] | (head[1] << 8);
+          const to = head[2] | (head[3] << 8);
+          if (from !== peer.role || to !== this.roleIndex) throw new Error("DKG_R2_ROUTING_MISMATCH");
+          payload = { ...rumor.payload, r2Hex };
         }
         this._put(rumor.round, rumor.role, payload, rumor.attempt || "");
         return;
@@ -304,25 +347,25 @@ export class TradeRoomCeremony {
     });
     this.keysHex = fin.keysHex;
     this.groupPubHex = fin.groupPubHex;
-    this.viewScalarHex = bytesToHex(await sha256(utf8Bytes(`xmr-counter-view-v1|${this.contractDigestHex || ""}|${this.groupPubHex}`)));
-    await this._send("DKG_FINALIZED", {
-      groupPubHex: this.groupPubHex,
-      viewScalarHex: this.viewScalarHex,
-      contractDigestHex: this.contractDigestHex || ""
-    });
-    await this._waitFor("DKG_FINALIZED", [1, 2, 3]);
-    for (const r of [1, 2, 3]) {
-      const p = this._rolePayload("DKG_FINALIZED", r);
-      if (p.groupPubHex !== this.groupPubHex || p.viewScalarHex !== this.viewScalarHex || (p.contractDigestHex || "") !== (this.contractDigestHex || "")) {
-        throw new Error("DKG_FINALIZED_MISMATCH");
-      }
-    }
+    this.viewScalarHex = fin.viewScalarHex;
     const addr = await this.signer("ENCODE_ADDRESS", {
       net: 0,
       spendPubHex: this.groupPubHex,
       viewScalarHex: this.viewScalarHex
     });
     this.depositAddress = addr.address;
+    await this._send("DKG_FINALIZED", {
+      groupPubHex: this.groupPubHex,
+      depositAddress: this.depositAddress,
+      contractDigestHex: this.contractDigestHex || ""
+    });
+    await this._waitFor("DKG_FINALIZED", [1, 2, 3]);
+    for (const r of [1, 2, 3]) {
+      const p = this._rolePayload("DKG_FINALIZED", r);
+      if (p.groupPubHex !== this.groupPubHex || p.depositAddress !== this.depositAddress || (p.contractDigestHex || "") !== (this.contractDigestHex || "")) {
+        throw new Error("DKG_FINALIZED_MISMATCH");
+      }
+    }
     this.depositReady = true;
     this.state = "DKG_FINALIZED";
     await this._persist("DKG_FINALIZED");
@@ -344,13 +387,17 @@ export class TradeRoomCeremony {
     if (!coalition.includes(this.roleIndex)) throw new Error("NOT_IN_COALITION");
     if (coalition.length < 2) throw new Error("SIGNING_BELOW_THRESHOLD");
     if (!this.keysHex || !this.depositAddress) throw new Error("DKG_NOT_FINALIZED");
-    if (this.feeRouting === "PROTOCOL" && tip !== PROTOCOL_FEE_ADDRESS) {
+    if (Number(tipBps) < PROTOCOL_FEE_BPS_NUM || Number(tipBps) > 250) {
+      throw new Error("PROTOCOL_FEE_BPS_OUT_OF_RANGE");
+    }
+    if ((this.feeRouting === "PROTOCOL" || !coalition.includes(ROLE_INDEX.ARBITER)) && tip !== PROTOCOL_FEE_ADDRESS) {
       throw new Error("PROTOCOL_FEE_ADDRESS_MISMATCH");
     }
     if (!/^[0-9a-f]{64}$/i.test(ovkHex || "")) throw new Error("BAD_OVK");
     if (typeof inputsHex !== "string" || inputsHex.length % 2 !== 0 || !/^[0-9a-f]+$/i.test(inputsHex)) {
       throw new Error("BAD_INPUTS");
     }
+    const localInputTotal = sumBuildInputsAtomic(inputsHex);
     this.attach();
     const proposer = coalition[0];
     let attempt;
@@ -376,7 +423,10 @@ export class TradeRoomCeremony {
     if (proposal.recipient !== recipient) throw new Error("TX_PROPOSAL_RECIPIENT_MISMATCH");
     if (proposal.feeAddress !== tip) throw new Error("TX_PROPOSAL_FEE_ADDRESS_MISMATCH");
     if (Number(proposal.feeBps) !== Number(tipBps)) throw new Error("TX_PROPOSAL_FEE_BPS_MISMATCH");
-    const expectedFee = (BigInt(proposal.principal) * BigInt(tipBps)) / 10_000n;
+    if (BigInt(proposal.principal || "0") !== localInputTotal) {
+      throw new Error("TX_PROPOSAL_PRINCIPAL_MISMATCH");
+    }
+    const expectedFee = (localInputTotal * BigInt(tipBps)) / 10_000n;
     if (BigInt(proposal.tip || "0") !== expectedFee) throw new Error("TX_PROPOSAL_FEE_AMOUNT_MISMATCH");
     if (typeof this.onPayoutReview === "function") {
       await this.onPayoutReview({
@@ -398,7 +448,12 @@ export class TradeRoomCeremony {
     const pre = await this.signer("TX_PREPROCESS", {
       keysHex: this.keysHex,
       txHex: proposal.txHex,
-      txLockDigestHex: proposal.txLockDigestHex || "",
+      txLockDigestHex: proposal.txLockDigestHex,
+      recipient,
+      feeAddress: tip,
+      change: this.depositAddress,
+      feeBps: Number(tipBps),
+      minPrincipal: localInputTotal.toString(),
       seedHex: randomHex32()
     });
     this.signHandle = pre.handle;

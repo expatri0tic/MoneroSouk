@@ -27,7 +27,8 @@ import {
   NostrRelayClient,
   relayDefaultsForHost,
   buildOfferEventTemplate,
-  buildArbiterProfileTemplate
+  buildArbiterProfileTemplate,
+  verifyNostrEvent as verifySignedNostrEvent
 } from "./lib/nostr_transport.mjs";
 import { evaluateArbiterOnboarding } from "./lib/badges.mjs";
 import { formatFiatVerificationCode } from "./lib/receipt.mjs";
@@ -69,6 +70,7 @@ let priceOracle = null;
 let recalcSeq = 0;
 let arbiterDirectory = [];
 const isOnionHost = location.hostname.endsWith(".onion");
+const BLOCKED_DONATION_ADDRESS = "44AFFq5kSiGBoZ4NMDwYtN18obc8AemS33DBLWs3H7otXft3XjrpDtQGv7SqSsaBYBb98uNbr2VBBEt7f2wfn3RVGQBEP3A";
 const OWNER_DEFAULT_ARBITER = Object.freeze({
   id: "expatri0tic",
   label: "expatri0tic (temporary default)",
@@ -270,6 +272,7 @@ async function initSignerWasm() {
     const res = await fetch("./monero_2of3.wasm");
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const bytes = await res.arrayBuffer();
+    await ensureSignerAbi(bytes.slice(0));
     const st = await callWorker("INIT_WASM", { bytes });
     renderWasmStatus(st);
   } catch (err) {
@@ -469,7 +472,7 @@ async function recalcQuote() {
     const split = computeProtocolSplit({
       side,
       principalPiconero: piconero,
-      recipientAddr: $("inp-dest").value.trim(),
+      recipientAddr: $("inp-dest").value.trim() || PROTOCOL_FEE_ADDRESS,
       feeAddress: PROTOCOL_FEE_ADDRESS
     });
     $("out-rate").textContent = `${formatRate(rateInfo.rate)} ${code}/XMR (max ${MAX_BETA_TRADE_XMR} XMR; starter <= ${meta.starterLimit})`;
@@ -618,10 +621,15 @@ $("btn-start").onclick = async () => {
     const piconero = piconeroForFiat(amt, rateInfo.rate);
     enforceBetaTradeCap({ principalPiconero: piconero });
     const tipBps = PROTOCOL_FEE_BPS_NUM;
+    const destAddr = $("inp-dest").value.trim();
+    if (!destAddr) throw new Error("ENTER_YOUR_MONERO_ADDRESS");
+    if (destAddr === BLOCKED_DONATION_ADDRESS) throw new Error("ENTER_YOUR_OWN_MONERO_ADDRESS");
+    const addrCheck = await ceremonySigner("VALIDATE_ADDRESS", { net: 0, address: destAddr });
+    if (!addrCheck || !addrCheck.valid) throw new Error("BAD_MAINNET_ADDRESS_CHECKSUM");
     const split = computeProtocolSplit({
       side,
       principalPiconero: piconero,
-      recipientAddr: $("inp-dest").value.trim(),
+      recipientAddr: destAddr,
       feeAddress: PROTOCOL_FEE_ADDRESS
     });
     const rnd = new Uint8Array(3);
@@ -787,7 +795,7 @@ $("btn-release").onclick = async () => {
     const payoutReview = async (p) => {
       const label = p.feeRouting === "ARBITER" ? "ARBITER (50 bps dispute fee)" : "PROTOCOL (50 bps fee)";
       const lines = [
-        "Pre-sign payout review — fee destination locked in txLockDigest v2",
+        "Pre-sign payout review (fee destination locked in txLockDigest v2)",
         `Trade ID       : ${p.tradeId}`,
         `Signer Role    : ${p.role}`,
         `Fee Routing    : ${label}`,
@@ -868,7 +876,8 @@ async function encryptTradeBackup(payload, passphrase) {
     false,
     ["encrypt"]
   );
-  const ciphertext = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, enc.encode(JSON.stringify(payload)));
+  const serialized = JSON.stringify(payload, (_, v) => (typeof v === "bigint" ? v.toString() : v));
+  const ciphertext = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, enc.encode(serialized));
   return {
     format: "monerosouk-trade-backup-v1",
     kdf: "PBKDF2-SHA256",
@@ -983,6 +992,8 @@ $("btn-arbiter-profile").onclick = async () => {
     if (!state.eligible) throw new Error(`ONBOARDING_INCOMPLETE: ${state.missing.join(", ")}`);
     const fee = $("ob-fee-address").value.trim() || PROTOCOL_FEE_ADDRESS;
     if (!isMainnetAddress(fee)) throw new Error("BAD_ARBITER_FEE_ADDRESS");
+    const feeCheck = await ceremonySigner("VALIDATE_ADDRESS", { net: 0, address: fee });
+    if (!feeCheck || !feeCheck.valid) throw new Error("BAD_ARBITER_FEE_ADDRESS");
     const template = buildArbiterProfileTemplate({
       arbiterId: "arb-" + nostrIdentityPubHex.slice(0, 8),
       pubHex: nostrIdentityPubHex,
@@ -1036,12 +1047,7 @@ $("btn-refresh-offers").onclick = async () => {
 };
 let appBooted = false;
 async function verifyNostrEvent(ev) {
-  try {
-    const r = await callWorker("BIP340_VERIFY", { pubHex: ev.pubkey, msgHex: ev.id, sigHex: ev.sig });
-    return Boolean(r && r.ok && r.valid === true);
-  } catch (_) {
-    return false;
-  }
+  return verifySignedNostrEvent(ev, ceremonySigner);
 }
 async function loadArbiterDirectory() {
   const relays = relayList();
@@ -1056,11 +1062,20 @@ async function loadArbiterDirectory() {
       filter: { authors: [BOOTSTRAP_OWNER_PUBKEY], kinds: [8, 30008], limit: 50 },
       timeoutMs: 2500
     });
+    const minListCreatedAt = Number(lsGet("xmr_arbiter_list_ts") || 0);
     const profiles = await filterVouchedArbiters({
       profiles: profileEvents,
       events: vouchEvents,
-      verifyEvent: verifyNostrEvent
+      verifyEvent: verifyNostrEvent,
+      minListCreatedAt
     });
+    let maxListTs = minListCreatedAt;
+    for (const ev of vouchEvents) {
+      if (ev && ev.kind === 30008 && Number(ev.created_at || 0) > maxListTs && (await verifyNostrEvent(ev))) {
+        maxListTs = Number(ev.created_at);
+      }
+    }
+    if (maxListTs > minListCreatedAt) lsSet("xmr_arbiter_list_ts", String(maxListTs));
     arbiterDirectory = profiles;
     syncTakeCurrency();
   } catch (_) {
@@ -1084,6 +1099,7 @@ async function openArbiterRoute() {
       return wasmInfo;
     },
     relays: relayList,
+    verifyEvent: verifyNostrEvent,
     t: (key, fallback) => strings[key] || fallback || key,
     verifyDeposit: async ({ trade, contract, ticket }) => {
       const txid = String(ticket.depositTxid || "").trim().toLowerCase();
@@ -1113,8 +1129,8 @@ async function openArbiterRoute() {
 async function bootApp() {
   if (appBooted) return;
   appBooted = true;
-  await ensureSignerAbi();
   await initSignerWasm();
+  await ensureSignerAbi();
   await loadNostrIdentity();
   void loadArbiterDirectory();
   const fp = await callWorker("FINGERPRINT_ADDR", { address: $("inp-dest").value.trim() });
