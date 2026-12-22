@@ -8,6 +8,12 @@ export const MAINNET_FEE_ADDRESS = "85EV6M5kTmkBpaSctZuGVcZ429VcJvgvAYsMaVchp4PL
 export const PROTOCOL_FEE_ADDRESS = MAINNET_FEE_ADDRESS;
 export const MAX_BETA_TRADE_XMR = 1;
 export const MAX_BETA_TRADE_PICONERO = BigInt(MAX_BETA_TRADE_XMR) * PICONERO;
+export const TIER0_MAX_XMR = 0.15;
+export const TIER0_MAX_PICONERO = 150_000_000_000n;
+export const TIER0_WINDOW_MINS = 30;
+export const TIER0_SELLER_DEPOSIT_BPS = 1500;
+export const MIN_DEPOSIT_BPS = 1500;
+export const MAX_DEPOSIT_BPS = 3000;
 export function isMainnetAddress(address) {
   return typeof address === "string" && /^[48][1-9A-HJ-NP-Za-km-z]{94}(?:[1-9A-HJ-NP-Za-km-z]{11})?$/.test(address);
 }
@@ -368,6 +374,181 @@ export async function verifyTradeContract({ contract, signatures, signer }) {
   const c = canonicalContract(contract);
   await verifyContractAddresses(c, signer);
   const digestHex = await tradeContractDigestHex(c);
+  const buyerSig = signatures && (signatures.buyer || signatures.buyerSignature);
+  const sellerSig = signatures && (signatures.seller || signatures.sellerSignature);
+  if (!/^[0-9a-f]{128}$/i.test(String(buyerSig || ""))) throw new Error("MISSING_BUYER_CONTRACT_SIGNATURE");
+  if (!/^[0-9a-f]{128}$/i.test(String(sellerSig || ""))) throw new Error("MISSING_SELLER_CONTRACT_SIGNATURE");
+  const b = await signer("BIP340_VERIFY", { pubHex: c.buyerNostrPub, msgHex: digestHex, sigHex: buyerSig });
+  if (!b.valid) throw new Error("BAD_BUYER_CONTRACT_SIGNATURE");
+  const s = await signer("BIP340_VERIFY", { pubHex: c.sellerNostrPub, msgHex: digestHex, sigHex: sellerSig });
+  if (!s.valid) throw new Error("BAD_SELLER_CONTRACT_SIGNATURE");
+  return { contract: c, digestHex };
+}
+
+export function computeDualDepositEscrow({
+  principalPiconero,
+  depositBps = MIN_DEPOSIT_BPS,
+  isTier0 = false,
+  buyerPayoutAddress,
+  sellerRefundAddress,
+  minerFeePiconero = DEFAULT_MINER_FEE_PICONERO,
+  feeAddress = PROTOCOL_FEE_ADDRESS
+}) {
+  const P = BigInt(principalPiconero);
+  const minerFee = BigInt(minerFeePiconero);
+  enforceBetaTradeCap({ principalPiconero: P });
+  assertMainnetAddress(buyerPayoutAddress);
+  assertMainnetAddress(sellerRefundAddress);
+  if (feeAddress !== PROTOCOL_FEE_ADDRESS) throw new Error("BAD_FEE_ADDRESS");
+  if (P <= minerFee) throw new Error("PRINCIPAL_BELOW_MINER_FEE");
+  const tier0 = Boolean(isTier0);
+  let sellerDepositBps;
+  let buyerDepositBps;
+  let paymentWindowMins;
+  if (tier0) {
+    if (P > TIER0_MAX_PICONERO) throw new Error("TIER0_CAP_EXCEEDED: max 0.15 XMR for 0% buyer deposit.");
+    sellerDepositBps = TIER0_SELLER_DEPOSIT_BPS;
+    buyerDepositBps = 0;
+    paymentWindowMins = TIER0_WINDOW_MINS;
+  } else {
+    const bps = Number(depositBps);
+    if (!Number.isInteger(bps) || bps < MIN_DEPOSIT_BPS || bps > MAX_DEPOSIT_BPS) {
+      throw new Error("DEPOSIT_BPS_OUT_OF_RANGE: must be 1500..3000 (15%-30%).");
+    }
+    sellerDepositBps = bps;
+    buyerDepositBps = bps;
+    paymentWindowMins = 90;
+  }
+  const sellerDepositAtomic = (P * BigInt(sellerDepositBps)) / 10_000n;
+  const buyerDepositAtomic = (P * BigInt(buyerDepositBps)) / 10_000n;
+  const sellerFundingAtomic = P + sellerDepositAtomic;
+  const buyerFundingAtomic = buyerDepositAtomic;
+  const totalEscrowAtomic = sellerFundingAtomic + buyerFundingAtomic;
+  const protocolFeeAtomic = (P * PROTOCOL_FEE_BPS) / 10_000n;
+  if (protocolFeeAtomic <= 0n) throw new Error("PROTOCOL_FEE_ZERO");
+  const happyBuyerNet = P + buyerDepositAtomic - protocolFeeAtomic - minerFee;
+  if (happyBuyerNet <= 0n) throw new Error("NET_OUTPUT_NON_POSITIVE");
+  return {
+    isTier0: tier0,
+    maxOpenTrades: tier0 ? 1 : null,
+    paymentWindowMins,
+    principalPiconero: P,
+    sellerDepositBps,
+    buyerDepositBps,
+    sellerDepositAtomic,
+    buyerDepositAtomic,
+    sellerFundingAtomic,
+    buyerFundingAtomic,
+    totalEscrowAtomic,
+    protocolFeeAtomic,
+    feeBps: PROTOCOL_FEE_BPS_NUM,
+    feeAddress,
+    minerFeePiconero: minerFee,
+    plans: {
+      happyRelease: {
+        coalition: [1, 2],
+        primaryRecipient: buyerPayoutAddress,
+        primaryAmount: happyBuyerNet,
+        secondaryRecipient: sellerRefundAddress,
+        secondaryAmount: sellerDepositAtomic,
+        feeAddress,
+        feeBps: PROTOCOL_FEE_BPS_NUM,
+        feeBaseAmount: P,
+        feeAmount: protocolFeeAtomic
+      },
+      disputeBuyerWins: {
+        coalition: [1, 3],
+        primaryRecipient: buyerPayoutAddress,
+        primaryAmount: totalEscrowAtomic - protocolFeeAtomic - minerFee,
+        secondaryRecipient: "",
+        secondaryAmount: 0n,
+        feeAddress,
+        feeBps: PROTOCOL_FEE_BPS_NUM,
+        feeBaseAmount: P,
+        feeAmount: protocolFeeAtomic
+      },
+      disputeSellerWins: {
+        coalition: [2, 3],
+        primaryRecipient: sellerRefundAddress,
+        primaryAmount: totalEscrowAtomic - protocolFeeAtomic - minerFee,
+        secondaryRecipient: "",
+        secondaryAmount: 0n,
+        feeAddress,
+        feeBps: PROTOCOL_FEE_BPS_NUM,
+        feeBaseAmount: P,
+        feeAmount: protocolFeeAtomic
+      },
+      preFiatCancel: {
+        coalition: [2, 3],
+        primaryRecipient: sellerRefundAddress,
+        primaryAmount: sellerFundingAtomic - minerFee,
+        secondaryRecipient: buyerDepositAtomic > 0n ? buyerPayoutAddress : "",
+        secondaryAmount: buyerDepositAtomic,
+        feeAddress: "",
+        feeBps: 0,
+        feeBaseAmount: 0n,
+        feeAmount: 0n
+      }
+    }
+  };
+}
+
+export const DUAL_DEPOSIT_CONTRACT_FORMAT = "monerosouk-trade-contract-v2";
+export const DUAL_DEPOSIT_CONTRACT_FIELDS = [
+  ...TRADE_CONTRACT_FIELDS,
+  "sellerDepositAtomic",
+  "buyerDepositAtomic",
+  "depositBps",
+  "isTier0"
+];
+
+export function canonicalDualDepositContract(input) {
+  const base = canonicalContract(input);
+  const isTier0 = Boolean(input.isTier0);
+  const depositBps = Number(input.depositBps ?? (isTier0 ? TIER0_SELLER_DEPOSIT_BPS : MIN_DEPOSIT_BPS));
+  const escrow = computeDualDepositEscrow({
+    principalPiconero: BigInt(base.amountAtomic),
+    depositBps,
+    isTier0,
+    buyerPayoutAddress: base.buyerPayoutAddress,
+    sellerRefundAddress: base.sellerRefundAddress,
+    feeAddress: base.protocolFeeAddress
+  });
+  const sellerDepositAtomic = String(input.sellerDepositAtomic ?? escrow.sellerDepositAtomic.toString());
+  const buyerDepositAtomic = String(input.buyerDepositAtomic ?? escrow.buyerDepositAtomic.toString());
+  if (sellerDepositAtomic !== escrow.sellerDepositAtomic.toString()) throw new Error("BAD_SELLER_DEPOSIT_ATOMIC");
+  if (buyerDepositAtomic !== escrow.buyerDepositAtomic.toString()) throw new Error("BAD_BUYER_DEPOSIT_ATOMIC");
+  if (isTier0 && base.paymentWindowSec > TIER0_WINDOW_MINS * 60) throw new Error("BAD_TIER0_WINDOW");
+  return {
+    ...base,
+    sellerDepositAtomic,
+    buyerDepositAtomic,
+    depositBps: escrow.sellerDepositBps,
+    isTier0
+  };
+}
+
+export async function dualDepositContractDigestHex(input) {
+  const c = canonicalDualDepositContract(input);
+  return bytesToHex(await sha256(utf8Bytes(JSON.stringify(c))));
+}
+
+export async function signDualDepositContract({ contract, role, skHex, signer, auxHex = null }) {
+  if (role !== "buyer" && role !== "seller") throw new Error("BAD_CONTRACT_SIGNER_ROLE");
+  if (!/^[0-9a-f]{64}$/i.test(String(skHex || ""))) throw new Error("BAD_CONTRACT_SIGNER_KEY");
+  const c = canonicalDualDepositContract(contract);
+  await verifyContractAddresses(c, signer);
+  const digestHex = await dualDepositContractDigestHex(c);
+  let aux = auxHex;
+  if (!aux) { aux = new Uint8Array(32); globalThis.crypto.getRandomValues(aux); aux = bytesToHex(aux); }
+  const out = await signer("BIP340_SIGN", { skHex, msgHex: digestHex, auxHex: aux });
+  return { contract: c, digestHex, sigHex: out.sigHex };
+}
+
+export async function verifyDualDepositContract({ contract, signatures, signer }) {
+  const c = canonicalDualDepositContract(contract);
+  await verifyContractAddresses(c, signer);
+  const digestHex = await dualDepositContractDigestHex(c);
   const buyerSig = signatures && (signatures.buyer || signatures.buyerSignature);
   const sellerSig = signatures && (signatures.seller || signatures.sellerSignature);
   if (!/^[0-9a-f]{128}$/i.test(String(buyerSig || ""))) throw new Error("MISSING_BUYER_CONTRACT_SIGNATURE");

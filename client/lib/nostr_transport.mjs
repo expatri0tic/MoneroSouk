@@ -1,23 +1,21 @@
 import { sha256, bytesToHex, utf8Bytes } from "./ed25519.mjs";
 export const OFFER_NAMESPACE = "monerosouk-v1";
 export const KIND_RESTING_OFFER = 30078;
+export const KIND_P2P_ORDER = 38383;
 export const KIND_ARBITER_PROFILE = 30078;
 export const CLEARNET_RELAYS = [
-  "wss://relay.damus.io",
-  "wss://nos.lol",
-  "wss://nostr.mom",
   "wss://relay.primal.net",
-  "wss://nostr.wine",
-  "wss://nostr.bitcoiner.social",
-  "wss://relay.snort.social"
+  "wss://relay.snort.social",
+  "wss://nos.lol",
+  "wss://offchain.pub",
+  "wss://relay.damus.io"
 ];
 export const TOR_RELAYS = [
-  "wss://relay.damus.io",
-  "wss://nos.lol",
   "wss://relay.primal.net",
-  "wss://nostr.mom",
-  "wss://nostr.bitcoiner.social",
-  "wss://relay.snort.social"
+  "wss://relay.snort.social",
+  "wss://nos.lol",
+  "wss://offchain.pub",
+  "wss://relay.damus.io"
 ];
 export function relayDefaultsForHost(hostname = "") {
   return String(hostname).toLowerCase().endsWith(".onion") ? TOR_RELAYS : CLEARNET_RELAYS;
@@ -101,6 +99,74 @@ export function buildOfferEventTemplate({
       ["fee", fee]
     ],
     content: JSON.stringify({ offerId, side, currency, rail, amountMin, amountMax, arbiterPubHex, fee })
+  };
+}
+export function buildNip69OrderTemplate({
+  offerId,
+  side,
+  currency,
+  rails = [],
+  amountMin,
+  amountMax,
+  marginBps = 0,
+  pricingMode = "FLOATING_SPOT",
+  floorPriceFiat = null,
+  ceilingPriceFiat = null,
+  depositBps = 1500,
+  allowFirstBuyZeroDeposit = false,
+  arbiterPubHex,
+  status = "pending",
+  fee = "0.50% taker / 0% maker"
+}) {
+  if (!offerId || !side || !currency) throw new Error("OFFER_MISSING_FIELDS");
+  const dep = Number(depositBps);
+  if (!Number.isInteger(dep) || dep < 1500 || dep > 3000) throw new Error("DEPOSIT_BPS_OUT_OF_RANGE");
+  const cur = String(currency).toUpperCase();
+  const pmList = [...new Set((Array.isArray(rails) ? rails : [rails]).map((r) => String(r || "").trim()).filter(Boolean))];
+  if (!pmList.length) throw new Error("OFFER_MISSING_RAIL");
+  const kSide = String(side).includes("BUY") ? "buy" : "sell";
+  const premiumPct = (Number(marginBps || 0) / 100).toFixed(2);
+  const tags = [
+    ["d", `${OFFER_NAMESPACE}:order:${offerId}`],
+    ["t", OFFER_NAMESPACE],
+    ["z", "order"],
+    ["y", "monerosouk"],
+    ["k", kSide],
+    ["f", cur],
+    ["s", String(status || "pending")],
+    ["amt", "0"],
+    ["fa", String(amountMin || 0), String(amountMax || 0)],
+    ["pm", ...pmList],
+    ["premium", premiumPct],
+    ["network", "mainnet"],
+    ["layer", "onchain"],
+    ["asset", "XMR"],
+    ["bond", String(dep)],
+    ["tier0", allowFirstBuyZeroDeposit ? "1" : "0"],
+    ["arbiter", String(arbiterPubHex || "")],
+    ["fee", fee]
+  ];
+  return {
+    kind: KIND_P2P_ORDER,
+    tags,
+    content: JSON.stringify({
+      offerId,
+      side: kSide === "buy" ? "MAKER_BUYS_XMR" : "MAKER_SELLS_XMR",
+      currency: cur,
+      rails: pmList,
+      rail: pmList[0],
+      amountMin: Number(amountMin),
+      amountMax: Number(amountMax),
+      marginBps: Number(marginBps || 0),
+      pricingMode,
+      floorPriceFiat: floorPriceFiat != null && floorPriceFiat !== "" ? Number(floorPriceFiat) : null,
+      ceilingPriceFiat: ceilingPriceFiat != null && ceilingPriceFiat !== "" ? Number(ceilingPriceFiat) : null,
+      depositBps: dep,
+      allowFirstBuyZeroDeposit: Boolean(allowFirstBuyZeroDeposit),
+      arbiterPubHex: String(arbiterPubHex || "").toLowerCase(),
+      status: String(status || "pending"),
+      fee
+    })
   };
 }
 export function buildArbiterProfileTemplate({

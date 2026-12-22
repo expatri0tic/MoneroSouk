@@ -38,13 +38,19 @@ import {
   verifyPluggableArbiter,
   signTradeContract,
   verifyTradeContract,
-  evaluateDelayedPrivacyNudges
+  evaluateDelayedPrivacyNudges,
+  computeDualDepositEscrow,
+  signDualDepositContract,
+  verifyDualDepositContract
 } from "../client/lib/protocol.mjs";
 import {
   buildLowDataOfferFilter,
   buildArbiterProfileFilter,
   parseOfferEvent,
   parseArbiterProfileEvent,
+  KIND_P2P_ORDER,
+  KIND_TRADE_RECEIPT,
+  buildGlobalOrderBookFilter,
   mergeOfferBook,
   mergeVerifiedOfferBook,
   MakerOfferLockCoordinator,
@@ -53,7 +59,8 @@ import {
   parseActiveArbiterList,
   BOOTSTRAP_OWNER_PUBKEY
 } from "../client/lib/nostr_client.mjs";
-import { deriveNostrSecretHex } from "../client/lib/identity.mjs";
+import { deriveNostrSecretHex, formatAnonNym } from "../client/lib/identity.mjs";
+import { MakerLiquidityDesk, evaluateFeeAnchoredReputation } from "../client/lib/maker_desk.mjs";
 import {
   generateFiatVerificationCode,
   formatFiatVerificationCode
@@ -166,7 +173,10 @@ import {
   parseApplicationPacket
 } from "../client/lib/arbiter_portal.mjs";
 import { qrMatrix, qrPath } from "../client/lib/arbiter_qr.mjs";
-import { seedHexToMnemonic, mnemonicToSeedHex } from "../client/lib/seed_backup.mjs";
+import { seedHexToMnemonic, mnemonicToSeedHex,
+  encryptNymBackup,
+  decryptNymBackup
+} from "../client/lib/seed_backup.mjs";
 import {
   verifyDisputeTicket,
   sendDisputeTicket,
@@ -2012,12 +2022,11 @@ test("30: lazy QR matrix and RTL 2-of-3 directional isolation", () => {
 
 test("31: Tor defaults, onion mode sync, favicon and early-boot guards", () => {
   assert.deepEqual(TOR_RELAYS, [
-    "wss://relay.damus.io",
-    "wss://nos.lol",
     "wss://relay.primal.net",
-    "wss://nostr.mom",
-    "wss://nostr.bitcoiner.social",
-    "wss://relay.snort.social"
+    "wss://relay.snort.social",
+    "wss://nos.lol",
+    "wss://offchain.pub",
+    "wss://relay.damus.io"
   ]);
   const index = fs.readFileSync(path.join(ROOT, "client/index.html"), "utf8");
   assert.ok(index.includes('href="../assets/favicon.png"'));
@@ -2607,4 +2616,129 @@ test("38: beta.6 audit fixes (NIP-46 secret, handshake binding, pipe attempt, se
   const hdrs = fs.readFileSync(path.join(ROOT, "client", "_headers"), "utf8");
   assert.match(hdrs, /X-Frame-Options:\s*DENY/);
   assert.match(hdrs, /frame-ancestors\s+'none'/);
+});
+
+test("39: beta.6 Chunk 2A anon nyms, encrypted backup, dual-deposit Tier-0/Tier-1+ escrow, NIP-69 desk & fee-anchored rep", async () => {
+  const wasm = fs.readFileSync(path.join(ROOT, "client", "monero_2of3.wasm"));
+  const { instance } = await WebAssembly.instantiate(wasm, {});
+  const abi = createSignerAbi(instance.exports);
+  const signer = async (op, payload) => abi.call(op, payload);
+
+  // 1) Deterministic unspoofable anon nym + encrypted JSON backup round-trip
+  const seedHex = "a1".repeat(32);
+  const pubHex = (await signer("SECP_XONLY_PUB", { skHex: seedHex })).pubHex;
+  const nym1 = formatAnonNym(pubHex);
+  const nym2 = formatAnonNym(pubHex);
+  assert.equal(nym1.display, nym2.display);
+  assert.match(nym1.handle, /^[a-z]+-[a-z]+-\d{2}$/);
+  assert.equal(nym1.tag, pubHex.slice(0, 4));
+  const enc = await encryptNymBackup({ seedHex, pubHex, passphrase: "cypherpunk-passphrase" });
+  const dec = await decryptNymBackup({ backup: enc, passphrase: "cypherpunk-passphrase" });
+  assert.equal(dec.seedHex, seedHex);
+  await assert.rejects(() => decryptNymBackup({ backup: enc, passphrase: "wrong-passphrase" }), /BAD_BACKUP_PASSPHRASE/);
+
+  // 2) Dual-deposit escrow math: Tier-0 (<=0.15 XMR, Db=0, Ds=15%, 30m) & Tier-1+ (15%-30% both sides)
+  const tier0 = computeDualDepositEscrow({
+    principalPiconero: 150_000_000_000n,
+    isTier0: true,
+    buyerPayoutAddress: MAINNET_RECIPIENT,
+    sellerRefundAddress: MAINNET_FEE_ADDRESS
+  });
+  assert.equal(tier0.buyerDepositAtomic, 0n);
+  assert.equal(tier0.sellerDepositAtomic, 22_500_000_000n);
+  assert.equal(tier0.paymentWindowMins, 30);
+  assert.equal(tier0.protocolFeeAtomic, 750_000_000n);
+  assert.throws(() => computeDualDepositEscrow({
+    principalPiconero: 150_000_000_001n,
+    isTier0: true,
+    buyerPayoutAddress: MAINNET_RECIPIENT,
+    sellerRefundAddress: MAINNET_FEE_ADDRESS
+  }), /TIER0_CAP_EXCEEDED/);
+
+  const tier1 = computeDualDepositEscrow({
+    principalPiconero: 1_000_000_000_000n,
+    depositBps: 2000,
+    isTier0: false,
+    buyerPayoutAddress: MAINNET_RECIPIENT,
+    sellerRefundAddress: MAINNET_FEE_ADDRESS
+  });
+  assert.equal(tier1.sellerDepositAtomic, 200_000_000_000n);
+  assert.equal(tier1.buyerDepositAtomic, 200_000_000_000n);
+  assert.equal(tier1.protocolFeeAtomic, 5_000_000_000n, "0.50% strictly on principal P, not deposits");
+  assert.equal(tier1.plans.happyRelease.secondaryAmount, 200_000_000_000n);
+  assert.equal(tier1.plans.disputeBuyerWins.primaryAmount, 1_400_000_000_000n - 5_000_000_000n - tier1.minerFeePiconero);
+  assert.equal(tier1.plans.preFiatCancel.feeBps, 0);
+
+  // Dual-signed v2 contract verification
+  const buyerSk = "b1".repeat(32);
+  const sellerSk = "b2".repeat(32);
+  const buyerPub = (await signer("SECP_XONLY_PUB", { skHex: buyerSk })).pubHex;
+  const sellerPub = (await signer("SECP_XONLY_PUB", { skHex: sellerSk })).pubHex;
+  const v2Contract = {
+    tradeId: "TRD-V2-39",
+    offerEventId: "off-39",
+    buyerNostrPub: buyerPub,
+    sellerNostrPub: sellerPub,
+    arbiterNostrPub: OWNER_PUBKEY,
+    buyerRoomPubHex: "11".repeat(32),
+    sellerRoomPubHex: "22".repeat(32),
+    buyerPayoutAddress: MAINNET_RECIPIENT,
+    sellerRefundAddress: MAINNET_FEE_ADDRESS,
+    amountAtomic: "1000000000000",
+    feeBps: 50,
+    protocolFeeAddress: PROTOCOL_FEE_ADDRESS,
+    arbiterFeeAddress: PROTOCOL_FEE_ADDRESS,
+    paymentWindowSec: 5400,
+    depositBps: 2000,
+    isTier0: false
+  };
+  const sb = await signDualDepositContract({ contract: v2Contract, role: "buyer", skHex: buyerSk, signer });
+  const ss = await signDualDepositContract({ contract: v2Contract, role: "seller", skHex: sellerSk, signer });
+  const verified = await verifyDualDepositContract({ contract: sb.contract, signatures: { buyer: sb.sigHex, seller: ss.sigHex }, signer });
+  assert.equal(verified.contract.sellerDepositAtomic, "200000000000");
+
+  // 3) Zero-lock Multi-Currency MakerLiquidityDesk -> NIP-69 kind 38383 verified order book
+  const desk = new MakerLiquidityDesk({ maxOpenXmr: 1.5, securityDepositBps: 2000, allowFirstBuyZeroDeposit: true });
+  desk.addRow({ id: "THB-1", side: "MAKER_SELLS_XMR", currency: "THB", rails: ["PromptPay", "Bank Transfer"], marginBps: 150, amountMin: 500, amountMax: 15000 });
+  desk.addRow({ id: "JPY-1", side: "MAKER_SELLS_XMR", currency: "JPY", rails: ["Furikomi", "Wise"], marginBps: 200, amountMin: 3000, amountMax: 50000 });
+  desk.reserveTrade("TRD-1", 0.5);
+  assert.equal(desk.availableXmr(), 1);
+  assert.throws(() => desk.reserveTrade("TRD-2", 1.1), /MAKER_POOL_CAPACITY_EXCEEDED/);
+  const batch = desk.buildOrderTemplates();
+  assert.equal(batch.lockedXmrToPost, 0);
+  assert.equal(batch.templates.length, 2);
+  assert.equal(batch.templates[0].kind, KIND_P2P_ORDER);
+  const signedOrders = await Promise.all(batch.templates.map((ev) => signNostrEvent({ event: ev, skHex: sellerSk, signer })));
+  const book = await mergeVerifiedOfferBook(signedOrders, { verifyEvent: (ev) => verifyNostrEvent(ev, signer) });
+  assert.equal(book.length, 2);
+  assert.equal(book.find((o) => o.currency === "THB").depositBps, 2000);
+  assert.equal(book.find((o) => o.currency === "THB").allowFirstBuyZeroDeposit, true);
+  assert.deepEqual(book.find((o) => o.currency === "THB").rails, ["PromptPay", "Bank Transfer"]);
+  assert.equal(buildGlobalOrderBookFilter({ currency: "THB" }).kinds[0], KIND_P2P_ORDER);
+
+  // 4) Fee-anchored reputation counts only confirmed txids paying MAINNET_FEE_ADDRESS >= 50 bps
+  const txGood = "ee".repeat(32);
+  const txFake = "ff".repeat(32);
+  const rGood = await signNostrEvent({
+    event: { kind: KIND_TRADE_RECEIPT, tags: [], content: JSON.stringify({ buyerNostrPub: buyerPub, sellerNostrPub: sellerPub, principalAtomic: "1000000000000", settlementTxid: txGood, disputed: false }) },
+    skHex: sellerSk,
+    signer
+  });
+  const rFake = await signNostrEvent({
+    event: { kind: KIND_TRADE_RECEIPT, tags: [], content: JSON.stringify({ buyerNostrPub: buyerPub, sellerNostrPub: sellerPub, principalAtomic: "1000000000000", settlementTxid: txFake, disputed: false }) },
+    skHex: sellerSk,
+    signer
+  });
+  const rep = await evaluateFeeAnchoredReputation({
+    pubkey: sellerPub,
+    receiptEvents: [rGood, rFake],
+    verifyEvent: (ev) => verifyNostrEvent(ev, signer),
+    confirmedFeeProofs: new Map([
+      [txGood, { feeAddress: MAINNET_FEE_ADDRESS, feeAmountAtomic: "5000000000", confirmations: 12 }],
+      [txFake, { feeAddress: MAINNET_RECIPIENT, feeAmountAtomic: "5000000000", confirmations: 12 }]
+    ])
+  });
+  assert.equal(rep.settledTrades, 1);
+  assert.equal(rep.volumeTier, "T2 (1+ XMR)");
+  assert.equal(rep.tier0Eligible, false);
 });

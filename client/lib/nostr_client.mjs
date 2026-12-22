@@ -1,7 +1,14 @@
 import { ed25519Sign, ed25519Verify, bytesToHex, hexToBytes } from "./ed25519.mjs";
-import { canonicalJsonBytes, isMainnetAddress } from "./protocol.mjs";
+import {
+  canonicalJsonBytes,
+  isMainnetAddress,
+  MIN_DEPOSIT_BPS,
+  MAX_DEPOSIT_BPS
+} from "./protocol.mjs";
+import { formatAnonNym } from "./identity.mjs";
 export const OFFER_NAMESPACE = "monerosouk-v1";
 export const KIND_RESTING_OFFER = 30078;
+export const KIND_P2P_ORDER = 38383;
 export const KIND_ARBITER_PROFILE = 30078;
 export const KIND_TRADE_INTENT = 21059;
 export const KIND_MAKER_ACCEPT = 21060;
@@ -11,11 +18,11 @@ export const BOOTSTRAP_OWNER_PUBKEY = "89ccea93718c9cfd21fc56f3037f6892b30467030
 export const ACTIVE_ARBITER_LIST_D = `${OFFER_NAMESPACE}:active-arbiters`;
 export const ARBITER_VOUCH_BADGE = "arbiter-vouch";
 export const DEFAULT_RELAYS = [
-  "wss://relay.damus.io",
-  "wss://nos.lol",
-  "wss://nostr.mom",
   "wss://relay.primal.net",
-  "wss://nostr.wine"
+  "wss://relay.snort.social",
+  "wss://nos.lol",
+  "wss://offchain.pub",
+  "wss://relay.damus.io"
 ];
 export function buildLowDataOfferFilter({ currency, side = null, limit = 50 }) {
   const capped = Math.min(Math.max(1, Number(limit || 50)), 50);
@@ -35,7 +42,74 @@ export function buildArbiterProfileFilter({ limit = 50 } = {}) {
     limit: Math.min(Math.max(1, Number(limit || 50)), 50)
   };
 }
+export function buildGlobalOrderBookFilter({ currency = null, side = null, limit = 50 } = {}) {
+  const capped = Math.min(Math.max(1, Number(limit || 50)), 50);
+  const filter = {
+    kinds: [KIND_P2P_ORDER, KIND_RESTING_OFFER],
+    "#t": [OFFER_NAMESPACE],
+    limit: capped
+  };
+  if (currency && String(currency).toUpperCase() !== "ALL") {
+    filter["#f"] = [String(currency).toUpperCase()];
+  }
+  if (side) {
+    filter["#k"] = [String(side).includes("BUY") ? "buy" : "sell"];
+  }
+  return filter;
+}
+export function parseNip69OrderEvent(ev) {
+  if (!ev || ev.kind !== KIND_P2P_ORDER || !Array.isArray(ev.tags)) return null;
+  const tag = (name) => {
+    const hit = ev.tags.find((t) => Array.isArray(t) && t[0] === name);
+    return hit && hit[1] != null ? String(hit[1]) : "";
+  };
+  if (tag("t") !== OFFER_NAMESPACE || tag("z") !== "order") return null;
+  const status = tag("s") || "pending";
+  if (status === "canceled" || status === "cancelled" || status === "completed") return null;
+  let body = {};
+  if (typeof ev.content === "string" && ev.content.trim()) {
+    try { body = JSON.parse(ev.content); } catch { body = {}; }
+  }
+  const offerId = String(body.offerId ?? tag("d").replace(`${OFFER_NAMESPACE}:order:`, ""));
+  if (!offerId) return null;
+  const fa = ev.tags.find((t) => Array.isArray(t) && t[0] === "fa") || [];
+  const pmTag = ev.tags.find((t) => Array.isArray(t) && t[0] === "pm") || [];
+  const rails = Array.isArray(body.rails) && body.rails.length
+    ? body.rails.map(String)
+    : pmTag.slice(1).map(String).filter(Boolean);
+  const kSide = tag("k").toLowerCase();
+  const side = body.side || (kSide === "buy" ? "MAKER_BUYS_XMR" : "MAKER_SELLS_XMR");
+  const min = Number(body.amountMin ?? fa[1]);
+  const max = Number(body.amountMax ?? fa[2] ?? fa[1]);
+  const depRaw = Number(body.depositBps ?? tag("bond") ?? MIN_DEPOSIT_BPS);
+  const depositBps = Number.isInteger(depRaw) && depRaw >= MIN_DEPOSIT_BPS && depRaw <= MAX_DEPOSIT_BPS ? depRaw : MIN_DEPOSIT_BPS;
+  const pubkey = ev.pubkey ? String(ev.pubkey).toLowerCase() : null;
+  return {
+    id: ev.id || null,
+    kind: KIND_P2P_ORDER,
+    pubkey,
+    makerNym: pubkey ? formatAnonNym(pubkey).display : "anon-trader-00 · #0000",
+    createdAt: Number(ev.created_at || 0),
+    offerId,
+    side: String(side),
+    currency: String(body.currency ?? tag("f")).toUpperCase(),
+    rails,
+    rail: rails[0] || String(body.rail || ""),
+    amountMin: Number.isFinite(min) ? min : null,
+    amountMax: Number.isFinite(max) ? max : null,
+    marginBps: Number(body.marginBps ?? Math.round(Number(tag("premium") || 0) * 100)),
+    pricingMode: String(body.pricingMode || "FLOATING_SPOT"),
+    floorPriceFiat: body.floorPriceFiat ?? null,
+    ceilingPriceFiat: body.ceilingPriceFiat ?? null,
+    depositBps,
+    allowFirstBuyZeroDeposit: Boolean(body.allowFirstBuyZeroDeposit ?? (tag("tier0") === "1")),
+    arbiterPubHex: BOOTSTRAP_OWNER_PUBKEY,
+    status,
+    fee: String(body.fee ?? (tag("fee") || "0.50% taker / 0% maker"))
+  };
+}
 export function parseOfferEvent(ev) {
+  if (ev && ev.kind === KIND_P2P_ORDER) return parseNip69OrderEvent(ev);
   if (!ev || ev.kind !== KIND_RESTING_OFFER || !Array.isArray(ev.tags)) return null;
   if (typeof ev.content !== "string" || !ev.content) return null;
   const tag = (name) => {
@@ -54,20 +128,33 @@ export function parseOfferEvent(ev) {
   if (!offerId) return null;
   const min = Number(body.amountMin ?? tag("min"));
   const max = Number(body.amountMax ?? tag("max"));
+  const pubkey = ev.pubkey ? String(ev.pubkey).toLowerCase() : null;
+  const rail = String(body.rail ?? tag("rail"));
   return {
     id: ev.id || null,
-    pubkey: ev.pubkey || null,
+    kind: KIND_RESTING_OFFER,
+    pubkey,
+    makerNym: pubkey ? formatAnonNym(pubkey).display : "anon-trader-00 · #0000",
     createdAt: Number(ev.created_at || 0),
     offerId,
     side: String(body.side ?? tag("s")),
     currency: String(body.currency ?? tag("c")).toUpperCase(),
-    rail: String(body.rail ?? tag("rail")),
+    rails: rail ? [rail] : [],
+    rail,
     amountMin: Number.isFinite(min) ? min : null,
     amountMax: Number.isFinite(max) ? max : null,
+    marginBps: Number(body.marginBps || 0),
+    pricingMode: String(body.pricingMode || "FLOATING_SPOT"),
+    floorPriceFiat: body.floorPriceFiat ?? null,
+    ceilingPriceFiat: body.ceilingPriceFiat ?? null,
+    depositBps: MIN_DEPOSIT_BPS,
+    allowFirstBuyZeroDeposit: false,
     arbiterPubHex: String(body.arbiterPubHex ?? tag("arbiter")),
+    status: "pending",
     fee: String(body.fee ?? (tag("fee") || "0.50% taker / 0% maker"))
   };
 }
+
 export function parseArbiterProfileEvent(ev) {
   if (!ev || ev.kind !== KIND_ARBITER_PROFILE || !Array.isArray(ev.tags)) return null;
   const tag = (name) => {
