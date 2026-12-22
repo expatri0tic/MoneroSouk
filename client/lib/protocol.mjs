@@ -559,3 +559,25 @@ export async function verifyDualDepositContract({ contract, signatures, signer }
   if (!s.valid) throw new Error("BAD_SELLER_CONTRACT_SIGNATURE");
   return { contract: c, digestHex };
 }
+
+export function isDualDepositContract(input) {
+  return Boolean(
+    input &&
+    typeof input === "object" &&
+    ("depositBps" in input || "sellerDepositAtomic" in input || "buyerDepositAtomic" in input || "isTier0" in input)
+  );
+}
+
+export function canonicalAnyTradeContract(input) {
+  return isDualDepositContract(input) ? canonicalDualDepositContract(input) : canonicalTradeContract(input);
+}
+
+export async function anyTradeContractDigestHex(input) {
+  return isDualDepositContract(input) ? dualDepositContractDigestHex(input) : tradeContractDigestHex(input);
+}
+
+export async function verifyAnyTradeContract({ contract, signatures, signer }) {
+  return isDualDepositContract(contract)
+    ? verifyDualDepositContract({ contract, signatures, signer })
+    : verifyTradeContract({ contract, signatures, signer });
+}

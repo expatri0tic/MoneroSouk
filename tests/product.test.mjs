@@ -122,7 +122,8 @@ import {
   TradeRoomCeremony,
   LocalRelayBus,
   KIND_GIFT_WRAP,
-  KIND_ROOM_RUMOR
+  KIND_ROOM_RUMOR,
+  combineLiveInputsHex
 } from "../client/lib/trade_room.mjs";
 import {
   NostrRelayClient,
@@ -2741,4 +2742,118 @@ test("39: beta.6 Chunk 2A anon nyms, encrypted backup, dual-deposit Tier-0/Tier-
   assert.equal(rep.settledTrades, 1);
   assert.equal(rep.volumeTier, "T2 (1+ XMR)");
   assert.equal(rep.tier0Eligible, false);
+});
+
+test("40: beta.6 Chunk 2B live 3-party dual-deposit escrow ceremony (3-out release, 2-out slashed dispute, Slot #3 0-fee cancel & duplicate UTXO guard)", async () => {
+  const wasmBytes = fs.readFileSync(path.join(ROOT, "client", "monero_2of3.wasm"));
+  const fx = JSON.parse(fs.readFileSync(path.join(ROOT, "tests", "fixtures", "live_deposit_fixture.json"), "utf8"));
+
+  // 1) combineLiveInputsHex rejects duplicate one-time output keys fail-closed
+  assert.throws(() => combineLiveInputsHex([fx.inputsHex, fx.inputsHex]), /DUPLICATE_FUNDING_OUTPUT/);
+  const single = combineLiveInputsHex([fx.inputsHex]);
+  assert.equal(single.count, 1);
+  assert.ok(single.totalAtomic > 0n);
+
+  // Split fixture total T into P + Ds + Db (with Ds = 25% of P, T = 1.5 * P)
+  const T = single.totalAtomic;
+  const P = ((T * 2n) / 3n / 10000n) * 10000n;
+  const Ds = (P * 2500n) / 10000n;
+  const expectedFee = (P * 50n) / 10000n;
+
+  const relay = await startNostrRelayStub();
+  const closers = [];
+  async function makeParty(role, tradeId) {
+    const { instance } = await WebAssembly.instantiate(wasmBytes, {});
+    const abi = createSignerAbi(instance.exports);
+    const signer = async (op, payload) => abi.call(op, payload);
+    const transport = new NostrRelayClient({ relays: [relay.url], reconnectBaseMs: 25, reconnectMaxMs: 150 });
+    closers.push(() => transport.close());
+    const ceremony = new TradeRoomCeremony({ tradeId, role, signer, transport, feeRouting: "PROTOCOL" });
+    await ceremony.initRoomKey();
+    ceremony.keysHex = fx.keys[role - 1];
+    ceremony.groupPubHex = fx.groupPubHex;
+    ceremony.viewScalarHex = fx.viewScalarHex;
+    ceremony.depositAddress = fx.depositAddress;
+    ceremony.depositReady = true;
+    ceremony.state = "DKG_FINALIZED";
+    return ceremony;
+  }
+  async function makeEscrowRoom(tradeId) {
+    const parties = await Promise.all([1, 2, 3].map((r) => makeParty(r, tradeId)));
+    const peers = parties.map((p) => ({ role: p.roleIndex, roomPubHex: p.roomPubHex }));
+    for (const p of parties) p.setPeers(peers);
+    return parties;
+  }
+
+  try {
+    const ovkHex = "cd".repeat(32);
+
+    // 2) Happy-path release [BUYER=1, SELLER=2] with ARBITER offline -> 3 explicit outputs + change
+    const happy = await makeEscrowRoom("TRD-ESCROW-40A");
+    happy[2].detach();
+    const happyRes = await Promise.all([happy[0], happy[1]].map((p) => p.runEscrowTxCeremony({
+      coalition: [1, 2],
+      primaryRecipient: MAINNET_RECIPIENT,
+      secondaryRecipient: fx.depositAddress,
+      secondaryAmount: Ds.toString(),
+      feeAddress: PROTOCOL_FEE_ADDRESS,
+      feeBps: 50,
+      feeBaseAmount: P.toString(),
+      inputsHex: fx.inputsHex,
+      ovkHex
+    })));
+    assert.equal(happyRes[0].txidHex, happyRes[1].txidHex);
+    assert.equal(BigInt(happyRes[0].feeAmount), expectedFee, "0.50% fee strictly on P");
+    assert.equal(BigInt(happyRes[0].secondaryAmount), Ds, "Seller deposit returned intact");
+
+    // 3) Slashed dispute [BUYER=1, ARBITER=3] -> Winner gets slashed deposit, protocol gets 0.50% * P
+    const disp = await makeEscrowRoom("TRD-ESCROW-40B");
+    disp[1].detach();
+    const dispRes = await Promise.all([disp[0], disp[2]].map((p) => p.runEscrowTxCeremony({
+      coalition: [1, 3],
+      primaryRecipient: MAINNET_RECIPIENT,
+      secondaryRecipient: "",
+      secondaryAmount: "0",
+      feeAddress: PROTOCOL_FEE_ADDRESS,
+      feeBps: 50,
+      feeBaseAmount: P.toString(),
+      inputsHex: fx.inputsHex,
+      ovkHex
+    })));
+    assert.equal(dispRes[0].txidHex, dispRes[1].txidHex);
+    assert.equal(BigInt(dispRes[0].feeAmount), expectedFee);
+    assert.equal(BigInt(dispRes[0].secondaryAmount), 0n);
+
+    // 4) Pre-fiat zero-fee cancel: [1, 2] blocked fail-closed; [2, 3] with Slot #3 succeeds with 0 protocol fee
+    const cancelRoom = await makeEscrowRoom("TRD-ESCROW-40C");
+    await assert.rejects(() => cancelRoom[0].runEscrowTxCeremony({
+      coalition: [1, 2],
+      primaryRecipient: fx.depositAddress,
+      secondaryRecipient: MAINNET_RECIPIENT,
+      secondaryAmount: Ds.toString(),
+      feeAddress: "",
+      feeBps: 0,
+      feeBaseAmount: "0",
+      inputsHex: fx.inputsHex,
+      ovkHex
+    }), /ZERO_FEE_REFUND_REQUIRES_ARBITER/);
+
+    cancelRoom[0].detach();
+    const cancelRes = await Promise.all([cancelRoom[1], cancelRoom[2]].map((p) => p.runEscrowTxCeremony({
+      coalition: [2, 3],
+      primaryRecipient: fx.depositAddress,
+      secondaryRecipient: MAINNET_RECIPIENT,
+      secondaryAmount: Ds.toString(),
+      feeAddress: "",
+      feeBps: 0,
+      feeBaseAmount: "0",
+      inputsHex: fx.inputsHex,
+      ovkHex
+    })));
+    assert.equal(cancelRes[0].txidHex, cancelRes[1].txidHex);
+    assert.equal(BigInt(cancelRes[0].feeAmount), 0n);
+  } finally {
+    for (const c of closers) c();
+    await relay.close();
+  }
 });

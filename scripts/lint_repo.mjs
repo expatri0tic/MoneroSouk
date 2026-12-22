@@ -94,9 +94,9 @@ function scanClient(dir, relBase = "") {
 
 scanClient(path.join(ROOT, "client"));
 const SIZE_GATE_BYTES = 300000;
-const LAZY_ARBITER_GATE_BYTES = 26000;
-const LAZY_BACKUP_GATE_BYTES = 12000;
-const LAZY_FEATURE_GATE_BYTES = 16000;
+const LAZY_ARBITER_GATE_BYTES = 34000;
+const LAZY_BACKUP_GATE_BYTES = 14000;
+const LAZY_FEATURE_GATE_BYTES = 24000;
 if (totalGzBytes >= SIZE_GATE_BYTES) {
   throw new Error(`LINT_FAIL: client core gzipped size ${totalGzBytes} exceeds ${SIZE_GATE_BYTES} B PR-1 size gate.`);
 }

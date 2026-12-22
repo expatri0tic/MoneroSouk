@@ -17,12 +17,67 @@ export const CEREMONY_ROUNDS = [
   "TX_PROPOSAL",
   "TX_PREPROCESS",
   "TX_SHARE",
-  "TX_COMPLETE"
+  "TX_COMPLETE",
+  "ESCROW_PROPOSAL",
+  "ESCROW_PREPROCESS",
+  "ESCROW_SHARE",
+  "ESCROW_COMPLETE"
 ];
 export function randomHex32() {
   const b = new Uint8Array(32);
   globalThis.crypto.getRandomValues(b);
   return bytesToHex(b);
+}
+
+export function combineLiveInputsHex(blobsHex) {
+  if (!Array.isArray(blobsHex) || blobsHex.length === 0 || blobsHex.length > 8) {
+    throw new Error("BAD_INPUTS_LIST");
+  }
+  const records = [];
+  const seenRealKeys = new Set();
+  let totalAtomic = 0n;
+  for (const hex of blobsHex) {
+    const buf = hexToBytes(hex);
+    const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+    if (buf.length < 4) throw new Error("BAD_INPUTS");
+    const n = dv.getUint32(0, true);
+    if (n < 1 || n > 8) throw new Error("BAD_INPUTS");
+    let off = 4;
+    for (let i = 0; i < n; i++) {
+      const start = off;
+      if (off + 4 > buf.length) throw new Error("BAD_INPUTS");
+      const count = dv.getUint32(off, true);
+      off += 4;
+      if (count < 1 || count > 20 || off + count * 72 + 76 > buf.length) {
+        throw new Error("BAD_INPUTS");
+      }
+      const ringStart = off;
+      off += count * 72;
+      const realIndex = dv.getUint32(off, true);
+      if (realIndex >= count) throw new Error("BAD_INPUTS_REAL_INDEX");
+      const keyOff = ringStart + realIndex * 72 + 8;
+      const realKeyHex = bytesToHex(buf.subarray(keyOff, keyOff + 32));
+      if (seenRealKeys.has(realKeyHex)) throw new Error("DUPLICATE_FUNDING_OUTPUT");
+      seenRealKeys.add(realKeyHex);
+      off += 4 + 32 + 32;
+      const amt = dv.getBigUint64(off, true);
+      if (amt <= 0n) throw new Error("BAD_INPUTS");
+      totalAtomic += amt;
+      off += 8;
+      records.push(buf.subarray(start, off));
+    }
+    if (off !== buf.length) throw new Error("BAD_INPUTS_TRAILING");
+  }
+  if (records.length > 8) throw new Error("TOO_MANY_INPUTS");
+  const totalBytes = 4 + records.reduce((acc, r) => acc + r.length, 0);
+  const out = new Uint8Array(totalBytes);
+  new DataView(out.buffer).setUint32(0, records.length, true);
+  let pos = 4;
+  for (const r of records) {
+    out.set(r, pos);
+    pos += r.length;
+  }
+  return { inputsHex: bytesToHex(out), count: records.length, totalAtomic };
 }
 
 function sumBuildInputsAtomic(inputsHex) {
@@ -137,7 +192,10 @@ export class TradeRoomCeremony {
     if (round === "ID_PUB" || round === "DKG_R1" || round === "DKG_R2" || round === "DKG_FINALIZED") {
       return attempt === "";
     }
-    if (round === "TX_PROPOSAL" || round === "TX_PREPROCESS" || round === "TX_SHARE" || round === "TX_COMPLETE") {
+    if (
+      round === "TX_PROPOSAL" || round === "TX_PREPROCESS" || round === "TX_SHARE" || round === "TX_COMPLETE" ||
+      round === "ESCROW_PROPOSAL" || round === "ESCROW_PREPROCESS" || round === "ESCROW_SHARE" || round === "ESCROW_COMPLETE"
+    ) {
       return typeof attempt === "string" && /^[0-9a-f]{16}$/.test(attempt);
     }
     if (round === "SIGN_PROPOSAL" || round === "SIGN_PREPROCESS" || round === "SIGN_SHARE" || round === "SIGN_COMPLETE") {
@@ -500,6 +558,165 @@ export class TradeRoomCeremony {
       minerFee: proposal.minerFee,
       principal: proposal.principal,
       tip: proposal.tip,
+      txKeys: proposal.txKeys,
+      txLockDigestHex: proposal.txLockDigestHex,
+      depositAddress: this.depositAddress
+    };
+  }
+  async runEscrowTxCeremony({
+    coalition: coalitionInput,
+    primaryRecipient,
+    secondaryRecipient = "",
+    secondaryAmount = "0",
+    feeAddress = PROTOCOL_FEE_ADDRESS,
+    feeBps = PROTOCOL_FEE_BPS_NUM,
+    feeBaseAmount = "0",
+    hf = 16,
+    net = 0,
+    inputsHex,
+    ovkHex,
+    feePerWeight = 20000,
+    feeMask = 10000
+  }) {
+    if (!this.keysHex || !this.depositAddress) throw new Error("DKG_NOT_FINALIZED");
+    const coalition = [...new Set((coalitionInput || []).map(Number))].sort((a, b) => a - b);
+    if (coalition.length !== 2 || !coalition.every((r) => [1, 2, 3].includes(r))) {
+      throw new Error("BAD_COALITION");
+    }
+    if (!coalition.includes(this.roleIndex)) throw new Error("SELF_NOT_IN_COALITION");
+    if (!primaryRecipient) throw new Error("PRIMARY_RECIPIENT_REQUIRED");
+    const secAmt = BigInt(secondaryAmount || 0);
+    const secAddr = String(secondaryRecipient || "");
+    if (Boolean(secAddr) !== (secAmt > 0n)) throw new Error("ESCROW_SECONDARY_MISMATCH");
+    const fBps = Number(feeBps || 0);
+    const fBase = BigInt(feeBaseAmount || 0);
+    const fAddr = String(feeAddress || "");
+    if (fBps === 0) {
+      if (!coalition.includes(ROLE_INDEX.ARBITER)) throw new Error("ZERO_FEE_REFUND_REQUIRES_ARBITER");
+      if (fAddr !== "" || fBase !== 0n) throw new Error("ZERO_FEE_PARAMS_MISMATCH");
+    } else {
+      if (fBps < PROTOCOL_FEE_BPS_NUM || fBps > 250) throw new Error("PROTOCOL_FEE_BPS_OUT_OF_RANGE");
+      if (fBase <= 0n) throw new Error("FEE_BASE_AMOUNT_REQUIRED");
+      if ((this.feeRouting === "PROTOCOL" || !coalition.includes(ROLE_INDEX.ARBITER)) && fAddr !== PROTOCOL_FEE_ADDRESS) {
+        throw new Error("PROTOCOL_FEE_ADDRESS_MISMATCH");
+      }
+    }
+    if (!/^[0-9a-f]{64}$/i.test(ovkHex || "")) throw new Error("BAD_OVK");
+    if (typeof inputsHex !== "string" || inputsHex.length % 2 !== 0 || !/^[0-9a-f]+$/i.test(inputsHex)) {
+      throw new Error("BAD_INPUTS");
+    }
+    const localInputTotal = sumBuildInputsAtomic(inputsHex);
+    this.attach();
+    const proposer = coalition[0];
+    let attempt;
+    if (this.roleIndex === proposer) {
+      attempt = randomHex32().slice(0, 16);
+      const built = await this.signer("BUILD_ESCROW_TX", {
+        hf, net, ovkHex, inputsHex,
+        primaryRecipient,
+        secondaryRecipient: secAddr,
+        secondaryAmount: secAmt.toString(),
+        feeAddress: fAddr,
+        feeBps: fBps,
+        feeBaseAmount: fBase.toString(),
+        change: this.depositAddress,
+        feePerWeight,
+        feeMask
+      });
+      await this._send("ESCROW_PROPOSAL", {
+        ...built,
+        attempt,
+        primaryRecipient,
+        secondaryRecipient: secAddr,
+        secondaryAmount: secAmt.toString(),
+        feeAddress: fAddr,
+        feeBps: fBps,
+        feeBaseAmount: fBase.toString()
+      }, attempt);
+    } else {
+      await this._waitFor("ESCROW_PROPOSAL", [proposer], null);
+      attempt = this._anyPayload("ESCROW_PROPOSAL", proposer).attempt;
+      if (typeof attempt !== "string" || !/^[0-9a-f]{16}$/.test(attempt)) {
+        throw new Error("ESCROW_PROPOSAL_BAD_ATTEMPT");
+      }
+    }
+    await this._waitFor("ESCROW_PROPOSAL", [proposer], attempt);
+    const proposal = this._rolePayload("ESCROW_PROPOSAL", proposer, attempt);
+    if (proposal.attempt !== attempt) throw new Error("ESCROW_PROPOSAL_ATTEMPT_MISMATCH");
+    if (!/^[0-9a-f]{40,}$/i.test(proposal.txHex || "")) throw new Error("ESCROW_PROPOSAL_BAD_TX");
+    if (!/^[0-9a-f]{64}$/i.test(proposal.txLockDigestHex || "")) throw new Error("ESCROW_PROPOSAL_BAD_LOCK_DIGEST");
+    if (proposal.primaryRecipient !== primaryRecipient) throw new Error("ESCROW_PRIMARY_MISMATCH");
+    if ((proposal.secondaryRecipient || "") !== secAddr) throw new Error("ESCROW_SECONDARY_ADDR_MISMATCH");
+    if (BigInt(proposal.secondaryAmount || "0") !== secAmt) throw new Error("ESCROW_SECONDARY_AMT_MISMATCH");
+    if ((proposal.feeAddress || "") !== fAddr) throw new Error("ESCROW_FEE_ADDR_MISMATCH");
+    if (Number(proposal.feeBps) !== fBps) throw new Error("ESCROW_FEE_BPS_MISMATCH");
+    if (BigInt(proposal.feeBaseAmount || "0") !== fBase) throw new Error("ESCROW_FEE_BASE_MISMATCH");
+    if (BigInt(proposal.inputTotal || "0") !== localInputTotal) throw new Error("ESCROW_INPUT_TOTAL_MISMATCH");
+    const expectedFee = fBps === 0 ? 0n : (fBase * BigInt(fBps)) / 10_000n;
+    if (BigInt(proposal.feeAmount || "0") !== expectedFee) throw new Error("ESCROW_FEE_AMOUNT_MISMATCH");
+
+    if (typeof this.onPayoutReview === "function") {
+      await this.onPayoutReview({
+        tradeId: this.tradeId,
+        role: this.role,
+        recipient: proposal.primaryRecipient,
+        secondaryRecipient: secAddr,
+        secondaryAmount: secAmt.toString(),
+        feeAddress: fAddr,
+        feeBps: fBps,
+        feeAmount: proposal.feeAmount,
+        feeBaseAmount: fBase.toString(),
+        feeRouting: fBps === 0 ? "REFUND" : "PROTOCOL",
+        principal: fBase > 0n ? fBase.toString() : proposal.inputTotal,
+        inputTotal: proposal.inputTotal,
+        minerFee: proposal.minerFee,
+        txLockDigestHex: proposal.txLockDigestHex
+      });
+    }
+    this.state = "ESCROW_PREPROCESS";
+    const pre = await this.signer("TX_PREPROCESS_ESCROW", {
+      keysHex: this.keysHex,
+      txHex: proposal.txHex,
+      txLockDigestHex: proposal.txLockDigestHex,
+      primaryRecipient,
+      secondaryRecipient: secAddr,
+      secondaryAmount: secAmt.toString(),
+      feeAddress: fAddr,
+      feeBps: fBps,
+      feeBaseAmount: fBase.toString(),
+      change: this.depositAddress,
+      minInputTotal: localInputTotal.toString(),
+      seedHex: randomHex32()
+    });
+    this.signHandle = pre.handle;
+    await this._send("ESCROW_PREPROCESS", { attempt, preprocessHex: pre.preprocessHex }, attempt);
+    await this._waitFor("ESCROW_PREPROCESS", coalition, attempt);
+    const others = coalition
+      .filter((r) => r !== this.roleIndex)
+      .map((r) => ({ participant: r, bytesHex: this._rolePayload("ESCROW_PREPROCESS", r, attempt).preprocessHex }));
+    this.state = "ESCROW_SHARE";
+    const share = await this.signer("TX_SHARE", { handle: this.signHandle, others });
+    await this._send("ESCROW_SHARE", { attempt, shareHex: share.shareHex }, attempt);
+    await this._waitFor("ESCROW_SHARE", coalition, attempt);
+    const shares = coalition
+      .filter((r) => r !== this.roleIndex)
+      .map((r) => ({ participant: r, bytesHex: this._rolePayload("ESCROW_SHARE", r, attempt).shareHex }));
+    this.state = "ESCROW_COMPLETE";
+    const done = await this.signer("TX_COMPLETE", { handle: this.signHandle, shares });
+    await this._send("ESCROW_COMPLETE", { attempt, txidHex: done.txidHex }, attempt);
+    await this._waitFor("ESCROW_COMPLETE", coalition, attempt);
+    this.state = "TX_SIGNED";
+    await this._persist("TX_SIGNED");
+    return {
+      coalition,
+      txidHex: done.txidHex,
+      txHex: done.txHex,
+      minerFee: proposal.minerFee,
+      inputTotal: proposal.inputTotal,
+      principal: fBase > 0n ? fBase.toString() : proposal.inputTotal,
+      feeAmount: proposal.feeAmount,
+      tip: proposal.feeAmount,
+      secondaryAmount: proposal.secondaryAmount,
       txKeys: proposal.txKeys,
       txLockDigestHex: proposal.txLockDigestHex,
       depositAddress: this.depositAddress

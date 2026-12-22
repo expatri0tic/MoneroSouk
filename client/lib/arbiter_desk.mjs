@@ -6,7 +6,12 @@ import {
   MAINNET_FEE_ADDRESS,
   canonicalTradeContract,
   verifyTradeContract,
-  tradeContractDigestHex
+  tradeContractDigestHex,
+  isDualDepositContract,
+  canonicalAnyTradeContract,
+  anyTradeContractDigestHex,
+  verifyAnyTradeContract,
+  computeDualDepositEscrow
 } from "./protocol.mjs";
 import { NostrRelayClient, signNostrEvent, verifyNostrEvent } from "./nostr_transport.mjs";
 import { conversationKeyFromSigner, encrypt as nip44Encrypt, decrypt as nip44Decrypt } from "./nip44.mjs";
@@ -147,6 +152,10 @@ export async function buildContractProposal({ activeTrade, nostrPubHex, signer }
     protocolFeeAddress: PROTOCOL_FEE_ADDRESS,
     paymentWindowSec: Math.max(60, Number(activeTrade.winMins || 90) * 60)
   };
+  if (activeTrade.depositBps != null || activeTrade.isTier0 != null) {
+    proposal.depositBps = Number(activeTrade.depositBps || 1500);
+    proposal.isTier0 = Boolean(activeTrade.isTier0);
+  }
   activeTrade.outboundPacket = proposal;
   return proposal;
 }
@@ -156,7 +165,7 @@ export async function prepareTradeRoom({ activeTrade, signer, relays = [], trans
   if (!activeTrade.contract || !activeTrade.contractSignatures) throw new Error("MISSING_TRADE_CONTRACT");
   if (!/^[0-9a-f]{64}$/i.test(String(activeTrade.contract.arbiterNostrPub || ""))) throw new Error("MISSING_ARBITER_PUBKEY");
   if (!transport && !relays.length) throw new Error("NO_RELAYS_CONFIGURED");
-  const verified = await verifyTradeContract({ contract: activeTrade.contract, signatures: activeTrade.contractSignatures, signer });
+  const verified = await verifyAnyTradeContract({ contract: activeTrade.contract, signatures: activeTrade.contractSignatures, signer });
   const contract = verified.contract;
   const localRole = activeTrade.ceremony?.roleIndex || activeTrade.roleIndex;
   if (localRole !== 1 && localRole !== 2) throw new Error("BAD_LOCAL_ROLE");
@@ -266,7 +275,7 @@ export async function completeAndRunLiveDkg({
       throw new Error("PROPOSAL_AMOUNT_MISMATCH");
     }
     const buyerIsLocal = localRole === 1;
-    contract = canonicalTradeContract({
+    const rawContract = {
       tradeId: activeTrade.tradeId || packet.tradeId,
       offerEventId: activeTrade.offerEventId || packet.offerEventId || activeTrade.tradeId || packet.tradeId,
       buyerNostrPub: buyerIsLocal ? nostrPubHex : packet.initiatorNostrPub,
@@ -281,8 +290,19 @@ export async function completeAndRunLiveDkg({
       protocolFeeAddress: PROTOCOL_FEE_ADDRESS,
       arbiterFeeAddress: wantArbFee,
       paymentWindowSec: Math.max(60, Number(activeTrade.winMins ? Number(activeTrade.winMins) * 60 : (packet.paymentWindowSec || 5400)))
-    });
-    const digestHex = await tradeContractDigestHex(contract);
+    };
+    if (activeTrade.depositBps != null || activeTrade.isTier0 != null || "depositBps" in packet || "isTier0" in packet) {
+      if (activeTrade.depositBps != null && packet.depositBps != null && Number(packet.depositBps) !== Number(activeTrade.depositBps)) {
+        throw new Error("PROPOSAL_DEPOSIT_BPS_MISMATCH");
+      }
+      if (activeTrade.isTier0 != null && packet.isTier0 != null && Boolean(packet.isTier0) !== Boolean(activeTrade.isTier0)) {
+        throw new Error("PROPOSAL_TIER0_MISMATCH");
+      }
+      rawContract.depositBps = Number(activeTrade.depositBps ?? packet.depositBps ?? 1500);
+      rawContract.isTier0 = Boolean(activeTrade.isTier0 ?? packet.isTier0 ?? false);
+    }
+    contract = canonicalAnyTradeContract(rawContract);
+    const digestHex = await anyTradeContractDigestHex(contract);
     const sigHex = await signDigest(digestHex);
     signatures = { [roleKey]: sigHex };
     const halfSigned = { format: CONTRACT_SIGNED_FORMAT, contract, signatures };
@@ -297,7 +317,7 @@ export async function completeAndRunLiveDkg({
   if (packet.format !== CONTRACT_SIGNED_FORMAT || !packet.contract || !packet.signatures) {
     throw new Error("UNSUPPORTED_HANDSHAKE_PACKET");
   }
-  contract = canonicalTradeContract(packet.contract);
+  contract = canonicalAnyTradeContract(packet.contract);
   const localNostr = String(nostrPubHex).toLowerCase();
   const expectedLocalNostr = localRole === 1 ? contract.buyerNostrPub : contract.sellerNostrPub;
   if (expectedLocalNostr !== localNostr) throw new Error("CONTRACT_LOCAL_IDENTITY_MISMATCH");
@@ -313,12 +333,15 @@ export async function completeAndRunLiveDkg({
   if (activeTrade.principalPiconero && contract.amountAtomic !== String(activeTrade.principalPiconero)) {
     throw new Error("CONTRACT_AMOUNT_MISMATCH");
   }
+  if (activeTrade.depositBps != null && isDualDepositContract(contract) && Number(contract.depositBps) !== Number(activeTrade.depositBps)) {
+    throw new Error("CONTRACT_DEPOSIT_BPS_MISMATCH");
+  }
   signatures = { ...packet.signatures };
-  const digestHex = await tradeContractDigestHex(contract);
+  const digestHex = await anyTradeContractDigestHex(contract);
   if (!signatures[roleKey]) {
     signatures[roleKey] = await signDigest(digestHex);
   }
-  const verified = await verifyTradeContract({ contract, signatures, signer });
+  const verified = await verifyAnyTradeContract({ contract, signatures, signer });
   activeTrade.tradeId = verified.contract.tradeId;
   activeTrade.contract = verified.contract;
   activeTrade.contractSignatures = signatures;
@@ -366,7 +389,7 @@ export async function completeAndRunLiveDkg({
 export async function verifyDisputeTicket({ ticket, trade = null, signerCall }) {
   if (!ticket || typeof ticket !== "object") throw new Error("BAD_DISPUTE_TICKET");
   if (!ticket.contract || !ticket.contractSignatures) throw new Error("MISSING_TRADE_CONTRACT");
-  const verified = await verifyTradeContract({
+  const verified = await verifyAnyTradeContract({
     contract: ticket.contract,
     signatures: ticket.contractSignatures,
     signer: signerCall
@@ -411,7 +434,7 @@ export async function sendDisputeTicket({ activeTrade, signer, relays = [], nost
     trade_id: activeTrade.tradeId,
     contract,
     contractSignatures: activeTrade.contractSignatures,
-    contractDigestHex: activeTrade.contractDigestHex || await tradeContractDigestHex(contract),
+    contractDigestHex: activeTrade.contractDigestHex || await anyTradeContractDigestHex(contract),
     disputedByRole: localRole,
     disputedByNostrPub: localRole === 1 ? contract.buyerNostrPub : contract.sellerNostrPub,
     requestedAt: new Date().toISOString(),
@@ -448,10 +471,10 @@ export async function sendDisputeTicket({ activeTrade, signer, relays = [], nost
   }
 }
 
-export async function runRelease({ activeTrade, signer, relays = [], onPayoutReview = null, transport = null }) {
+export async function runRelease({ activeTrade, signer, relays = [], onPayoutReview = null, transport = null, mode = null }) {
   if (!activeTrade || !activeTrade.tradeId) throw new Error("MISSING_TRADE");
   if (!activeTrade.contract || !activeTrade.contractSignatures) throw new Error("MISSING_TRADE_CONTRACT");
-  const verified = await verifyTradeContract({ contract: activeTrade.contract, signatures: activeTrade.contractSignatures, signer });
+  const verified = await verifyAnyTradeContract({ contract: activeTrade.contract, signatures: activeTrade.contractSignatures, signer });
   let client = null;
   let ceremony = activeTrade.ceremony;
   const needsHydrate = !ceremony || typeof ceremony.runTxCeremony !== "function";
@@ -474,6 +497,36 @@ export async function runRelease({ activeTrade, signer, relays = [], onPayoutRev
       throw new Error("DEPOSIT_INPUTS_REQUIRED");
     }
     const contract = verified.contract;
+    if (isDualDepositContract(contract)) {
+      const escrow = computeDualDepositEscrow({
+        principalPiconero: BigInt(contract.amountAtomic),
+        depositBps: contract.depositBps,
+        isTier0: contract.isTier0,
+        buyerPayoutAddress: contract.buyerPayoutAddress,
+        sellerRefundAddress: contract.sellerRefundAddress,
+        feeAddress: PROTOCOL_FEE_ADDRESS
+      });
+      let plan;
+      if (mode === "CANCEL_REFUND") {
+        plan = { ...escrow.plans.preFiatCancel, coalition: [ceremony.roleIndex, 3] };
+      } else if (activeTrade.disputed || activeTrade.feeRouting === "ARBITER") {
+        plan = ceremony.roleIndex === 2 ? escrow.plans.disputeSellerWins : escrow.plans.disputeBuyerWins;
+      } else {
+        plan = escrow.plans.happyRelease;
+      }
+      const res = await ceremony.runEscrowTxCeremony({
+        coalition: plan.coalition,
+        primaryRecipient: plan.primaryRecipient,
+        secondaryRecipient: plan.secondaryRecipient,
+        secondaryAmount: plan.secondaryAmount.toString(),
+        feeAddress: plan.feeAddress,
+        feeBps: plan.feeBps,
+        feeBaseAmount: plan.feeBaseAmount.toString(),
+        inputsHex: activeTrade.depositInputsHex,
+        ovkHex: activeTrade.ovkHex || randomHex(32)
+      });
+      return { ...res, groupPubHex: ceremony.groupPubHex, txBytes: res.txHex.length / 2 };
+    }
     const feeRouting = activeTrade.feeRouting === "ARBITER" ? "ARBITER" : "PROTOCOL";
     const coalition = feeRouting === "ARBITER" ? (ceremony.roleIndex === 2 ? [2, 3] : [1, 3]) : [1, 2];
     const isSellerRefund = coalition[0] === 2 && coalition[1] === 3;
@@ -758,14 +811,26 @@ export async function mountArbiterDesk({
       } else if (typeof globalThis.confirm === "function" && !globalThis.confirm(reviewSummary)) {
         throw new Error("ARBITER_PAYOUT_REVIEW_REJECTED");
       }
-      const res = await trade.ceremony.runTxCeremony({
-        coalition: side === "buyer" ? [1, 3] : [2, 3],
-        recipient,
-        tip: feeAddress,
-        tipBps: PROTOCOL_FEE_BPS_NUM,
-        inputsHex,
-        ovkHex: trade.ovkHex || randomHex(32)
-      });
+      const res = isDualDepositContract(c)
+        ? await trade.ceremony.runEscrowTxCeremony({
+            coalition: side === "buyer" ? [1, 3] : [2, 3],
+            primaryRecipient: recipient,
+            secondaryRecipient: "",
+            secondaryAmount: "0",
+            feeAddress: PROTOCOL_FEE_ADDRESS,
+            feeBps: PROTOCOL_FEE_BPS_NUM,
+            feeBaseAmount: String(c.amountAtomic),
+            inputsHex,
+            ovkHex: trade.ovkHex || randomHex(32)
+          })
+        : await trade.ceremony.runTxCeremony({
+            coalition: side === "buyer" ? [1, 3] : [2, 3],
+            recipient,
+            tip: feeAddress,
+            tipBps: PROTOCOL_FEE_BPS_NUM,
+            inputsHex,
+            ovkHex: trade.ovkHex || randomHex(32)
+          });
       let bcNote = "";
       if (typeof broadcastTx === "function") {
         const bc = await broadcastTx({ txHex: res.txHex, txid: res.txidHex });
@@ -791,7 +856,7 @@ export async function mountArbiterDesk({
     desk.senderInviteCounts.set(sender, senderCount + 1);
     let stored = false;
     try {
-      const check = await verifyTradeContract({ contract: msg.contract, signatures: msg.contractSignatures, signer: signerCall });
+      const check = await verifyAnyTradeContract({ contract: msg.contract, signatures: msg.contractSignatures, signer: signerCall });
       const contract = check.contract;
       if (contract.tradeId !== tradeId) throw new Error("INVITE_TRADE_CONTRACT_MISMATCH");
       const selfPub = authSigner.pubkey.toLowerCase();
