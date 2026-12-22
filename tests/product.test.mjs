@@ -2857,3 +2857,27 @@ test("40: beta.6 Chunk 2B live 3-party dual-deposit escrow ceremony (3-out relea
     await relay.close();
   }
 });
+
+test("41: beta.6 Chunk 2C pure trading PWA (no arbiter portal in app, anon nym pill, global NIP-69 book, multi-rail desk & 2-leg funding UI)", () => {
+  const html = fs.readFileSync(path.join(ROOT, "client/index.html"), "utf8");
+  const app = fs.readFileSync(path.join(ROOT, "client/app.js"), "utf8");
+
+  // Arbiter login/portal/onboarding completely removed from trading PWA
+  assert.equal(html.includes('id="btn-arbiter-login"'), false);
+  assert.equal(html.includes('id="view-arbiter"'), false);
+  assert.equal(html.includes('id="btn-arbiter-profile"'), false);
+  assert.equal(html.includes("Volunteer Arbiter Onboarding"), false);
+  assert.equal(app.includes("arbiter_portal.mjs"), false);
+  assert.equal(app.includes("arbiter_auth.mjs"), false);
+
+  // Anon Nym badge + encrypted Nym backup, NIP-69 order book, Liquidity Desk & 2-leg funding UI present
+  for (const id of [
+    "nym-pill", "flt-currency", "flt-side", "flt-rail", "sel-deposit-bps", "chk-tier0",
+    "inp-buyer-deposit-txid", "btn-cancel-refund", "desk-max-xmr", "desk-deposit-bps",
+    "mk-rails-box", "btn-add-corridor", "desk-rows-list", "btn-export-nym", "btn-import-nym"
+  ]) {
+    assert.ok(html.includes(`id="${id}"`), `client/index.html missing #${id}`);
+  }
+  assert.ok(app.includes('import("./lib/maker_desk.mjs")'));
+  assert.ok(app.includes("combineLiveInputsHex"));
+});

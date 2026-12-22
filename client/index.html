@@ -24,246 +24,310 @@
     </section>
 
     <div id="app-shell" class="hidden">
-    <header class="topbar">
-      <div class="brand"><span class="dot"></span><strong>MoneroSouk</strong></div>
-      <div class="nav-controls">
-        <select id="sel-lang" class="lang-pick" aria-label="Language">
-          <option value="en">English</option>
-          <option value="es">Español</option>
-          <option value="pt">Português</option>
-          <option value="id">Bahasa Indonesia</option>
-          <option value="th">ไทย</option>
-          <option value="sw">Kiswahili</option>
-          <option value="zh">中文（简体）</option>
-          <option value="hi">हिन्दी</option>
-          <option value="ar">العربية</option>
-          <option value="fr">Français</option>
-          <option value="bn">বাংলা</option>
-          <option value="ur">اردو</option>
-          <option value="ru">Русский</option>
-          <option value="de">Deutsch</option>
-          <option value="ja">日本語</option>
-          <option value="pcm">Nigerian Pidgin</option>
-          <option value="vi">Tiếng Việt</option>
-          <option value="tl">Filipino</option>
-          <option value="mr">मराठी</option>
-          <option value="te">తెలుగు</option>
-          <option value="ta">தமிழ்</option>
-          <option value="pa">ਪੰਜਾਬੀ</option>
-          <option value="tr">Türkçe</option>
-          <option value="fa">فارسی</option>
-          <option value="ha">Hausa</option>
-          <option value="ko">한국어</option>
-        </select>
-        <button id="tab-take" class="tab active" type="button">Buy / Sell</button>
-        <button id="tab-make" class="tab" type="button">Post Offer</button>
-        <button id="btn-arbiter-login" class="tab" type="button">Arbiter Login</button>
-        <button id="btn-gear" class="gear" type="button" aria-label="Advanced Settings">&#9881;</button>
-      </div>
-    </header>
+      <header class="topbar">
+        <div class="brand">
+          <span class="dot"></span>
+          <strong>MoneroSouk</strong>
+          <button id="nym-pill" class="nym-pill mono" type="button" title="Persistent Vault Nym">anon...</button>
+        </div>
+        <div class="nav-controls">
+          <select id="sel-lang" class="lang-pick" aria-label="Language">
+            <option value="en">English</option>
+            <option value="es">Español</option>
+            <option value="pt">Português</option>
+            <option value="id">Bahasa Indonesia</option>
+            <option value="th">ไทย</option>
+            <option value="sw">Kiswahili</option>
+            <option value="zh">中文（简体）</option>
+            <option value="hi">हिन्दी</option>
+            <option value="ar">العربية</option>
+            <option value="fr">Français</option>
+            <option value="bn">বাংলা</option>
+            <option value="ur">اردو</option>
+            <option value="ru">Русский</option>
+            <option value="de">Deutsch</option>
+            <option value="ja">日本語</option>
+            <option value="pcm">Nigerian Pidgin</option>
+            <option value="vi">Tiếng Việt</option>
+            <option value="tl">Filipino</option>
+            <option value="mr">मराठी</option>
+            <option value="te">తెలుగు</option>
+            <option value="ta">தமிழ்</option>
+            <option value="pa">ਪੰਜਾਬੀ</option>
+            <option value="tr">Türkçe</option>
+            <option value="fa">فارسی</option>
+            <option value="ha">Hausa</option>
+            <option value="ko">한국어</option>
+          </select>
+          <button id="tab-take" class="tab active" type="button">Order Book</button>
+          <button id="tab-make" class="tab" type="button">Liquidity Desk</button>
+          <button id="btn-gear" class="gear" type="button" aria-label="Vault and Network Settings">&#9881;</button>
+        </div>
+      </header>
 
-    <div id="nudge-bar" class="nudge hidden"></div>
+      <div id="nudge-bar" class="nudge hidden"></div>
 
-    <section id="view-take" class="card">
-      <div class="pill-switch">
-        <button id="btn-side-buy" class="sw active" type="button">Buy Monero</button>
-        <button id="btn-side-sell" class="sw" type="button">Sell Monero</button>
-      </div>
+      <section id="view-take" class="card">
+        <div class="book-head">
+          <strong>Live Global Order Book (NIP-69, 0 XMR Locked)</strong>
+          <button id="btn-refresh-offers" class="btn-ghost small" type="button">Refresh</button>
+        </div>
+        <div class="row3">
+          <label class="fld">Market
+            <select id="flt-currency"><option value="ALL">All Currencies</option></select>
+          </label>
+          <label class="fld">Action
+            <select id="flt-side">
+              <option value="ALL">Buy or Sell XMR</option>
+              <option value="MAKER_SELLS_XMR">Buy XMR</option>
+              <option value="MAKER_BUYS_XMR">Sell XMR</option>
+            </select>
+          </label>
+          <label class="fld">Rail Filter
+            <input id="flt-rail" type="text" placeholder="Zelle, SEPA, Wise..." spellcheck="false" />
+          </label>
+        </div>
+        <div id="offer-list" class="book-list" aria-live="polite"></div>
+        <div id="picked-offer-bar" class="paybox hidden"></div>
 
-      <div class="row2">
-        <label class="fld"><span id="t-currency">Currency</span>
-          <select id="sel-currency"></select>
+        <div class="pill-switch">
+          <button id="btn-side-buy" class="sw active" type="button">Buy Monero</button>
+          <button id="btn-side-sell" class="sw" type="button">Sell Monero</button>
+        </div>
+
+        <div class="row2">
+          <label class="fld"><span id="t-currency">Currency</span>
+            <select id="sel-currency"></select>
+          </label>
+          <label class="fld"><span id="t-rail">Payment Method</span>
+            <select id="sel-rail"></select>
+          </label>
+        </div>
+        <div id="wrap-custom-take" class="row2 hidden">
+          <label id="wrap-custom-cur" class="fld hidden">Custom Ticker / Asset
+            <input id="inp-custom-cur" type="text" dir="ltr" maxlength="12" placeholder="e.g. CZK, HUF, GOLD" spellcheck="false" />
+          </label>
+          <label id="wrap-custom-rail" class="fld hidden">Custom Payment Method
+            <input id="inp-custom-rail" type="text" dir="ltr" maxlength="64" placeholder="e.g. Revolut, Gift Card, Postal Order" spellcheck="false" />
+          </label>
+        </div>
+        <label id="wrap-custom-rate" class="fld hidden">Agreed Rate (units per 1 XMR, if no live FX)
+          <input id="inp-custom-rate" type="number" min="0" step="any" placeholder="Auto-filled when live FX exists" />
         </label>
-        <label class="fld"><span id="t-rail">Payment Method</span>
-          <select id="sel-rail"></select>
+
+        <div class="row2">
+          <label class="fld"><span id="t-amount">Amount (Fiat)</span>
+            <input id="inp-amount" type="number" value="5000" min="0.0002" step="any" />
+          </label>
+          <label class="fld">Security Deposit (Both Sides)
+            <select id="sel-deposit-bps">
+              <option value="1500">15% Dual Deposit</option>
+              <option value="2000">20% Dual Deposit</option>
+              <option value="2500">25% Dual Deposit</option>
+              <option value="3000">30% Dual Deposit</option>
+            </select>
+          </label>
+        </div>
+
+        <label class="chk-row">
+          <input id="chk-tier0" type="checkbox" />
+          <span>First-Buy Tier-0 (0% buyer deposit, max 0.15 XMR, 30 min window, 15% seller deposit)</span>
         </label>
-      </div>
-      <div id="wrap-custom-take" class="row2 hidden">
-        <label id="wrap-custom-cur" class="fld hidden">Custom Ticker / Asset
-          <input id="inp-custom-cur" type="text" dir="ltr" maxlength="12" placeholder="e.g. CZK, HUF, GOLD" spellcheck="false" />
+
+        <div class="summary">
+          <div><span id="t-rate">Protected Rate</span><strong id="out-rate" dir="ltr">--</strong></div>
+          <div><span>Collateral Split</span><strong id="out-deposit-split" dir="ltr">--</strong></div>
+          <div><span id="t-fee">Protocol Fee (0.50% on principal only)</span><strong class="green">0.50%</strong></div>
+          <div><span>Escrow Arbiter (Slot #3)</span><strong dir="ltr">expatri0tic (2-of-3 sentinel)</strong></div>
+          <div><span id="t-window">Payment Window</span><strong id="out-window">90 min</strong></div>
+          <div class="total"><span id="t-receive">Buyer Net Output</span><strong id="out-receive" dir="ltr">-- XMR</strong></div>
+        </div>
+        <div id="out-oracle" class="sub mono" dir="ltr">Price feed starts after Continue; manual fallback (max 1 XMR/trade).</div>
+
+        <label class="fld"><span id="t-dest">Your Monero Address (Mainnet 4... or 8...)</span>
+          <input id="inp-dest" type="text" dir="ltr" value="" placeholder="4... or 8... (your mainnet Monero payout/refund address)" spellcheck="false" />
+          <small id="out-vault" class="sub mono" dir="ltr">Isolated Vault Initializing...</small>
         </label>
-        <label id="wrap-custom-rail" class="fld hidden">Custom Payment Method
-          <input id="inp-custom-rail" type="text" dir="ltr" maxlength="64" placeholder="e.g. Revolut, Gift Card, Postal Order" spellcheck="false" />
+
+        <button id="btn-start" class="btn-primary" type="button">Start 2-of-3 Dual-Deposit Escrow</button>
+      </section>
+
+      <section id="view-room" class="card hidden">
+        <div id="room-badge" class="badge">Step 1/4</div>
+        <pre id="room-summary" class="summary mono" dir="ltr"></pre>
+        <pre id="room-payout" class="summary mono" dir="ltr"></pre>
+        <pre id="room-ceremony" class="summary mono" dir="ltr"></pre>
+        <div id="room-verify" class="summary mono hidden" dir="ltr"></div>
+        <div id="room-pay" class="paybox hidden" dir="ltr"></div>
+        <div id="room-onion-backup" class="nudge backup-box hidden">
+          <strong>Tor Browser clears IndexedDB on exit.</strong>
+          <span>Export the encrypted trade recovery backup right after escrow setup.</span>
+          <button id="btn-export-room-backup" class="btn-primary" type="button">Export Encrypted Trade Backup</button>
+          <small id="out-room-backup" class="sub mono" dir="ltr"></small>
+        </div>
+
+        <label id="wrap-receipt" class="fld hidden">Trade-Reference Receipt Overlay (&lt;48 KB, EXIF stripped)
+          <input id="inp-receipt" type="file" accept="image/*" />
+          <input id="inp-verify-code" type="text" dir="ltr" placeholder="Receiver fiat code (optional)" spellcheck="false" />
+          <small id="out-watermark" class="sub mono" dir="ltr"></small>
         </label>
-      </div>
-      <label id="wrap-custom-rate" class="fld hidden">Agreed Rate (units per 1 XMR, if no live FX)
-        <input id="inp-custom-rate" type="number" min="0" step="any" placeholder="Auto-filled when live FX exists" />
-      </label>
+        <button id="btn-receipt-code" class="btn-ghost small hidden" type="button">Generate Receiver Fiat Code</button>
 
-      <label class="fld"><span id="t-arbiter">Escrow Arbiter (User-Chosen)</span>
-        <select id="sel-arbiter"></select>
-      </label>
+        <div id="room-handshake" class="fld hidden">
+          <strong>Step 0: Dual-Signed Trade Contract &amp; 3-Party DKG</strong>
+          <pre id="out-handshake" class="summary mono break-all" dir="ltr"></pre>
+          <textarea id="inp-peer-packet" rows="4" dir="ltr" placeholder="Paste counterparty contract proposal or dual-signed contract JSON" spellcheck="false"></textarea>
+          <button id="btn-apply-packet" class="btn-primary" type="button">Co-Sign Contract &amp; Run 3-Party DKG</button>
+        </div>
 
-      <label class="fld"><span id="t-amount">Amount</span>
-        <input id="inp-amount" type="number" value="5000" min="0.0002" step="any" />
-      </label>
+        <div id="wrap-deposit-txid" class="fld hidden">
+          <label class="fld"><span id="lbl-seller-txid">Seller Funding TXID (P + Seller Deposit, 10+ confs)</span>
+            <input id="inp-deposit-txid" type="text" dir="ltr" placeholder="64-hex mainnet seller deposit txid" spellcheck="false" />
+          </label>
+          <label id="wrap-buyer-txid" class="fld">Buyer Security Deposit TXID (10+ confs)
+            <input id="inp-buyer-deposit-txid" type="text" dir="ltr" placeholder="64-hex mainnet buyer deposit txid" spellcheck="false" />
+          </label>
+        </div>
 
-      <div class="summary">
-        <div><span id="t-rate">Protected Rate</span><strong id="out-rate" dir="ltr">--</strong></div>
-        <div><span id="t-fee">Protocol Fee (taker pays, 0% maker)</span><strong class="green">0.50%</strong></div>
-        <div><span id="t-window">Payment Window</span><strong id="out-window">90 min</strong></div>
-        <div class="total"><span id="t-receive">Estimated Output</span><strong id="out-receive" dir="ltr">-- XMR</strong></div>
-      </div>
-      <div id="out-oracle" class="sub mono" dir="ltr">Price feed starts after Continue; manual fallback (max 1 XMR/trade).</div>
+        <button id="btn-conf" class="btn-primary hidden" type="button">1. Verify 10/10 Escrow Deposit Confs</button>
+        <button id="btn-cancel-refund" class="btn-ghost hidden" type="button">Pre-Fiat Cancel &amp; 0-Fee Refund (Slot #3)</button>
+        <button id="btn-paid" class="btn-primary hidden" type="button">2. I Have Paid Fiat (Lock Cancel)</button>
+        <button id="btn-dispute" class="btn-ghost hidden" type="button">Open Dispute (Slash Loser Deposit)</button>
+        <button id="btn-release" class="btn-primary hidden" type="button">3. Co-Sign 2-of-3 Escrow Release</button>
+        <button id="btn-close-room" class="btn-ghost" type="button">Close / Back to Order Book</button>
+      </section>
 
-      <label class="fld"><span id="t-dest">Your Monero Address (Mainnet 4... or 8...)</span>
-        <input id="inp-dest" type="text" dir="ltr" value="" placeholder="4... or 8... (your mainnet Monero address)" spellcheck="false" />
-        <small id="out-vault" class="sub mono" dir="ltr">Isolated Vault Initializing...</small>
-      </label>
+      <section id="view-make" class="card hidden">
+        <strong>Multi-Currency Liquidity Desk (0 XMR Locked Upfront)</strong>
+        <p class="sub">Post unlimited fiat corridors and payment rails against one XMR liquidity budget. Collateral locks only after you accept a live trade and 3-party DKG derives the per-trade 2-of-3 escrow address.</p>
 
-      <button id="btn-start" class="btn-primary" type="button">Start 2-of-3 Escrow</button>
-      <button id="btn-refresh-offers" class="btn-ghost small" type="button">Refresh Offers (Nostr, EOSE-close)</button>
-      <div id="offer-list" class="summary" aria-live="polite"></div>
-    </section>
+        <div class="row2">
+          <label class="fld">Pool Capacity (Max Open XMR)
+            <input id="desk-max-xmr" type="number" value="1.0" min="0.05" max="50" step="0.05" />
+          </label>
+          <label class="fld">Required Dual Security Deposit
+            <select id="desk-deposit-bps">
+              <option value="1500">15% Both Sides</option>
+              <option value="2000">20% Both Sides</option>
+              <option value="2500">25% Both Sides</option>
+              <option value="3000">30% Both Sides</option>
+            </select>
+          </label>
+        </div>
+        <label class="chk-row">
+          <input id="desk-tier0" type="checkbox" checked />
+          <span>Allow Tier-0 First-Buyers (0% buyer deposit up to 0.15 XMR, 30 min window)</span>
+        </label>
+        <div id="out-desk-pool" class="summary mono" dir="ltr">Locked upfront: 0.000000000000 XMR | Available pool: 1.00 XMR</div>
 
-    <section id="view-room" class="card hidden">
-      <div id="room-badge" class="badge">Step 1/4</div>
-      <pre id="room-summary" class="summary mono" dir="ltr"></pre>
-      <pre id="room-payout" class="summary mono" dir="ltr"></pre>
-      <pre id="room-ceremony" class="summary mono" dir="ltr"></pre>
-      <div id="room-verify" class="summary mono hidden" dir="ltr"></div>
-      <div id="room-pay" class="paybox hidden" dir="ltr"></div>
-      <div id="room-onion-backup" class="nudge backup-box hidden">
-        <strong>Tor Browser clears IndexedDB on exit.</strong>
-        <span>Export the encrypted trade recovery backup right after escrow setup.</span>
-        <button id="btn-export-room-backup" class="btn-primary" type="button">Export Encrypted Trade Backup</button>
-        <small id="out-room-backup" class="sub mono" dir="ltr"></small>
-      </div>
+        <div class="row2">
+          <label class="fld">Maker Direction
+            <select id="mk-side">
+              <option value="MAKER_SELLS_XMR">Sell XMR (Takers Buy)</option>
+              <option value="MAKER_BUYS_XMR">Buy XMR (Takers Sell)</option>
+            </select>
+          </label>
+          <label class="fld">Currency
+            <select id="mk-currency"></select>
+          </label>
+        </div>
 
-      <label id="wrap-receipt" class="fld hidden">Trade-Reference Receipt Overlay (&lt;80 KB)
-        <input id="inp-receipt" type="file" accept="image/*" />
-        <input id="inp-verify-code" type="text" dir="ltr" placeholder="Receiver fiat code (optional)" spellcheck="false" />
-        <small id="out-watermark" class="sub mono" dir="ltr"></small>
-      </label>
-      <button id="btn-receipt-code" class="btn-ghost small hidden" type="button">Generate Receiver Fiat Code</button>
+        <div id="wrap-custom-make" class="row2 hidden">
+          <label id="wrap-mk-custom-cur" class="fld hidden">Custom Ticker / Asset
+            <input id="mk-custom-cur" type="text" dir="ltr" maxlength="12" placeholder="e.g. CZK, HUF, GOLD" spellcheck="false" />
+          </label>
+          <label id="wrap-mk-custom-rail" class="fld">Extra / Custom Rails (comma-separated)
+            <input id="mk-custom-rail" type="text" dir="ltr" maxlength="96" placeholder="e.g. Revolut, Wise, Local Bank" spellcheck="false" />
+          </label>
+        </div>
 
-      <div id="room-handshake" class="fld hidden">
-        <strong>Step 0: Dual-Signed Trade Contract &amp; 3-Party DKG</strong>
-        <pre id="out-handshake" class="summary mono break-all" dir="ltr"></pre>
-        <textarea id="inp-peer-packet" rows="4" dir="ltr" placeholder="Paste counterparty contract proposal or dual-signed contract JSON" spellcheck="false"></textarea>
-        <button id="btn-apply-packet" class="btn-primary" type="button">Co-Sign Contract &amp; Run 3-Party DKG</button>
-      </div>
-      <label id="wrap-deposit-txid" class="fld hidden">Mainnet Deposit TXID (10+ confirmations)
-        <input id="inp-deposit-txid" type="text" dir="ltr" placeholder="64-hex mainnet deposit txid" spellcheck="false" />
-      </label>
-      <button id="btn-conf" class="btn-primary hidden" type="button">1. Verify 10/10 Deposit Confs</button>
-      <button id="btn-paid" class="btn-primary hidden" type="button">2. I Have Paid (Lock Cancel)</button>
-      <button id="btn-dispute" class="btn-ghost hidden" type="button">Open Dispute (Arbiter 0.50%)</button>
-      <button id="btn-release" class="btn-primary hidden" type="button">3. Co-Sign 2-of-3 Release</button>
-      <button id="btn-close-room" class="btn-ghost" type="button">Close / New Trade</button>
-    </section>
+        <div class="fld">Accepted Payment Rails (check one or more)
+          <div id="mk-rails-box" class="rail-grid"></div>
+        </div>
 
-    <section id="view-make" class="card hidden">
-      <p class="sub">Resting offers lock <strong>0 XMR</strong>. Settlement includes the mandatory <strong>0.50% taker-pays protocol fee</strong> (50 bps, 0% maker). Escrows exist only per matched trade.</p>
-      <div class="row2">
-        <label class="fld">Direction
-          <select id="mk-side">
-            <option value="MAKER_SELLS_XMR">Sell XMR</option>
-            <option value="MAKER_BUYS_XMR">Buy XMR</option>
+        <div class="row3">
+          <label class="fld">Pricing Mode
+            <select id="mk-mode">
+              <option value="FLOATING_SPOT">Spot + Margin</option>
+              <option value="USDT_STREET">USDT Street FX</option>
+              <option value="FIXED_RATE">Fixed Price</option>
+            </select>
+          </label>
+          <label class="fld">Margin (bps)
+            <input id="mk-margin" type="number" value="150" />
+          </label>
+          <label class="fld">Floor / Ceiling
+            <input id="mk-floor" type="number" placeholder="Optional" />
+          </label>
+        </div>
+        <div class="row2">
+          <label class="fld">Min Amount (fiat)
+            <input id="mk-min" type="number" value="100" min="0" step="any" />
+          </label>
+          <label class="fld">Max Amount (fiat)
+            <input id="mk-max" type="number" value="5000" min="0" step="any" />
+          </label>
+        </div>
+
+        <div class="actions">
+          <button id="btn-add-corridor" class="btn-ghost" type="button">+ Add Corridor to Desk</button>
+          <button id="btn-publish" class="btn-primary" type="button">Publish Liquidity Desk (NIP-69)</button>
+        </div>
+        <div id="desk-rows-list" class="book-list"></div>
+        <pre id="out-offer-status" class="summary mono" dir="ltr"></pre>
+      </section>
+
+      <section id="view-gear" class="card hidden">
+        <div class="gear-head">
+          <strong id="t-gear-title">Vault &amp; Network Settings</strong>
+          <button id="btn-gear-close" class="btn-ghost small" type="button">Close</button>
+        </div>
+
+        <div class="summary mono">
+          <div><span>Persistent Vault Nym</span><strong id="out-nym" dir="ltr">loading...</strong></div>
+          <div><span>Nostr Pubkey</span><strong id="out-identity" class="break-all" dir="ltr">loading...</strong></div>
+          <div><span>Protocol Fee (on principal P)</span><strong>0.50% (50 bps)</strong></div>
+          <div><span>Mainnet Fee Address</span><strong class="break-all" dir="ltr">85EV6M5kTmkBpaSctZuGVcZ429VcJvgvAYsMaVchp4PLZTSxPF8VXir1QjcuwPWp8Y74vVtQH9h4bLQUWef2dQJsCXxLM4f</strong></div>
+          <div><span>Signer (monero_2of3.wasm)</span><strong id="out-wasm">loading...</strong></div>
+        </div>
+
+        <div class="actions">
+          <button id="btn-export-nym" class="btn-primary small" type="button">Export Encrypted Nym JSON</button>
+          <button id="btn-reveal-words" class="btn-ghost small" type="button">Show 24-Word Seed</button>
+        </div>
+        <pre id="box-words" class="summary mono hidden" dir="ltr"></pre>
+
+        <label class="fld">Import Encrypted Nym JSON Backup
+          <textarea id="inp-import-nym" rows="2" dir="ltr" spellcheck="false" placeholder='{"format":"monerosouk-nym-backup-v1",...}'></textarea>
+        </label>
+        <button id="btn-import-nym" class="btn-ghost small" type="button">Restore Encrypted Nym Backup</button>
+        <small id="out-nym-backup" class="sub mono" dir="ltr"></small>
+
+        <label class="fld"><span id="t-restore-seed">Restore Vault Seed (24-word BIP-39 phrase)</span>
+          <textarea id="inp-restore-words" rows="2" dir="ltr" spellcheck="false" placeholder="word1 word2 ... word24"></textarea>
+        </label>
+        <button id="btn-restore-seed" class="btn-ghost small" type="button">Restore 24-Word Seed</button>
+
+        <label class="fld"><span id="t-adv-privacy">Network Privacy Mode</span>
+          <select id="adv-net">
+            <option id="opt-clearnet" value="clearnet">Clearnet (Default)</option>
+            <option id="opt-tor" value="tor_vpn">VPN / Tor SOCKS5 Active</option>
           </select>
         </label>
-        <label class="fld">Currency
-          <select id="mk-currency"></select>
-        </label>
-      </div>
-      <div class="row2">
-        <label class="fld">Payment Method
-          <select id="mk-rail"></select>
-        </label>
-        <label class="fld">Pricing Mode
-          <select id="mk-mode">
-            <option value="FLOATING_SPOT">Spot + Margin</option>
-            <option value="USDT_STREET">USDT Street FX</option>
-            <option value="FIXED_RATE">Fixed Price</option>
-          </select>
-        </label>
-      </div>
-      <div id="wrap-custom-make" class="row2 hidden">
-        <label id="wrap-mk-custom-cur" class="fld hidden">Custom Ticker / Asset
-          <input id="mk-custom-cur" type="text" dir="ltr" maxlength="12" placeholder="e.g. CZK, HUF, GOLD" spellcheck="false" />
-        </label>
-        <label id="wrap-mk-custom-rail" class="fld hidden">Custom Payment Method
-          <input id="mk-custom-rail" type="text" dir="ltr" maxlength="64" placeholder="e.g. Gift Card, Bank, Barter" spellcheck="false" />
-        </label>
-      </div>
-      <div class="row2">
-        <label class="fld">Margin (bps, 150 = +1.5%)
-          <input id="mk-margin" type="number" value="150" />
-        </label>
-        <label class="fld">Crash-Guard Floor / Ceiling
-          <input id="mk-floor" type="number" placeholder="Optional" />
-        </label>
-      </div>
-      <div class="row2">
-        <label class="fld">Min Amount (fiat)
-          <input id="mk-min" type="number" value="100" min="0" step="any" />
-        </label>
-        <label class="fld">Max Amount (fiat)
-          <input id="mk-max" type="number" value="5000" min="0" step="any" />
-        </label>
-      </div>
-      <button id="btn-publish" class="btn-primary" type="button">Publish Offer (0 XMR Locked)</button>
-      <pre id="out-offer-status" class="summary mono" dir="ltr"></pre>
 
-      <h3>Volunteer Arbiter Onboarding</h3>
-      <p class="sub">One screen: persistent Nostr identity, beta-era trades, and a vouch/WoT check. Onboarding data here is a local checklist; issuers verify vouches separately.</p>
-      <div id="ob-summary" class="summary mono" dir="ltr"></div>
-      <label class="fld">Mainnet Arbiter Fee Address (0.50% dispute payout)
-        <input id="ob-fee-address" type="text" dir="ltr" placeholder="4... or 8... mainnet address" spellcheck="false" />
-      </label>
-      <button id="btn-arbiter-profile" class="btn-ghost" type="button">Publish Volunteer Arbiter Profile (kind 30078)</button>
-      <pre id="out-arbiter-profile" class="summary mono" dir="ltr"></pre>
-    </section>
-
-    <section id="view-gear" class="card hidden">
-      <div class="gear-head">
-        <strong id="t-gear-title">Advanced Settings</strong>
-        <button id="btn-gear-close" class="btn-ghost small" type="button">Close</button>
-      </div>
-
-      <label class="fld"><span id="t-adv-privacy">Network Privacy Mode</span>
-        <select id="adv-net">
-          <option id="opt-clearnet" value="clearnet">Clearnet (Default)</option>
-          <option id="opt-tor" value="tor_vpn">VPN / Tor SOCKS5 Active</option>
-        </select>
-      </label>
-
-      <label class="fld"><span id="t-adv-relays">Relay Pool (Swappable Transport Endpoints)</span>
-        <textarea id="adv-relays" rows="3" dir="ltr" spellcheck="false"></textarea>
-      </label>
-
-      <div class="row2">
-        <label class="fld"><span id="t-adv-node-a">Monero Node Set A (Lookup, comma/newline)</span>
-          <input id="adv-node-a" type="text" dir="ltr" value="" placeholder="https://mainnet.xmr.kernal.eu:18089, https://node.sethforprivacy.com:443" spellcheck="false" />
+        <label class="fld"><span id="t-adv-relays">Nostr Relay Pool</span>
+          <textarea id="adv-relays" rows="3" dir="ltr" spellcheck="false"></textarea>
         </label>
-        <label class="fld"><span id="t-adv-node-b">Monero Node Set B (Broadcast, comma/newline)</span>
-          <input id="adv-node-b" type="text" dir="ltr" value="" placeholder="https://node.monerodevs.org:18089, https://xmr-node.cakewallet.com:18081" spellcheck="false" />
-        </label>
-      </div>
 
-      <div class="summary mono">
-        <div><span>Protocol Fee (taker pays, 0% maker)</span><strong>0.50% (50 bps)</strong></div>
-        <div><span>Mainnet Fee Address</span><strong class="break-all" dir="ltr">85EV6M5kTmkBpaSctZuGVcZ429VcJvgvAYsMaVchp4PLZTSxPF8VXir1QjcuwPWp8Y74vVtQH9h4bLQUWef2dQJsCXxLM4f</strong></div>
-        <div><span>Nostr Identity (persistent)</span><strong id="out-identity" class="break-all" dir="ltr">loading...</strong></div>
-        <div><span>Payment Proof Verifier</span><strong dir="ltr">https://localmonero.co/blocks</strong></div>
-        <div><span>Signer (monero_2of3.wasm)</span><strong id="out-wasm">loading...</strong></div>
-      </div>
-
-      <button id="btn-reveal-words" class="btn-ghost" type="button">Show 24-Word Recovery Backup</button>
-      <pre id="box-words" class="summary mono hidden" dir="ltr"></pre>
-      <label class="fld"><span id="t-restore-seed">Restore Vault Seed (24-word BIP-39 phrase)</span>
-        <textarea id="inp-restore-words" rows="2" dir="ltr" spellcheck="false" placeholder="word1 word2 ... word24"></textarea>
-      </label>
-      <button id="btn-restore-seed" class="btn-ghost" type="button">Restore Vault Seed</button>
-    </section>
-
-    <section id="view-arbiter" class="card hidden">
-      <div class="gear-head">
-        <strong id="t-arbiter-title">Arbiter Portal</strong>
-        <button id="btn-arbiter-close" class="btn-ghost small" type="button">Close</button>
-      </div>
-      <div id="arbiter-root"></div>
-    </section>
+        <div class="row2">
+          <label class="fld"><span id="t-adv-node-a">Monero Node Set A (Lookup)</span>
+            <input id="adv-node-a" type="text" dir="ltr" value="" placeholder="https://mainnet.xmr.kernal.eu:18089, https://node.sethforprivacy.com:443" spellcheck="false" />
+          </label>
+          <label class="fld"><span id="t-adv-node-b">Monero Node Set B (Broadcast)</span>
+            <input id="adv-node-b" type="text" dir="ltr" value="" placeholder="https://node.monerodevs.org:18089, https://xmr-node.cakewallet.com:18081" spellcheck="false" />
+          </label>
+        </div>
+      </section>
     </div>
   </main>
   <script type="module" src="./app.js"></script>
