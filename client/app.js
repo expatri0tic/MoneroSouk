@@ -19,7 +19,7 @@ import {
   fetchOffersOnceLowData,
   mergeVerifiedOfferBook,
   deriveTwoKeyIdentitySplit,
-  BOOTSTRAP_OWNER_PUBKEY
+  DEFAULT_SENTINEL_PUBKEY
 } from "./lib/nostr_client.mjs";
 import {
   NostrRelayClient,
@@ -78,7 +78,7 @@ const isOnionHost = location.hostname.endsWith(".onion");
 const BLOCKED_DONATION_ADDRESS = "44AFFq5kSiGBoZ4NMDwYtN18obc8AemS33DBLWs3H7otXft3XjrpDtQGv7SqSsaBYBb98uNbr2VBBEt7f2wfn3RVGQBEP3A";
 const PINNED_ARBITER = Object.freeze({
   id: "expatri0tic",
-  pubHex: BOOTSTRAP_OWNER_PUBKEY,
+  pubHex: DEFAULT_SENTINEL_PUBKEY,
   feeAddress: PROTOCOL_FEE_ADDRESS
 });
 

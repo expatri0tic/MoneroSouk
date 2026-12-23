@@ -15,6 +15,8 @@ export const KIND_MAKER_ACCEPT = 21060;
 export const KIND_TRADE_RECEIPT = 38385;
 export const BOOTSTRAP_OWNER_NPUB = "npub138xw4ym33jw06g0u2mesxlmgj2esgecrpwnlrcy9v503hh6wqzmscakdee";
 export const BOOTSTRAP_OWNER_PUBKEY = "89ccea93718c9cfd21fc56f3037f6892b30467030ba7f1e085651f1bdf4e00b7";
+export const DEFAULT_SENTINEL_NPUB = "npub1xn0t039kdrfgvny7ytnfjwwtf62dq0cff8vr6fjp0a9c0wukhlpqaqja3z";
+export const DEFAULT_SENTINEL_PUBKEY = "34deb7c4b668d2864c9e22e69939cb4e94d03f0949d83d26417f4b87bb96bfc2";
 export const ACTIVE_ARBITER_LIST_D = `${OFFER_NAMESPACE}:active-arbiters`;
 export const ARBITER_VOUCH_BADGE = "arbiter-vouch";
 export const DEFAULT_RELAYS = [
@@ -103,7 +105,7 @@ export function parseNip69OrderEvent(ev) {
     ceilingPriceFiat: body.ceilingPriceFiat ?? null,
     depositBps,
     allowFirstBuyZeroDeposit: Boolean(body.allowFirstBuyZeroDeposit ?? (tag("tier0") === "1")),
-    arbiterPubHex: BOOTSTRAP_OWNER_PUBKEY,
+    arbiterPubHex: DEFAULT_SENTINEL_PUBKEY,
     status,
     fee: String(body.fee ?? (tag("fee") || "0.50% taker / 0% maker"))
   };

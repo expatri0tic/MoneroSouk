@@ -7,7 +7,7 @@ import {
 } from "./protocol.mjs";
 import { formatAnonNym } from "./identity.mjs";
 import { buildNip69OrderTemplate } from "./nostr_transport.mjs";
-import { BOOTSTRAP_OWNER_PUBKEY, KIND_TRADE_RECEIPT } from "./nostr_client.mjs";
+import { DEFAULT_SENTINEL_PUBKEY, KIND_TRADE_RECEIPT } from "./nostr_client.mjs";
 
 export class MakerLiquidityDesk {
   constructor({
@@ -87,7 +87,7 @@ export class MakerLiquidityDesk {
     this.activeReservations.delete(String(tradeId || "").trim());
     return this.availableXmr();
   }
-  buildOrderTemplates({ arbiterPubHex = BOOTSTRAP_OWNER_PUBKEY } = {}) {
+  buildOrderTemplates({ arbiterPubHex = DEFAULT_SENTINEL_PUBKEY } = {}) {
     const lockedXmrToPost = 0;
     return {
       lockedXmrToPost,

@@ -3633,3 +3633,20 @@ test("47: beta.7 Android APK Gradle project, Fastlane metadata, Zapstore v2 & F-
   assert.ok(fdroid.includes("versionCode: 20007"));
   assert.ok(fdroid.includes("wasm32-unknown-unknown"), "F-Droid recipe rebuilds WASM from source");
 });
+
+test("48: owner key (cakdee) stays separated from online Slot #3 sentinel pubkey", async () => {
+  const { BOOTSTRAP_OWNER_PUBKEY, DEFAULT_SENTINEL_PUBKEY, DEFAULT_SENTINEL_NPUB } = await import("../client/lib/nostr_client.mjs");
+  const { OWNER_PUBKEY } = await import("../client/lib/arbiter_portal.mjs");
+  assert.equal(OWNER_PUBKEY, BOOTSTRAP_OWNER_PUBKEY);
+  assert.equal(DEFAULT_SENTINEL_PUBKEY, "34deb7c4b668d2864c9e22e69939cb4e94d03f0949d83d26417f4b87bb96bfc2");
+  assert.equal(DEFAULT_SENTINEL_NPUB, "npub1xn0t039kdrfgvny7ytnfjwwtf62dq0cff8vr6fjp0a9c0wukhlpqaqja3z");
+  assert.notEqual(DEFAULT_SENTINEL_PUBKEY, BOOTSTRAP_OWNER_PUBKEY);
+
+  const rails = JSON.parse(fs.readFileSync(path.join(ROOT, "client/data/rails.json"), "utf8"));
+  assert.ok(Array.isArray(rails.defaultArbiters) && rails.defaultArbiters.length === 5);
+  for (const arb of rails.defaultArbiters) {
+    assert.equal(arb.pubHex, DEFAULT_SENTINEL_PUBKEY);
+  }
+  const appSrc = fs.readFileSync(path.join(ROOT, "client/app.js"), "utf8");
+  assert.ok(appSrc.includes("pubHex: DEFAULT_SENTINEL_PUBKEY"));
+});
