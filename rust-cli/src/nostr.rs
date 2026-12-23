@@ -1,0 +1,239 @@
+use base64::engine::general_purpose::STANDARD as B64;
+use base64::Engine as _;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::time::{SystemTime, UNIX_EPOCH};
+use xmr_counter_wasm_signer::{abi, crypto};
+
+use crate::nym::format_anon_nym;
+
+pub const OFFER_NAMESPACE: &str = "monerosouk-v1";
+pub const KIND_P2P_ORDER: u32 = 38383;
+pub const KIND_GIFT_WRAP: u32 = 1059;
+pub const BOOTSTRAP_OWNER_PUBKEY: &str =
+    "89ccea93718c9cfd21fc56f3037f6892b30467030ba7f1e085651f1bdf4e00b7";
+pub const PROTOCOL_FEE_ADDRESS: &str =
+    "85EV6M5kTmkBpaSctZuGVcZ429VcJvgvAYsMaVchp4PLZTSxPF8VXir1QjcuwPWp8Y74vVtQH9h4bLQUWef2dQJsCXxLM4f";
+pub const DEFAULT_RELAYS: [&str; 5] = [
+    "wss://relay.primal.net",
+    "wss://relay.snort.social",
+    "wss://nos.lol",
+    "wss://offchain.pub",
+    "wss://relay.damus.io",
+];
+const MAX_NIP44_B64: usize = 131_072;
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct NostrEvent {
+    pub id: String,
+    pub pubkey: String,
+    pub created_at: u64,
+    pub kind: u32,
+    pub tags: Vec<Vec<String>>,
+    pub content: String,
+    pub sig: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct OrderSummary {
+    pub id: String,
+    pub offer_id: String,
+    pub kind: u32,
+    pub pubkey: String,
+    pub maker_nym: String,
+    pub created_at: u64,
+    pub side: String,
+    pub currency: String,
+    pub rails: Vec<String>,
+    pub amount_min: f64,
+    pub amount_max: f64,
+    pub margin_bps: i64,
+    pub deposit_bps: u32,
+    pub allow_tier0: bool,
+    pub arbiter_pub_hex: String,
+}
+
+pub fn now_unix_sec() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
+}
+
+pub fn random_bytes_32() -> Result<[u8; 32], String> {
+    let mut b = [0u8; 32];
+    getrandom::getrandom(&mut b).map_err(|e| format!("RNG_ERR:{e}"))?;
+    Ok(b)
+}
+
+pub fn random_hex(n: usize) -> Result<String, String> {
+    let mut b = vec![0u8; n];
+    getrandom::getrandom(&mut b).map_err(|e| format!("RNG_ERR:{e}"))?;
+    Ok(hex::encode(b))
+}
+
+pub fn compute_event_id(
+    pubkey: &str,
+    created_at: u64,
+    kind: u32,
+    tags: &[Vec<String>],
+    content: &str,
+) -> String {
+    let s = json!([0, pubkey, created_at, kind, tags, content]).to_string();
+    let mut h = Sha256::new();
+    h.update(s.as_bytes());
+    hex::encode(h.finalize())
+}
+
+pub fn pubkey_from_sk_hex(sk_hex: &str) -> Result<String, String> {
+    let sk = hex::decode(sk_hex).map_err(|_| "BAD_SK_HEX".to_string())?;
+    let pub_b = abi::secp_xonly_pub(&sk).map_err(|e| format!("SECP_PUB_ERR:{e}"))?;
+    Ok(hex::encode(pub_b))
+}
+
+pub fn sign_event(
+    sk_hex: &str,
+    kind: u32,
+    tags: Vec<Vec<String>>,
+    content: String,
+    created_at: Option<u64>,
+) -> Result<NostrEvent, String> {
+    let sk = hex::decode(sk_hex).map_err(|_| "BAD_SK_HEX".to_string())?;
+    let pubkey = pubkey_from_sk_hex(sk_hex)?;
+    let ts = created_at.unwrap_or_else(now_unix_sec);
+    let id = compute_event_id(&pubkey, ts, kind, &tags, &content);
+    let id_b = hex::decode(&id).unwrap();
+    let aux = random_bytes_32()?;
+    let sig_b = abi::bip340_sign(&sk, &id_b, &aux).map_err(|e| format!("BIP340_SIGN:{e}"))?;
+    Ok(NostrEvent { id, pubkey, created_at: ts, kind, tags, content, sig: hex::encode(sig_b) })
+}
+
+pub fn verify_event(ev: &NostrEvent) -> bool {
+    if ev.id.len() != 64 || ev.pubkey.len() != 64 || ev.sig.len() != 128 {
+        return false;
+    }
+    let exp = compute_event_id(&ev.pubkey, ev.created_at, ev.kind, &ev.tags, &ev.content);
+    if exp != ev.id.to_ascii_lowercase() {
+        return false;
+    }
+    let (Ok(pk), Ok(id), Ok(sig)) = (hex::decode(&ev.pubkey), hex::decode(&ev.id), hex::decode(&ev.sig)) else {
+        return false;
+    };
+    abi::bip340_verify(&pk, &id, &sig) == 1
+}
+
+pub fn nip44_encrypt_str(sk_hex: &str, peer_pub_hex: &str, plaintext: &str) -> Result<String, String> {
+    let sk = hex::decode(sk_hex).map_err(|_| "BAD_SK_HEX".to_string())?;
+    let peer = hex::decode(peer_pub_hex).map_err(|_| "BAD_PEER_PUB".to_string())?;
+    let shared = abi::secp_ecdh(&sk, &peer).map_err(|e| format!("ECDH:{e}"))?;
+    let ck = crypto::nip44_conversation_key(&shared).map_err(|e| format!("NIP44_CK:{e}"))?;
+    let nonce = random_bytes_32()?;
+    let payload = crypto::nip44_encrypt(plaintext.as_bytes(), &ck, &nonce)
+        .map_err(|e| format!("NIP44_ENC:{e}"))?;
+    Ok(B64.encode(payload))
+}
+
+pub fn nip44_decrypt_str(sk_hex: &str, peer_pub_hex: &str, payload_b64: &str) -> Result<String, String> {
+    if payload_b64.is_empty() || payload_b64.len() > MAX_NIP44_B64 || payload_b64.starts_with('#') {
+        return Err("NIP44_BAD_LEN".into());
+    }
+    let raw = B64.decode(payload_b64).map_err(|_| "NIP44_BAD_B64".to_string())?;
+    let sk = hex::decode(sk_hex).map_err(|_| "BAD_SK_HEX".to_string())?;
+    let peer = hex::decode(peer_pub_hex).map_err(|_| "BAD_PEER_PUB".to_string())?;
+    let shared = abi::secp_ecdh(&sk, &peer).map_err(|e| format!("ECDH:{e}"))?;
+    let ck = crypto::nip44_conversation_key(&shared).map_err(|e| format!("NIP44_CK:{e}"))?;
+    let pt = crypto::nip44_decrypt(&raw, &ck).map_err(|e| format!("NIP44_DEC:{e}"))?;
+    String::from_utf8(pt).map_err(|_| "NIP44_BAD_UTF8".to_string())
+}
+
+pub fn build_nip69_order_event(
+    sk_hex: &str,
+    offer_id: &str,
+    side: &str,
+    currency: &str,
+    rails: &[String],
+    amount_min: f64,
+    amount_max: f64,
+    margin_bps: i64,
+    deposit_bps: u32,
+    allow_tier0: bool,
+) -> Result<NostrEvent, String> {
+    if !(1500..=3000).contains(&deposit_bps) { return Err("DEPOSIT_BPS_OUT_OF_RANGE".into()); }
+    if rails.is_empty() { return Err("OFFER_MISSING_RAIL".into()); }
+    let cur = currency.trim().to_ascii_uppercase();
+    let is_buy = side.to_ascii_uppercase().contains("BUY");
+    let (k_side, full_side) = if is_buy { ("buy", "MAKER_BUYS_XMR") } else { ("sell", "MAKER_SELLS_XMR") };
+    let mut pm = vec!["pm".to_string()];
+    pm.extend(rails.iter().cloned());
+    let tags = vec![
+        vec!["d".into(), format!("{OFFER_NAMESPACE}:order:{offer_id}")],
+        vec!["t".into(), OFFER_NAMESPACE.into()],
+        vec!["z".into(), "order".into()],
+        vec!["y".into(), "monerosouk".into()],
+        vec!["k".into(), k_side.into()],
+        vec!["f".into(), cur.clone()],
+        vec!["s".into(), "pending".into()],
+        vec!["amt".into(), "0".into()],
+        vec!["fa".into(), amount_min.to_string(), amount_max.to_string()],
+        pm,
+        vec!["premium".into(), format!("{:.2}", (margin_bps as f64) / 100.0)],
+        vec!["network".into(), "mainnet".into()],
+        vec!["layer".into(), "onchain".into()],
+        vec!["asset".into(), "XMR".into()],
+        vec!["bond".into(), deposit_bps.to_string()],
+        vec!["tier0".into(), if allow_tier0 { "1" } else { "0" }.into()],
+        vec!["arbiter".into(), BOOTSTRAP_OWNER_PUBKEY.into()],
+        vec!["fee".into(), "0.50% taker / 0% maker".into()],
+    ];
+    let content = json!({
+        "offerId": offer_id, "side": full_side, "currency": cur,
+        "rails": rails, "rail": rails[0], "amountMin": amount_min, "amountMax": amount_max,
+        "marginBps": margin_bps, "pricingMode": "FLOATING_SPOT", "depositBps": deposit_bps,
+        "allowFirstBuyZeroDeposit": allow_tier0, "arbiterPubHex": BOOTSTRAP_OWNER_PUBKEY,
+        "status": "pending", "fee": "0.50% taker / 0% maker"
+    }).to_string();
+    sign_event(sk_hex, KIND_P2P_ORDER, tags, content, None)
+}
+
+fn tag_val<'a>(tags: &'a [Vec<String>], key: &str) -> Option<&'a [String]> {
+    tags.iter().find(|t| !t.is_empty() && t[0] == key).map(|v| v.as_slice())
+}
+
+pub fn parse_order_event(ev: &NostrEvent) -> Option<OrderSummary> {
+    if !verify_event(ev) || ev.kind != KIND_P2P_ORDER { return None; }
+    if tag_val(&ev.tags, "t").and_then(|t| t.get(1)).map(String::as_str) != Some(OFFER_NAMESPACE) { return None; }
+    if tag_val(&ev.tags, "z").and_then(|t| t.get(1)).map(String::as_str) != Some("order") { return None; }
+    let status = tag_val(&ev.tags, "s").and_then(|t| t.get(1)).map(String::as_str).unwrap_or("pending");
+    if matches!(status, "canceled" | "cancelled" | "completed") { return None; }
+    let body: Value = serde_json::from_str(&ev.content).unwrap_or(Value::Null);
+    let d_raw = tag_val(&ev.tags, "d").and_then(|t| t.get(1)).map(String::as_str).unwrap_or("");
+    let offer_id = body.get("offerId").and_then(Value::as_str).map(String::from)
+        .unwrap_or_else(|| d_raw.trim_start_matches("monerosouk-v1:order:").to_string());
+    if offer_id.is_empty() { return None; }
+    let pm: Vec<String> = tag_val(&ev.tags, "pm").map(|t| t.iter().skip(1).cloned().collect()).unwrap_or_default();
+    let rails = body.get("rails").and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect::<Vec<_>>())
+        .filter(|v| !v.is_empty()).unwrap_or(pm);
+    let fa = tag_val(&ev.tags, "fa");
+    let amount_min = body.get("amountMin").and_then(Value::as_f64)
+        .or_else(|| fa.and_then(|t| t.get(1)).and_then(|s| s.parse().ok())).unwrap_or(0.0);
+    let amount_max = body.get("amountMax").and_then(Value::as_f64)
+        .or_else(|| fa.and_then(|t| t.get(2)).and_then(|s| s.parse().ok())).unwrap_or(amount_min);
+    let k = tag_val(&ev.tags, "k").and_then(|t| t.get(1)).map(String::as_str).unwrap_or("sell");
+    let side = body.get("side").and_then(Value::as_str).map(String::from)
+        .unwrap_or_else(|| if k == "buy" { "MAKER_BUYS_XMR".into() } else { "MAKER_SELLS_XMR".into() });
+    let currency = body.get("currency").and_then(Value::as_str)
+        .or_else(|| tag_val(&ev.tags, "f").and_then(|t| t.get(1)).map(String::as_str))
+        .unwrap_or("").to_ascii_uppercase();
+    let deposit_bps = body.get("depositBps").and_then(Value::as_u64)
+        .or_else(|| tag_val(&ev.tags, "bond").and_then(|t| t.get(1)).and_then(|s| s.parse().ok()))
+        .unwrap_or(1500) as u32;
+    let margin_bps = body.get("marginBps").and_then(Value::as_i64).unwrap_or(0);
+    let allow_tier0 = body.get("allowFirstBuyZeroDeposit").and_then(Value::as_bool)
+        .unwrap_or_else(|| tag_val(&ev.tags, "tier0").and_then(|t| t.get(1)).map(String::as_str) == Some("1"));
+    Some(OrderSummary {
+        id: ev.id.clone(), offer_id, kind: ev.kind, pubkey: ev.pubkey.clone(),
+        maker_nym: format_anon_nym(&ev.pubkey).display, created_at: ev.created_at,
+        side, currency, rails, amount_min, amount_max, margin_bps,
+        deposit_bps: deposit_bps.clamp(1500, 3000), allow_tier0,
+        arbiter_pub_hex: BOOTSTRAP_OWNER_PUBKEY.into(),
+    })
+}

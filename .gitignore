@@ -1,6 +1,7 @@
 # Build & toolchain outputs
 node_modules/
 rust-signer/target/
+rust-cli/target/
 rust-signer/refs/
 dist/
 *.apk
