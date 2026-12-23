@@ -19,6 +19,7 @@ import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.content.ContextCompat;
 import androidx.webkit.ProxyConfig;
 import androidx.webkit.ProxyController;
 import androidx.webkit.WebViewAssetLoader;
@@ -192,9 +193,9 @@ public class MainActivity extends AppCompatActivity {
                     .addProxyRule(proxyUri)
                     .addBypassRule(APP_HOST)
                     .build();
-            ProxyController.getInstance().setProxyOverride(cfg, getMainExecutor(), () -> {});
+            ProxyController.getInstance().setProxyOverride(cfg, ContextCompat.getMainExecutor(this), () -> {});
         } else {
-            ProxyController.getInstance().clearProxyOverride(getMainExecutor(), () -> {});
+            ProxyController.getInstance().clearProxyOverride(ContextCompat.getMainExecutor(this), () -> {});
         }
     }
 
