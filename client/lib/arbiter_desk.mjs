@@ -264,8 +264,11 @@ export async function completeAndRunLiveDkg({
     }
     const wantArbPub = String(activeTrade.arbiterPubHex || "").toLowerCase();
     if (!/^[0-9a-f]{64}$/.test(wantArbPub)) throw new Error("LOCAL_ARBITER_REQUIRED");
-    if (packet.arbiterNostrPub && String(packet.arbiterNostrPub).toLowerCase() !== wantArbPub) {
+    if (String(packet.arbiterNostrPub || "").toLowerCase() !== wantArbPub) {
       throw new Error("PROPOSAL_ARBITER_MISMATCH");
+    }
+    if (String(packet.initiatorNostrPub || "").toLowerCase() === wantArbPub || String(nostrPubHex).toLowerCase() === wantArbPub) {
+      throw new Error("PROPOSAL_ARBITER_SELF_DEALING");
     }
     const wantArbFee = String(activeTrade.arbiterFeeAddress || PROTOCOL_FEE_ADDRESS);
     if (packet.arbiterFeeAddress && String(packet.arbiterFeeAddress) !== wantArbFee) {
@@ -324,8 +327,18 @@ export async function completeAndRunLiveDkg({
   if (activeTrade.tradeId && contract.tradeId !== String(activeTrade.tradeId)) {
     throw new Error("CONTRACT_TRADE_ID_MISMATCH");
   }
-  if (activeTrade.arbiterPubHex && contract.arbiterNostrPub !== String(activeTrade.arbiterPubHex).toLowerCase()) {
+  const wantArbPub = String(activeTrade.arbiterPubHex || "").toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(wantArbPub)) throw new Error("LOCAL_ARBITER_REQUIRED");
+  if (contract.arbiterNostrPub !== wantArbPub) {
     throw new Error("CONTRACT_ARBITER_MISMATCH");
+  }
+  const expectedLocalRoom = localRole === 1 ? contract.buyerRoomPubHex : contract.sellerRoomPubHex;
+  if (expectedLocalRoom !== localPub) {
+    throw new Error("CONTRACT_LOCAL_ROOM_MISMATCH");
+  }
+  const expectedLocalAddr = localRole === 1 ? contract.buyerPayoutAddress : contract.sellerRefundAddress;
+  if (activeTrade.receiveAddress && expectedLocalAddr !== String(activeTrade.receiveAddress)) {
+    throw new Error("CONTRACT_LOCAL_ADDRESS_MISMATCH");
   }
   if (activeTrade.arbiterFeeAddress && contract.arbiterFeeAddress !== String(activeTrade.arbiterFeeAddress)) {
     throw new Error("CONTRACT_ARBITER_FEE_MISMATCH");
@@ -335,6 +348,12 @@ export async function completeAndRunLiveDkg({
   }
   if (activeTrade.depositBps != null && isDualDepositContract(contract) && Number(contract.depositBps) !== Number(activeTrade.depositBps)) {
     throw new Error("CONTRACT_DEPOSIT_BPS_MISMATCH");
+  }
+  if (activeTrade.isTier0 != null && isDualDepositContract(contract) && Boolean(contract.isTier0) !== Boolean(activeTrade.isTier0)) {
+    throw new Error("CONTRACT_TIER0_MISMATCH");
+  }
+  if (activeTrade.winMins != null && Number(contract.paymentWindowSec) !== Math.max(60, Number(activeTrade.winMins) * 60)) {
+    throw new Error("CONTRACT_PAYMENT_WINDOW_MISMATCH");
   }
   signatures = { ...packet.signatures };
   const digestHex = await anyTradeContractDigestHex(contract);

@@ -11,6 +11,7 @@ import {
   enforceNpubStarterLimit,
   activatePaymentWindow,
   markPaymentSentAndLockCancel,
+  cancelExpiredUnpaidTrade,
   evaluateDelayedPrivacyNudges
 } from "./lib/protocol.mjs";
 import {
@@ -1145,10 +1146,16 @@ $("btn-send-receipt").onclick = async () => {
 };
 
 $("btn-paid").onclick = async () => {
-  markPaymentSentAndLockCancel(activeTrade, Math.floor(Date.now() / 1000));
-  activeTrade.banner = "Fiat marked sent. Pre-fiat cancel is now LOCKED.";
-  await journal.saveCheckpoint(activeTrade.tradeId, activeTrade.state, activeTrade);
-  renderRoom(activeTrade);
+  try {
+    if (!activeTrade) return;
+    const roleIdx = activeTrade.ceremony?.roleIndex || activeTrade.roleIndex;
+    markPaymentSentAndLockCancel(activeTrade, Math.floor(Date.now() / 1000), null, roleIdx);
+    activeTrade.banner = "Fiat marked sent. Pre-fiat cancel is now LOCKED.";
+    await journal.saveCheckpoint(activeTrade.tradeId, activeTrade.state, activeTrade);
+    renderRoom(activeTrade);
+  } catch (err) {
+    alert(`Cannot mark payment sent: ${String(err && err.message ? err.message : err)}`);
+  }
 };
 
 async function executeEscrowSettlement(mode = null) {
@@ -1221,7 +1228,22 @@ async function executeEscrowSettlement(mode = null) {
 }
 
 $("btn-release").onclick = () => { void executeEscrowSettlement(null); };
-$("btn-cancel-refund").onclick = () => { void executeEscrowSettlement("CANCEL_REFUND"); };
+$("btn-cancel-refund").onclick = async () => {
+  try {
+    if (!activeTrade) return;
+    if (activeTrade.cancelLocked || activeTrade.state === "FIAT_MARKED_SENT") {
+      return alert("Pre-fiat cancel is locked after Buyer marks fiat sent. Use Release or Open Dispute.");
+    }
+    const now = Math.floor(Date.now() / 1000);
+    if (activeTrade.state === "DEPOSIT_LOCKED_10_CONFS" && Number.isFinite(Number(activeTrade.paymentDeadlineUnix)) && now > activeTrade.paymentDeadlineUnix) {
+      cancelExpiredUnpaidTrade(activeTrade, now);
+      await journal.saveCheckpoint(activeTrade.tradeId, activeTrade.state, activeTrade);
+    }
+    await executeEscrowSettlement("CANCEL_REFUND");
+  } catch (err) {
+    alert(`Cancel refund blocked: ${String(err && err.message ? err.message : err)}`);
+  }
+};
 
 $("btn-dispute").onclick = async () => {
   try {

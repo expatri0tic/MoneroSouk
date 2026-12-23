@@ -3454,3 +3454,139 @@ test("45: beta.6 Chunk 5C release staging, distribution manifests (GitHub, Obtai
     fs.rmSync(tmpOut, { recursive: true, force: true });
   }
 });
+
+test("46: beta.7 Audit Round-2 closes (#1 CRIT arbiter swap/self-deal, #3 kind-30008 watermark DoS, #4 Buyer-only payment window, #5b NIP-46 secret)", async () => {
+  const { completeAndRunLiveDkg, buildContractProposal, CONTRACT_SIGNED_FORMAT } = await import("../client/lib/arbiter_desk.mjs");
+  const { advanceVouchListWatermark, filterVouchedArbiters, ACTIVE_ARBITER_LIST_D, ARBITER_VOUCH_BADGE } = await import("../client/lib/nostr_client.mjs");
+  const { Nip46Session } = await import("../client/lib/arbiter_auth.mjs");
+
+  const wasmBytes = fs.readFileSync(path.join(ROOT, "client", "monero_2of3.wasm"));
+  const { instance } = await WebAssembly.instantiate(wasmBytes, {});
+  const abi = createSignerAbi(instance.exports);
+  const signer = async (op, payload) => abi.call(op, payload);
+  const pubOf = async (sk) => (await signer("SECP_XONLY_PUB", { skHex: sk })).pubHex;
+  const signOf = (sk) => async (msgHex) => (await signer("BIP340_SIGN", { skHex: sk, msgHex, auxHex: "33".repeat(32) })).sigHex;
+
+  const buyerSk = "11".repeat(32), sellerSk = "22".repeat(32), honestArbSk = "33".repeat(32), evilArbSk = "44".repeat(32);
+  const buyerPub = await pubOf(buyerSk), sellerPub = await pubOf(sellerSk), honestArbPub = await pubOf(honestArbSk), evilArbPub = await pubOf(evilArbSk);
+
+  // #1 CRIT: Proposal swapping arbiterNostrPub or self-dealing must be rejected fail-closed
+  const buyerTrade = {
+    tradeId: "TRD-AUD46", offerEventId: "OFF-46", roleIndex: 1,
+    receiveAddress: MAINNET_RECIPIENT, arbiterPubHex: honestArbPub,
+    arbiterFeeAddress: PROTOCOL_FEE_ADDRESS, principalPiconero: "100000000000", winMins: 90
+  };
+  const sellerTrade = {
+    tradeId: "TRD-AUD46", offerEventId: "OFF-46", roleIndex: 2,
+    receiveAddress: MAINNET_RECIPIENT, arbiterPubHex: honestArbPub,
+    arbiterFeeAddress: PROTOCOL_FEE_ADDRESS, principalPiconero: "100000000000", winMins: 90
+  };
+  const proposal = await buildContractProposal({ activeTrade: buyerTrade, nostrPubHex: buyerPub, signer });
+  await assert.rejects(
+    () => completeAndRunLiveDkg({
+      activeTrade: { ...sellerTrade },
+      packet: { ...proposal, arbiterNostrPub: buyerPub },
+      nostrPubHex: sellerPub, signDigest: signOf(sellerSk), signer
+    }),
+    /PROPOSAL_ARBITER_MISMATCH/
+  );
+  await assert.rejects(
+    () => completeAndRunLiveDkg({
+      activeTrade: { ...sellerTrade, arbiterPubHex: buyerPub },
+      packet: { ...proposal, arbiterNostrPub: buyerPub },
+      nostrPubHex: sellerPub, signDigest: signOf(sellerSk), signer
+    }),
+    /PROPOSAL_ARBITER_SELF_DEALING/
+  );
+
+  // #1 CRIT (join path): Half-signed contract swapping arbiter or local payout address rejected before signDigest
+  let signedCalled = false;
+  const half = await completeAndRunLiveDkg({
+    activeTrade: sellerTrade, packet: proposal,
+    nostrPubHex: sellerPub, signDigest: signOf(sellerSk), signer
+  });
+  await assert.rejects(
+    () => completeAndRunLiveDkg({
+      activeTrade: buyerTrade,
+      packet: { format: CONTRACT_SIGNED_FORMAT, contract: { ...half.contract, arbiterNostrPub: evilArbPub }, signatures: half.packet.signatures },
+      nostrPubHex: buyerPub,
+      signDigest: async () => { signedCalled = true; return "00".repeat(64); },
+      signer
+    }),
+    /CONTRACT_ARBITER_MISMATCH/
+  );
+  assert.equal(signedCalled, false, "must reject swapped arbiter before invoking signDigest");
+
+  await assert.rejects(
+    () => completeAndRunLiveDkg({
+      activeTrade: { ...buyerTrade, arbiterPubHex: "" },
+      packet: half.packet,
+      nostrPubHex: buyerPub,
+      signDigest: async () => { signedCalled = true; return "00".repeat(64); },
+      signer
+    }),
+    /LOCAL_ARBITER_REQUIRED/
+  );
+  assert.equal(signedCalled, false, "must fail closed when local arbiter selection is missing");
+
+  // #3 MAJOR: kind 30008 watermark ignores non-owner & far-future events and self-heals poisoned localStorage
+  const nowSec = 1_800_000_000;
+  const evil30008 = await signNostrEvent({
+    event: { kind: 30008, created_at: nowSec + 99_999, tags: [["d", ACTIVE_ARBITER_LIST_D], ["p", evilArbPub]], content: "" },
+    skHex: evilArbSk, signer
+  });
+  const futureOwner30008 = await signNostrEvent({
+    event: { kind: 30008, created_at: nowSec + 3600, tags: [["d", ACTIVE_ARBITER_LIST_D], ["p", honestArbPub]], content: "" },
+    skHex: honestArbSk, signer
+  });
+  const goodOwner30008 = await signNostrEvent({
+    event: { kind: 30008, created_at: nowSec - 30, tags: [["d", ACTIVE_ARBITER_LIST_D], ["p", honestArbPub]], content: "" },
+    skHex: honestArbSk, signer
+  });
+  const wm = await advanceVouchListWatermark({
+    events: [evil30008, futureOwner30008, goodOwner30008],
+    currentWatermark: nowSec + 50_000, // poisoned future value must self-heal
+    ownerPubkey: honestArbPub,
+    verifyEvent: (ev) => verifyNostrEvent(ev, signer),
+    nowSec
+  });
+  assert.equal(wm, nowSec - 30);
+
+  // Even if caller passes a poisoned future minListCreatedAt, filterVouchedArbiters clamps it and stays non-empty
+  const awardEv = await signNostrEvent({
+    event: { kind: 8, created_at: nowSec - 40, tags: [["a", `30009:${honestArbPub}:${ARBITER_VOUCH_BADGE}`], ["p", honestArbPub]], content: "" },
+    skHex: honestArbSk, signer
+  });
+  const vouched = await filterVouchedArbiters({
+    profiles: [{ pubHex: honestArbPub, createdAt: nowSec - 10, networks: ["mainnet"], status: "active", moneroAddress: MAINNET_RECIPIENT }],
+    events: [awardEv, goodOwner30008],
+    ownerPubkey: honestArbPub,
+    verifyEvent: (ev) => verifyNostrEvent(ev, signer),
+    minListCreatedAt: nowSec + 50_000,
+    nowSec
+  });
+  assert.equal(vouched.length, 1);
+
+  // #4 MAJOR: Payment window enforces Buyer-only markPaymentSent & Seller unpaid-expiry transition
+  const t0 = 1_800_000_000;
+  const winTrade = activatePaymentWindow({ state: "AWAITING_ONCHAIN_DEPOSIT", roleIndex: 2 }, t0, 30);
+  assert.throws(() => markPaymentSentAndLockCancel(winTrade, t0 + 60, null, 2), /ONLY_BUYER_CAN_MARK_FIAT_SENT/);
+  assert.throws(() => markPaymentSentAndLockCancel({ ...winTrade, roleIndex: 1 }, t0 + 1801, null, 1), /PAYMENT_WINDOW_EXPIRED/);
+  cancelExpiredUnpaidTrade(winTrade, t0 + 1801);
+  assert.equal(winTrade.state, "EXPIRED_REFUND_UNLOCKED");
+
+  // #5b MINOR: NIP-46 pairing rejects secretless connect/ack hijack
+  let onEv = null;
+  const fakeRelay = { subscribe: (_k, cb) => { onEv = cb; return () => {}; }, publish: async () => ({ relaysSent: 1 }) };
+  const nip46 = new Nip46Session({ signer, relayClient: fakeRelay });
+  await nip46.init();
+  assert.ok(nip46.secret.length >= 32, "Nip46Session auto-generates non-empty secret");
+  const attackerSk = "55".repeat(32);
+  const ckAtt = await conversationKeyFromSigner({ skHex: attackerSk, peerPubHex: nip46.clientPubHex, signer });
+  const hijackEv = await signNostrEvent({
+    event: { kind: 24133, tags: [["p", nip46.clientPubHex]], content: await nip44Encrypt(JSON.stringify({ method: "connect", params: [] }), ckAtt) },
+    skHex: attackerSk, signer
+  });
+  await onEv(hijackEv);
+  assert.equal(nip46.remotePubkey, null, "secretless connect frame must not hijack NIP-46 pairing");
+});

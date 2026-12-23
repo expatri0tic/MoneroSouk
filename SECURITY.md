@@ -23,3 +23,8 @@ During Mainnet Beta `v0.2.0-beta.6`, **`expatri0tic` serves as the temporary def
 ## Responsible Disclosure
 
 Do not post live cryptographic, key-extraction, or XSS exploits in public issues. Report vulnerabilities privately via GitHub Security Advisories or encrypted to the maintainer PGP fingerprint published alongside signed release tags (`SHA256SUMS.json.asc`).
+
+## Escrow View Key Privacy Model
+
+- During 3-party DKG, each participant commits to their random view share in `DKG_R1` using a non-homomorphic salted Keccak-256 hash (`xmr-counter-view-commit-v2`) and opens `(view_share, view_salt)` inside NIP-44 encrypted `DKG_R2` packets bound to the `R1` transcript digest. No rushing participant can steer the final view scalar.
+- Upon `DKG_FINALIZE`, all three trade participants (Buyer, Seller, and Arbiter) hold the per-trade escrow view key so each can independently scan and verify deposits on-chain. View privacy protects against external chain observers, not against the other two participants in the same trade.

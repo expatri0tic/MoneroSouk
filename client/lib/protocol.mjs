@@ -217,12 +217,16 @@ export function activatePaymentWindow(tradeRecord, nowUnixSec, windowMinutes = 9
   tradeRecord.cancelLocked = false;
   return tradeRecord;
 }
-export function markPaymentSentAndLockCancel(tradeRecord, nowUnixSec, trackingOrReceiptRef = null) {
+export function markPaymentSentAndLockCancel(tradeRecord, nowUnixSec, trackingOrReceiptRef = null, actorRole = null) {
   if (tradeRecord.state !== "DEPOSIT_LOCKED_10_CONFS") {
     throw new Error(`INVALID_TRANSITION: Cannot mark paid from [${tradeRecord.state}].`);
   }
+  const role = actorRole ?? tradeRecord.ceremony?.roleIndex ?? tradeRecord.roleIndex ?? null;
+  if (role != null && Number(role) !== 1 && String(role).toUpperCase() !== "BUYER") {
+    throw new Error("ONLY_BUYER_CAN_MARK_FIAT_SENT");
+  }
   const now = Number(nowUnixSec);
-  if (now > tradeRecord.paymentDeadlineUnix) {
+  if (!Number.isFinite(Number(tradeRecord.paymentDeadlineUnix)) || now > tradeRecord.paymentDeadlineUnix) {
     throw new Error("PAYMENT_WINDOW_EXPIRED");
   }
   tradeRecord.state = "FIAT_MARKED_SENT";
@@ -335,6 +339,11 @@ function canonicalContract(input) {
     if (!/^[0-9a-f]{64}$/i.test(out[k])) throw new Error(`BAD_CONTRACT_KEY:${k}`);
     out[k] = out[k].toLowerCase();
   }
+  if (out.buyerNostrPub === out.sellerNostrPub) throw new Error("CONTRACT_DUPLICATE_PARTICIPANT");
+  if (out.arbiterNostrPub === out.buyerNostrPub || out.arbiterNostrPub === out.sellerNostrPub) {
+    throw new Error("CONTRACT_ARBITER_SELF_DEALING");
+  }
+  if (out.buyerRoomPubHex === out.sellerRoomPubHex) throw new Error("CONTRACT_DUPLICATE_ROOM_KEY");
   if (!isMainnetAddress(out.buyerPayoutAddress)) throw new Error("BAD_MAINNET_ADDRESS");
   if (!isMainnetAddress(out.sellerRefundAddress)) throw new Error("BAD_MAINNET_ADDRESS");
   if (!isMainnetAddress(out.protocolFeeAddress)) throw new Error("BAD_MAINNET_ADDRESS");

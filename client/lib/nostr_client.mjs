@@ -201,6 +201,30 @@ export function parseActiveArbiterList(ev) {
   const arbiters = [...new Set(ev.tags.filter((t) => Array.isArray(t) && t[0] === "p" && /^[0-9a-f]{64}$/i.test(String(t[1] || ""))).map((t) => String(t[1]).toLowerCase()))];
   return { id: ev.id || null, pubkey: String(ev.pubkey || "").toLowerCase(), createdAt: Number(ev.created_at || 0), arbiters };
 }
+export async function advanceVouchListWatermark({
+  events = [],
+  currentWatermark = 0,
+  ownerPubkey = BOOTSTRAP_OWNER_PUBKEY,
+  verifyEvent = null,
+  nowSec = Math.floor(Date.now() / 1000)
+} = {}) {
+  const owner = String(ownerPubkey || "").toLowerCase();
+  const maxAllowedTs = Number(nowSec) + 600;
+  const rawPrev = Number(currentWatermark || 0);
+  // Self-heal any poisoned future watermark persisted in localStorage
+  let highWater = Number.isFinite(rawPrev) && rawPrev > 0 && rawPrev <= maxAllowedTs ? rawPrev : 0;
+  for (const ev of events || []) {
+    if (!ev || ev.kind !== 30008) continue;
+    if (String(ev.pubkey || "").toLowerCase() !== owner) continue;
+    const ts = Number(ev.created_at || 0);
+    if (!Number.isFinite(ts) || ts <= highWater || ts > maxAllowedTs) continue;
+    const parsed = parseActiveArbiterList(ev);
+    if (!parsed) continue;
+    if (verifyEvent && !(await verifyEvent(ev))) continue;
+    highWater = ts;
+  }
+  return highWater;
+}
 export async function filterVouchedArbiters({
   profiles = [],
   events = [],
@@ -211,6 +235,8 @@ export async function filterVouchedArbiters({
 } = {}) {
   const owner = String(ownerPubkey || "").toLowerCase();
   const maxAllowedTs = Number(nowSec) + 600;
+  const rawMin = Number(minListCreatedAt || 0);
+  const safeMin = Number.isFinite(rawMin) && rawMin > 0 && rawMin <= maxAllowedTs ? rawMin : 0;
   const vouchEvents = [];
   for (const ev of events) {
     if (!ev || ev.pubkey?.toLowerCase() !== owner) continue;
@@ -221,9 +247,9 @@ export async function filterVouchedArbiters({
   }
   const lists = vouchEvents
     .map(parseActiveArbiterList)
-    .filter((l) => l && l.createdAt >= Number(minListCreatedAt || 0))
+    .filter((l) => l && l.createdAt >= safeMin)
     .sort((a, b) => b.createdAt - a.createdAt);
-  const activeSet = lists.length ? new Set(lists[0].arbiters) : (Number(minListCreatedAt || 0) > 0 ? new Set() : null);
+  const activeSet = lists.length ? new Set(lists[0].arbiters) : (safeMin > 0 ? new Set() : null);
   const awarded = new Set();
   for (const ev of vouchEvents) {
     if (ev.kind !== 8) continue;

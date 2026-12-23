@@ -3,7 +3,7 @@
   "version": "2.0.0",
   "files": {
     "_headers": "f7b31a2c566e0737b0642791fa7dec6675f9127d10ceed716a7f55e7075b2872",
-    "app.js": "8d0dfc086947b37ffab503e334529b1fc06b85cb414e3d0b236e0ae904e49fb0",
+    "app.js": "849a6943c3f358644e655e13418b381663163ba375ce376e9efaadbf69014b69",
     "data/rails.json": "686fc9c71ff1271cee5e2c0e65742c3e2099b1c4aa7b7cb3ec0567bb8fa339d7",
     "i18n/ar.json": "51d455467b687754904c93ffbc04b37a849dc1ae13f54384be258525dea92130",
     "i18n/bn.json": "e167e5b31da174d4359d6f42d35453bf82ffbd4ca15b16fa4dc165ff2e37db7b",
@@ -32,8 +32,8 @@
     "i18n/vi.json": "360c25576eaea917054b9766b3f7631ccc80386790cf3c7111a7a4dd2b23038f",
     "i18n/zh.json": "b69d2e4603df7be8cf4dd320724b93627c5141b453f0b1c5a68354ea048b44cf",
     "index.html": "67f5d533793b7db9646639cff31faef60d978d70bc322a768be75bf592351ebf",
-    "lib/arbiter_auth.mjs": "20533d9d864c5e283405ba2981c5917a3ebe09cc08119edce70fb26c0f9bc2cc",
-    "lib/arbiter_desk.mjs": "48297ce364aec3afef1c4180e2f6b11304a58ffc901abdd753cbdd39b104823b",
+    "lib/arbiter_auth.mjs": "26e4e851083903bc62eb02444da76030e521b9a8f44512513b3524facde7182d",
+    "lib/arbiter_desk.mjs": "e121068b03808b59f0f369c94f9dcc365d4da03fe8839b8965d681b9c281c40a",
     "lib/arbiter_portal.mjs": "cedc90c87e1964b446ebeb6855709ab665314fbd4cf398363cf6b6975062bb16",
     "lib/arbiter_qr.mjs": "deba3122fd4eb7a1ef9ca031773b3fdf7220da539ce43ed84a22c6e03ae56b6f",
     "lib/badges.mjs": "7065fa0476c7f2f71cf3460638470e348a9956769e8b387f1beb9d9f3726f09a",
@@ -44,10 +44,10 @@
     "lib/monero_scan.mjs": "afe7f6c718e5fc32d03064e4dc79f5ce6c8a4cf4d4162f51f7fb9c52e76eee27",
     "lib/nip44.mjs": "d1e9d78c6f31e4b23c915de0e72cbcd25cc91322baf8c71c6bfdf54af722549a",
     "lib/node_pools.mjs": "4433148d645a33cb2e29251daf6e746eeac9430182f09f4d77222c9877d59d3a",
-    "lib/nostr_client.mjs": "f468718d0084a2e78cbecb845d321f0e2b3c51bda6a0209a94612f3894f386cc",
+    "lib/nostr_client.mjs": "c5ba4ab8877d8316034c76f4f8c6f5eb848f76d2c7f842da945bdbd0fdd89bc2",
     "lib/nostr_transport.mjs": "b3eaaf75c32cf746116f8142bd47be5ae96d98889843abe7e5b5819a265f653c",
     "lib/price_oracle.mjs": "4d9021742c985277edddd0d76010d80403f87306b1127d69ec046e3e45a4d235",
-    "lib/protocol.mjs": "5424e2f4d928b80429030ef15c04f6bd83a480d3d3d2e8b59a67918eb5e092b4",
+    "lib/protocol.mjs": "1ce41e2d0d141eaeeea979c589b24348569d0b92517c63803d35ff1e2baeb0ab",
     "lib/receipt.mjs": "5c599714a3eefdefe9dd4ba9c146475d33232fbced3d949ff2af7c359970726b",
     "lib/rpc_guard.mjs": "ca89c85fc9deeb5bbc850435387e493878f5608fa3d227aec536c8fc09bc1afb",
     "lib/rtl.mjs": "465893a99c73a1145b722a07fcbbf6155c2a0c6916ba0ccf4a1172e9980b3af6",
@@ -61,7 +61,7 @@
     "manifest.webmanifest": "4e3bccc269a79fd2fe1693f28a3bdce35ebceda3ae1eea5f28bfe2a5e9053a48",
     "monero_2of3.wasm": "a7c1c167502b03223f138fbbee160128aa6f004857811f59db742eed6c1a5612",
     "styles.css": "77654cce8e43e1990a799d8e4dcecb3a2682961b7a361e5edf2173df519eb83a",
-    "sw.js": "49815d18fb081777a7360501091174722fab8f48004c2cf718d288cc72061db8",
+    "sw.js": "d7739874103e22c2e262d23f3278367eac0aa77f00801dd8527c211579859dd0",
     "vault-worker.js": "290b399dfa9a85daaf3993b12ec742a4382330c7c00c4cc50753ab2a067c2886"
   }
 }

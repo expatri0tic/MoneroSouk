@@ -315,7 +315,7 @@ export class Nip46Session {
     this.clientSecretHex = clientSecretHex;
     this.relayClient = relayClient;
     this.remotePubkey = remotePubkey ? String(remotePubkey).toLowerCase() : null;
-    this.secret = secret;
+    this.secret = secret ? String(secret) : (this.remotePubkey ? "" : randomHex(16));
     this.timeoutMs = timeoutMs;
     this.pending = new Map();
     this.incomingConnect = null;
@@ -374,12 +374,12 @@ export class Nip46Session {
       const msg = JSON.parse(decoded);
       if (!this.remotePubkey) {
         const resultStr = typeof msg.result === "string" ? msg.result : "";
-        const secretOk = this.secret
-          ? (resultStr === this.secret ||
-            msg.secret === this.secret ||
-            msg.params === this.secret ||
-            (Array.isArray(msg.params) && msg.params.includes(this.secret)))
-          : (msg.method === "connect" || resultStr === "ack");
+        const secretOk = Boolean(this.secret) && (
+          resultStr === this.secret ||
+          msg.secret === this.secret ||
+          msg.params === this.secret ||
+          (Array.isArray(msg.params) && msg.params.includes(this.secret))
+        );
         if (secretOk) {
           this.remotePubkey = candidate;
           if (this.incomingConnect) {
