@@ -1817,12 +1817,12 @@ test("27: release pages and docs carry Mainnet Beta, onion-location and zero das
   assert.equal(index.includes("Test network only"), false);
   for (const doc of ["README.md", "VERIFYING.md", "site/verify.html"]) {
     const text = fs.readFileSync(path.join(ROOT, doc), "utf8");
-    assert.ok(/v0\.2\.0-beta\.5/.test(text), `${doc} release tag`);
+    assert.ok(/v0\.2\.0-beta\.6/.test(text), `${doc} release tag`);
     assert.ok(text.includes("1 XMR"), `${doc} 1 XMR cap`);
     assert.ok(text.includes("4A72 3993 EA02 5855 E799 A0C1 CF39 A7C1 D2E1 C8EC") || text.includes("4A723993EA025855E799A0C1CF39A7C1D2E1C8EC"), `${doc} fingerprint`);
   }
-  assert.ok(fs.readFileSync(path.join(ROOT, "README.md"), "utf8").includes("v0.2.0-beta.5"));
-  assert.ok(fs.readFileSync(path.join(ROOT, "SECURITY.md"), "utf8").includes("v0.2.0-beta.5"));
+  assert.ok(fs.readFileSync(path.join(ROOT, "README.md"), "utf8").includes("v0.2.0-beta.6"));
+  assert.ok(fs.readFileSync(path.join(ROOT, "SECURITY.md"), "utf8").includes("v0.2.0-beta.6"));
 });
 
 test("28: clearnet single-primary broadcast happy path and failover without get_outs retry", async () => {
@@ -3395,5 +3395,62 @@ test("44: beta.6 Chunk 5B native Rust monerosouk CLI interoperates live over Nos
     c2.detach(); t2.close(); t3.close();
   } finally {
     await relay.close();
+  }
+});
+
+test("45: beta.6 Chunk 5C release staging, distribution manifests (GitHub, Obtainium, F-Droid, Zapstore, systemd) & v0.2.0-beta.6 verification docs", async () => {
+  const os = await import("node:os");
+  const { packageRelease, RELEASE_VERSION, SIGNING_FINGERPRINT } = await import("../scripts/package_release.mjs");
+  assert.equal(RELEASE_VERSION, "0.2.0-beta.6");
+  assert.equal(SIGNING_FINGERPRINT, "4A723993EA025855E799A0C1CF39A7C1D2E1C8EC");
+
+  const zap = fs.readFileSync(path.join(ROOT, "zapstore.yaml"), "utf8");
+  assert.ok(zap.includes("version: 0.2.0-beta.6"));
+  assert.ok(zap.includes("https://github.com/expatri0tic/MoneroSouk"));
+
+  const obt = JSON.parse(fs.readFileSync(path.join(ROOT, "packaging/obtainium.json"), "utf8"));
+  assert.equal(obt.id, "com.monerosouk.app");
+  assert.equal(obt.url, "https://github.com/expatri0tic/MoneroSouk");
+
+  const fdroid = fs.readFileSync(path.join(ROOT, "packaging/fdroid/com.monerosouk.app.yml"), "utf8");
+  assert.ok(fdroid.includes("License: MIT"));
+  assert.ok(fdroid.includes("Repo: https://github.com/expatri0tic/MoneroSouk.git"));
+
+  const gha = fs.readFileSync(path.join(ROOT, ".github/workflows/release.yml"), "utf8");
+  assert.ok(gha.includes("monerosouk-linux-x86_64"));
+  assert.ok(gha.includes("monerosouk-macos-arm64"));
+  assert.ok(gha.includes("monerosouk-windows-x86_64.exe"));
+
+  const svc = fs.readFileSync(path.join(ROOT, "scripts/systemd/monerosouk-sentinel.service"), "utf8");
+  assert.ok(svc.includes("arbiter@expatriotic.me"));
+  assert.ok(svc.includes("arbiter_sentinel.mjs"));
+
+  for (const rel of ["VERIFYING.md", "site/verify.html", "README.md"]) {
+    const doc = fs.readFileSync(path.join(ROOT, rel), "utf8");
+    assert.ok(doc.includes("v0.2.0-beta.6"), `${rel} v0.2.0-beta.6`);
+    assert.equal(doc.includes("/app/#arbiter"), false, `${rel} no stale /app/#arbiter`);
+  }
+
+  const tmpOut = fs.mkdtempSync(path.join(os.tmpdir(), "msouk-rel-"));
+  try {
+    const res = packageRelease({ outDir: tmpOut, archTag: "linux-x64" });
+    assert.ok(res.fileCount >= 65);
+    const sums = fs.readFileSync(res.sumsPath, "utf8");
+    for (const expected of [
+      "web/index.html",
+      "web/arbiter/index.html",
+      "web/plain/index.html",
+      "web/app/monero_2of3.wasm",
+      "SHA256SUMS.json",
+      "obtainium.json",
+      "RELEASE_SIGNING_KEY.asc"
+    ]) {
+      assert.ok(sums.includes(`  ${expected}\n`), `release sums missing ${expected}`);
+    }
+    if (res.stagedCliRel) {
+      assert.ok(sums.includes(`  ${res.stagedCliRel}\n`), "release sums includes native CLI binary");
+    }
+  } finally {
+    fs.rmSync(tmpOut, { recursive: true, force: true });
   }
 });

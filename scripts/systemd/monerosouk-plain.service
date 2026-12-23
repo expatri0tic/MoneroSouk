@@ -1,0 +1,12 @@
+[Unit]
+Description=Refresh MoneroSouk Zero-JS /plain/ Verified NIP-69 Directory
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=monerosouk
+Group=monerosouk
+WorkingDirectory=/opt/monerosouk
+ExecStart=/usr/bin/node /opt/monerosouk/scripts/build_plain_directory.mjs --live
+NoNewPrivileges=true
+PrivateTmp=true

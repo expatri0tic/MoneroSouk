@@ -10,7 +10,8 @@
     "build:manifest": "node scripts/build_manifest.mjs",
     "serve": "node scripts/dev_server.mjs",
     "build:plain": "node scripts/build_plain_directory.mjs",
-    "sentinel": "node scripts/arbiter_sentinel.mjs"
+    "sentinel": "node scripts/arbiter_sentinel.mjs",
+    "release:stage": "node scripts/package_release.mjs"
   },
   "dependencies": {},
   "devDependencies": {}

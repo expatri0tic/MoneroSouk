@@ -1,6 +1,6 @@
 # Verifying MoneroSouk Releases
 
-Mainnet Beta release `v0.2.0-beta.5` is unaudited and caps each trade at 1 XMR. Use small amounts at your own risk.
+Mainnet Beta release `v0.2.0-beta.6` is unaudited and caps each trade at 1 XMR. Use small amounts at your own risk.
 
 Never run a downloaded wallet or escrow client on trust alone. A compromised web host, CDN, or mirror can swap JavaScript, WebAssembly (`monero_2of3.wasm`), or APK binaries silently.
 
@@ -68,6 +68,15 @@ A valid check must output:
 
 If you install via Obtainium or Zapstore, verify the signing certificate SHA-256 on first install against the value published in the release notes.
 
+## 4b. Verify the Native Rust CLI Binary (`monerosouk`)
+
+Download `monerosouk-v0.2.0-beta.6-<platform>`, `SHA256SUMS-RELEASE.txt`, and `SHA256SUMS-RELEASE.txt.asc` from GitHub Releases or the `.onion` mirror:
+
+    gpg --verify SHA256SUMS-RELEASE.txt.asc SHA256SUMS-RELEASE.txt
+    sha256sum -c --ignore-missing SHA256SUMS-RELEASE.txt
+
+Confirm `Good signature` from fingerprint `4A72 3993 EA02 5855 E799 A0C1 CF39 A7C1 D2E1 C8EC` before running `monerosouk --tor 127.0.0.1:9050 tui`. For Android packages, import `packaging/obtainium.json` into Obtainium, or check `zapstore.yaml` and F-Droid (`packaging/fdroid/com.monerosouk.app.yml`).
+
 ## 5. Verify signed Git release tags (from source)
 
 If you clone the repository to audit or rebuild the WASM signer from source:
@@ -75,7 +84,7 @@ If you clone the repository to audit or rebuild the WASM signer from source:
 ```
 git clone https://github.com/expatri0tic/MoneroSouk.git
 cd MoneroSouk
-git tag -v v0.2.0-beta.5
+git tag -v v0.2.0-beta.6
 ```
 
 Confirm `Good signature` from `4A72 3993 EA02 5855 E799 A0C1 CF39 A7C1 D2E1 C8EC` before building.

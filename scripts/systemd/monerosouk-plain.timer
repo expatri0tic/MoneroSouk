@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh MoneroSouk /plain/ Onion Directory every 2 minutes
+
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec=2min
+Unit=monerosouk-plain.service
+
+[Install]
+WantedBy=timers.target

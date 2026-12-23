@@ -1,0 +1,25 @@
+[Unit]
+Description=MoneroSouk 24/7 Slot #3 FROST DKG Sentinel & Dispute Alerter
+After=network-online.target tor.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=monerosouk
+Group=monerosouk
+WorkingDirectory=/opt/monerosouk
+Environment=SENTINEL_STATE_DIR=/var/lib/monerosouk-sentinel
+Environment=SENTINEL_ALERT_TO=arbiter@expatriotic.me
+Environment=ARBITER_KEYFILE=/etc/monerosouk/arbiter-keyfile.json
+Environment=ARBITER_PASSPHRASE_FILE=/etc/monerosouk/arbiter-passphrase
+ExecStart=/usr/bin/node /opt/monerosouk/scripts/arbiter_sentinel.mjs
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/monerosouk-sentinel
+
+[Install]
+WantedBy=multi-user.target

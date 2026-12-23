@@ -1,0 +1,28 @@
+Categories:
+  - Money
+  - Security
+License: MIT
+AuthorName: expatri0tic
+WebSite: https://monerosouk.com
+SourceCode: https://github.com/expatri0tic/MoneroSouk
+IssueTracker: https://github.com/expatri0tic/MoneroSouk/issues
+Changelog: https://github.com/expatri0tic/MoneroSouk/releases
+
+AutoName: MoneroSouk
+Summary: Non-custodial 2-of-3 FROST Monero P2P trading over Nostr and Tor
+Description: |-
+  MoneroSouk is a non-custodial peer-to-peer Monero (XMR) marketplace with
+  zero accounts, zero central order-book servers, and 2-of-3 threshold FROST
+  DKG + CLSAG RingCT escrow signing in an airgapped WebAssembly worker.
+
+  Features:
+  * 0 XMR locked upfront for Makers across multiple fiat currencies and rails
+  * Dual-deposit 2-of-3 escrow (15-30% collateral or Tier-0 0% first-buy <= 0.15 XMR)
+  * E2E encrypted NIP-44 trade chat with EXIF/GPS-stripped <= 48 KB receipts
+  * Tor SOCKS5 and .onion support with user-configurable Nostr relays and Monero nodes
+
+RepoType: git
+Repo: https://github.com/expatri0tic/MoneroSouk.git
+AllowedAPKSigningKeys: ""
+AutoUpdateMode: Version
+UpdateCheckMode: Tags ^v[0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?$
