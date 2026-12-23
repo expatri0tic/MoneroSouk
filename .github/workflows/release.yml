@@ -1,4 +1,4 @@
-name: Release, CLI & Android APK
+name: Release, Linux CLI & Android APK
 
 on:
   push:
@@ -25,39 +25,26 @@ jobs:
         run: |
           npm run build:plain
           npm run lint
-      - name: Build native CLI & run full test suite
+      - name: Build native Linux CLI & run full test suite
         run: |
           cargo test --manifest-path rust-cli/Cargo.toml --release
           cargo build --manifest-path rust-cli/Cargo.toml --release --bin monerosouk
           npm test
 
-  build-cli-binaries:
+  build-linux-cli:
     needs: verify-web-and-wasm
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
-            asset: monerosouk-linux-x86_64
-          - os: macos-latest
-            target: aarch64-apple-darwin
-            asset: monerosouk-macos-arm64
-          - os: windows-latest
-            target: x86_64-pc-windows-msvc
-            asset: monerosouk-windows-x86_64.exe
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
-      - name: Build release CLI
-        run: cargo build --manifest-path rust-cli/Cargo.toml --release --target ${{ matrix.target }} --bin monerosouk
+          targets: x86_64-unknown-linux-gnu
+      - name: Build release Linux CLI
+        run: cargo build --manifest-path rust-cli/Cargo.toml --release --target x86_64-unknown-linux-gnu --bin monerosouk
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.asset }}
-          path: rust-cli/target/${{ matrix.target }}/release/monerosouk*
+          name: monerosouk-linux-x86_64
+          path: rust-cli/target/x86_64-unknown-linux-gnu/release/monerosouk
 
   build-android-apk:
     needs: verify-web-and-wasm

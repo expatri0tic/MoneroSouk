@@ -21,10 +21,13 @@
     <span>Monero<span class="souk">Souk</span></span>
   </a>
   <nav class="site-nav" aria-label="Primary">
-    <a href="./">Home</a>
-    <a href="verify.html">Verify</a>
-    <a href="arbitrate.html">Arbiters</a>
-    <a href="arbiter/">Arbiter Login</a>
+    <a href="/">Home</a>
+    <a href="/app/">Trade App</a>
+    <a href="/plain/">No-JS</a>
+    <a href="/arbiter/">Arbiter Login</a>
+    <a href="/arbitrate.html">Arbiter Sign Up</a>
+    <a href="/verify.html">Verify</a>
+    <a href="https://github.com/expatri0tic/MoneroSouk" rel="noopener">GitHub</a>
   </nav>
 </header>
 
@@ -133,7 +136,10 @@
   <div class="wrap">
     <div class="row">
       <span>MoneroSouk · MIT License · Zero Trackers · Zero Cookies</span>
-      <span><a href="./">Back to monerosouk.com</a> · <a href="verify.html">Verify</a></span>
+      <span>Contact: <a href="https://github.com/expatri0tic/MoneroSouk/issues" rel="noopener">GitHub Issues</a> · Stasher News <code>@expatriotic</code> · Matrix <code>@expatriotic:matrix.org</code> · <a href="https://expatriotic.me/contact" rel="noopener">Signal &amp; Telegram</a></span>
+    </div>
+    <div class="row" style="margin-top:0.4rem">
+      <span>Public Nostr (no DMs): <code style="overflow-wrap:anywhere">npub138xw4ym33jw06g0u2mesxlmgj2esgecrpwnlrcy9v503hh6wqzmscakdee</code></span>
     </div>
   </div>
 </footer>
@@ -310,7 +316,13 @@ $("btn-build-packet").addEventListener("click", () => {
     $("packet-output").textContent = JSON.stringify(packet, null, 2);
     $("btn-copy-packet").disabled = false;
     $("btn-download-packet").disabled = false;
-    setStatus("packet-status", "Application packet ready. Copy or download the JSON and paste it into a GitHub Issue.", "ok");
+    const issueTitle = encodeURIComponent("Arbiter Application: " + packet.handle);
+    const mdBody = "```json\n" + JSON.stringify(packet, null, 2) + "\n```";
+    const issueHref = mdBody.length <= 5500
+      ? "https://github.com/expatri0tic/MoneroSouk/issues/new?title=" + issueTitle + "&body=" + encodeURIComponent(mdBody)
+      : "https://github.com/expatri0tic/MoneroSouk/issues/new?title=" + issueTitle;
+    $("btn-open-issue").href = issueHref;
+    setStatus("packet-status", "Application packet ready. Click Submit on GitHub Issues (or Copy JSON and paste it into the issue).", "ok");
   } catch (err) {
     state.packet = null;
     $("btn-copy-packet").disabled = true;

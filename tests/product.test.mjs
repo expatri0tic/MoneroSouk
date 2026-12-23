@@ -3069,12 +3069,17 @@ test("43: beta.6 Chunk 4 standalone /arbiter/ portal, no-JS /plain/ onion direct
   assert.ok(siteIdx.includes('href="/arbiter/"'));
   assert.ok(siteIdx.includes('href="/plain/"'));
   const arbHtml = fs.readFileSync(path.join(ROOT, "site/arbiter/index.html"), "utf8");
+  const arbJs = fs.readFileSync(path.join(ROOT, "site/arbiter/portal.js"), "utf8");
   assert.ok(arbHtml.includes('http-equiv="onion-location"'));
-  assert.ok(arbHtml.includes('import { mountArbiterPortal } from "/app/lib/arbiter_portal.mjs"'));
-  assert.ok(arbHtml.includes("combineLiveInputsHex"));
+  assert.ok(arbHtml.includes('<script type="module" src="./portal.js"></script>'), "must load external portal.js under strict CSP");
+  assert.equal(arbHtml.includes('<script type="module">'), false, "inline module script blocked by CSP");
+  assert.ok(arbJs.includes('import { mountArbiterPortal } from "/app/lib/arbiter_portal.mjs"'));
+  assert.ok(arbJs.includes("combineLiveInputsHex"));
   for (const sink of ["innerHTML", "outerHTML", "insertAdjacentHTML", "eval(", "\u2013", "\u2014"]) {
     assert.equal(arbHtml.includes(sink), false, `site/arbiter/index.html must not contain ${sink}`);
+    assert.equal(arbJs.includes(sink), false, `site/arbiter/portal.js must not contain ${sink}`);
   }
+  assert.equal(/<nav[\s\S]*?href="#/.test(siteIdx), false, "top nav must not contain same-page #anchor links");
 
   // 2) No-JS /plain/ directory verifies BIP-340 signatures, forbids <script>, and escapes XSS payloads
   const wasmBytes = fs.readFileSync(path.join(ROOT, "client", "monero_2of3.wasm"));
@@ -3418,8 +3423,9 @@ test("45: beta.6 Chunk 5C release staging, distribution manifests (GitHub, Obtai
 
   const gha = fs.readFileSync(path.join(ROOT, ".github/workflows/release.yml"), "utf8");
   assert.ok(gha.includes("monerosouk-linux-x86_64"));
-  assert.ok(gha.includes("monerosouk-macos-arm64"));
-  assert.ok(gha.includes("monerosouk-windows-x86_64.exe"));
+  assert.ok(gha.includes("monerosouk-android-unsigned-apk"));
+  assert.equal(gha.includes("macos-latest"), false, "no macOS builds");
+  assert.equal(gha.includes("windows-latest"), false, "no Windows builds");
 
   const svc = fs.readFileSync(path.join(ROOT, "scripts/systemd/monerosouk-sentinel.service"), "utf8");
   assert.ok(svc.includes("arbiter@expatriotic.me"));
@@ -3611,6 +3617,8 @@ test("47: beta.7 Android APK Gradle project, Fastlane metadata, Zapstore v2 & F-
   assert.ok(mainJava.includes("application/wasm"));
   assert.ok(mainJava.includes("ProxyController"));
   assert.ok(mainJava.includes("onShowFileChooser"));
+  assert.ok(mainJava.includes("nostrconnect"), "Amber NIP-46 deep-link support");
+  assert.ok(manifest.includes("com.greenart7c3.nostrsigner"), "Amber package visibility query");
 
   const icon = fs.readFileSync(path.join(ROOT, "fastlane/metadata/android/en-US/images/icon.png"));
   assert.equal(icon.subarray(0, 8).toString("hex"), "89504e470d0a1a0a", "valid PNG header");

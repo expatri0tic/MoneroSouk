@@ -129,7 +129,7 @@ public class MainActivity extends AppCompatActivity {
                 Uri uri = request.getUrl();
                 if (APP_HOST.equals(uri.getHost())) return false;
                 String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.US);
-                if ("https".equals(scheme) || "http".equals(scheme)) {
+                if ("https".equals(scheme) || "http".equals(scheme) || "nostrconnect".equals(scheme) || "nostrsigner".equals(scheme)) {
                     try {
                         startActivity(new Intent(Intent.ACTION_VIEW, uri));
                     } catch (Exception ignored) {
