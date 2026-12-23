@@ -60,7 +60,7 @@ use crate::live_input;
 pub const ABI_VERSION: u32 = 7;
 pub const MAINNET_FEE_ADDRESS: &str =
   "85EV6M5kTmkBpaSctZuGVcZ429VcJvgvAYsMaVchp4PLZTSxPF8VXir1QjcuwPWp8Y74vVtQH9h4bLQUWef2dQJsCXxLM4f";
-pub const MAX_MINER_FEE_PICONERO: u64 = 5_000_000_000;
+pub const MAX_MINER_FEE_PICONERO: u64 = 1_000_000_000;
 
 pub const E_ARGS: i32 = -1;
 pub const E_FORMAT: i32 = -2;
@@ -117,7 +117,40 @@ struct DkgParty {
   n: u16,
   coeffs: Vec<DScalar>,
   view_share: DScalar,
+  view_salt: [u8; 32],
   identity: DScalar,
+}
+
+fn view_share_commit(
+  n: u16,
+  t: u16,
+  index: u16,
+  id_pub: &[u8; 32],
+  view_bytes: &[u8; 32],
+  salt: &[u8; 32],
+) -> [u8; 32] {
+  let mut pre = Vec::with_capacity(26 + 6 + 96);
+  pre.extend_from_slice(b"xmr-counter-view-commit-v2");
+  pre.extend_from_slice(&n.to_le_bytes());
+  pre.extend_from_slice(&t.to_le_bytes());
+  pre.extend_from_slice(&index.to_le_bytes());
+  pre.extend_from_slice(id_pub);
+  pre.extend_from_slice(view_bytes);
+  pre.extend_from_slice(salt);
+  crypto::keccak256(&pre)
+}
+
+fn r1_views_digest(parsed: &[R1]) -> [u8; 32] {
+  let mut ordered: Vec<&R1> = parsed.iter().collect();
+  ordered.sort_by_key(|p| p.index);
+  let mut pre = Vec::with_capacity(23 + ordered.len() * 66);
+  pre.extend_from_slice(b"xmr-counter-r1-views-v2");
+  for p in ordered {
+    pre.extend_from_slice(&p.index.to_le_bytes());
+    pre.extend_from_slice(&p.id_pub.compress().to_bytes());
+    pre.extend_from_slice(&p.view_commit);
+  }
+  crypto::keccak256(&pre)
 }
 
 static DKG_STATE: Mutex<Vec<Option<DkgParty>>> = Mutex::new(Vec::new());
@@ -147,7 +180,7 @@ struct R1 {
   commits: Vec<DPoint>,
   pok_r: DPoint,
   pok_z: DScalar,
-  view_commit: DPoint,
+  view_commit: [u8; 32],
   id_pub: DPoint,
   sig_r: DPoint,
   sig_s: DScalar,
@@ -185,7 +218,7 @@ fn parse_r1_all(buf: &[u8], expect_n: u16, expect_t: u16) -> Result<Vec<R1>, i32
     }
     let pok_r = dpoint(take(buf, &mut off, 32)?)?;
     let pok_z = canonical_dscalar(take(buf, &mut off, 32)?)?;
-    let view_commit = dpoint(take(buf, &mut off, 32)?)?;
+    let view_commit: [u8; 32] = take(buf, &mut off, 32)?.try_into().map_err(|_| E_FORMAT)?;
     let id_pub = dpoint(take(buf, &mut off, 32)?)?;
     let sig_r = dpoint(take(buf, &mut off, 32)?)?;
     let sig_s = canonical_dscalar(take(buf, &mut off, 32)?)?;
@@ -211,7 +244,7 @@ fn r1_message(r1: &R1) -> Vec<u8> {
       &cbytes,
       &r1.pok_r.compress().to_bytes(),
       &scalar_bytes(&r1.pok_z),
-      &r1.view_commit.compress().to_bytes(),
+      &r1.view_commit,
     ],
   )
 }
@@ -224,7 +257,7 @@ fn check_r1(r1: &R1, pins: &[u8]) -> Result<(), i32> {
   if pins[pin_off .. pin_off + 32] != r1.id_pub.compress().to_bytes()[..] {
     return Err(E_CRYPTO);
   }
-  if DPoint(r1.view_commit.0.mul_by_cofactor()) == DPoint::identity() {
+  if r1.view_commit == [0u8; 32] {
     return Err(E_CRYPTO);
   }
   if !verify_pok(r1.index, &r1.commits[0], &Pok { r: r1.pok_r, z: r1.pok_z }) {
@@ -257,7 +290,10 @@ pub fn dkg_r1(index: u16, t: u16, n: u16, seed: &[u8], id_priv: &[u8]) -> Result
   while view_share == DScalar::ZERO {
     view_share = DScalar::random(&mut rng);
   }
-  let view_commit = DPoint::generator() * view_share;
+  let id_pub = DPoint::generator() * identity;
+  let id_pub_bytes = id_pub.compress().to_bytes();
+  let view_salt = crypto::keccak256(&scalar_bytes(&DScalar::random(&mut rng)));
+  let view_commit = view_share_commit(n, t, index, &id_pub_bytes, &scalar_bytes(&view_share), &view_salt);
   let commits = commit_poly(&coeffs);
   let pok = make_pok(&mut rng, index, coeffs[0]);
 
@@ -270,9 +306,8 @@ pub fn dkg_r1(index: u16, t: u16, n: u16, seed: &[u8], id_priv: &[u8]) -> Result
   }
   packet.extend_from_slice(&pok.r.compress().to_bytes());
   packet.extend_from_slice(&scalar_bytes(&pok.z));
-  packet.extend_from_slice(&view_commit.compress().to_bytes());
-  let id_pub = DPoint::generator() * identity;
-  packet.extend_from_slice(&id_pub.compress().to_bytes());
+  packet.extend_from_slice(&view_commit);
+  packet.extend_from_slice(&id_pub_bytes);
 
   let msg = ctx_msg(
     b"xmr-counter-r1",
@@ -283,14 +318,14 @@ pub fn dkg_r1(index: u16, t: u16, n: u16, seed: &[u8], id_priv: &[u8]) -> Result
       &commits.iter().flat_map(|c| c.compress().to_bytes()).collect::<Vec<u8>>(),
       &pok.r.compress().to_bytes(),
       &scalar_bytes(&pok.z),
-      &view_commit.compress().to_bytes(),
+      &view_commit,
     ],
   );
   let sig = IdentityKey(identity).sign(&mut rng, &msg);
   packet.extend_from_slice(&sig.r.compress().to_bytes());
   packet.extend_from_slice(&scalar_bytes(&sig.s));
 
-  let handle = dkg_store(DkgParty { index, t, n, coeffs, view_share, identity });
+  let handle = dkg_store(DkgParty { index, t, n, coeffs, view_share, view_salt, identity });
 
   let mut out = Vec::with_capacity(4 + packet.len());
   out.extend_from_slice(&handle.to_le_bytes());
@@ -299,7 +334,7 @@ pub fn dkg_r1(index: u16, t: u16, n: u16, seed: &[u8], id_priv: &[u8]) -> Result
 }
 
 /// Round 2: verify every R1 packet against pinned identities and emit one
-/// signed (spend_share, view_share) packet (132 B) per other participant.
+/// signed (spend_share, view_share, view_salt) packet (164 B) per other participant.
 pub fn dkg_r2(handle: u32, seed: &[u8], r1: &[u8], pins: &[u8]) -> Result<Vec<u8>, i32> {
   let party = dkg_take(handle).ok_or(E_SESSION)?;
   let res = (|| -> Result<Vec<u8>, i32> {
@@ -308,14 +343,15 @@ pub fn dkg_r2(handle: u32, seed: &[u8], r1: &[u8], pins: &[u8]) -> Result<Vec<u8
     for pkt in &parsed {
       check_r1(pkt, pins)?;
     }
-    if (DPoint::generator() * party.view_share)
-      != parsed.iter().find(|p| p.index == party.index).ok_or(E_FORMAT)?.view_commit
-    {
+    let id = IdentityKey(party.identity);
+    let id_pub_bytes = (DPoint::generator() * party.identity).compress().to_bytes();
+    let view_bytes = scalar_bytes(&party.view_share);
+    let self_commit = view_share_commit(party.n, party.t, party.index, &id_pub_bytes, &view_bytes, &party.view_salt);
+    if self_commit != parsed.iter().find(|p| p.index == party.index).ok_or(E_FORMAT)?.view_commit {
       return Err(E_CRYPTO);
     }
-    let id = IdentityKey(party.identity);
-    let view_bytes = scalar_bytes(&party.view_share);
-    let mut out = Vec::with_capacity((party.n as usize - 1) * 132);
+    let r1_digest = r1_views_digest(&parsed);
+    let mut out = Vec::with_capacity((party.n as usize - 1) * 164);
     for j in 1 ..= party.n {
       if j == party.index {
         continue;
@@ -324,14 +360,15 @@ pub fn dkg_r2(handle: u32, seed: &[u8], r1: &[u8], pins: &[u8]) -> Result<Vec<u8
       let share = eval_poly(&party.coeffs, x);
       let share_bytes = scalar_bytes(&share);
       let msg = ctx_msg(
-        b"xmr-counter-r2",
-        &[&party.index.to_le_bytes(), &j.to_le_bytes(), &share_bytes, &view_bytes],
+        b"xmr-counter-r2-v2",
+        &[&party.index.to_le_bytes(), &j.to_le_bytes(), &share_bytes, &view_bytes, &party.view_salt, &r1_digest],
       );
       let sig = id.sign(&mut rng, &msg);
       out.extend_from_slice(&party.index.to_le_bytes());
       out.extend_from_slice(&j.to_le_bytes());
       out.extend_from_slice(&share_bytes);
       out.extend_from_slice(&view_bytes);
+      out.extend_from_slice(&party.view_salt);
       out.extend_from_slice(&sig.r.compress().to_bytes());
       out.extend_from_slice(&scalar_bytes(&sig.s));
     }
@@ -355,6 +392,7 @@ pub fn dkg_finalize(handle: u32, r1: &[u8], pins: &[u8], r2: &[u8]) -> Result<Ve
     by_index[pkt.index as usize] = Some(pkt);
   }
 
+  let r1_digest = r1_views_digest(&parsed);
   let mut off = 0usize;
   let mut received: HashMap<u16, DScalar> = HashMap::new();
   let mut received_views: HashMap<u16, DScalar> = HashMap::new();
@@ -363,7 +401,7 @@ pub fn dkg_finalize(handle: u32, r1: &[u8], pins: &[u8], r2: &[u8]) -> Result<Ve
     let from = u16_at(&head[0 .. 2]);
     let to = u16_at(&head[2 .. 4]);
     if to != party.index {
-      let _ = take(r2, &mut off, 128)?;
+      let _ = take(r2, &mut off, 160)?;
       continue;
     }
     if from == 0 || from > party.n || from == party.index {
@@ -377,27 +415,39 @@ pub fn dkg_finalize(handle: u32, r1: &[u8], pins: &[u8], r2: &[u8]) -> Result<Ve
     if peer_view == DScalar::ZERO {
       return Err(E_CRYPTO);
     }
+    let peer_salt: [u8; 32] = take(r2, &mut off, 32)?.try_into().map_err(|_| E_FORMAT)?;
     let sig_r = dpoint(take(r2, &mut off, 32)?)?;
     let sig_s = canonical_dscalar(take(r2, &mut off, 32)?)?;
 
     let pin_off = (from as usize - 1) * 32;
     let sender = by_index[from as usize].ok_or(E_FORMAT)?;
-    if pins.get(pin_off .. pin_off + 32) != Some(&sender.id_pub.compress().to_bytes()[..]) {
+    let sender_pub_bytes = sender.id_pub.compress().to_bytes();
+    if pins.get(pin_off .. pin_off + 32) != Some(&sender_pub_bytes[..]) {
       return Err(E_CRYPTO);
     }
     let msg = ctx_msg(
-      b"xmr-counter-r2",
+      b"xmr-counter-r2-v2",
       &[
         &from.to_le_bytes(),
         &party.index.to_le_bytes(),
         &scalar_bytes(&share),
         &scalar_bytes(&peer_view),
+        &peer_salt,
+        &r1_digest,
       ],
     );
     if !verify_id_sig(&sender.id_pub, &msg, &IdSig { r: sig_r, s: sig_s }) {
       return Err(E_CRYPTO);
     }
-    if (DPoint::generator() * peer_view) != sender.view_commit {
+    let expected_commit = view_share_commit(
+      party.n,
+      party.t,
+      from,
+      &sender_pub_bytes,
+      &scalar_bytes(&peer_view),
+      &peer_salt,
+    );
+    if expected_commit != sender.view_commit {
       return Err(E_CRYPTO);
     }
     let x = DScalar::from(party.index as u64);
@@ -411,7 +461,16 @@ pub fn dkg_finalize(handle: u32, r1: &[u8], pins: &[u8], r2: &[u8]) -> Result<Ve
     return Err(E_FORMAT);
   }
   let self_r1 = by_index[party.index as usize].ok_or(E_FORMAT)?;
-  if (DPoint::generator() * party.view_share) != self_r1.view_commit {
+  let self_pub_bytes = (DPoint::generator() * party.identity).compress().to_bytes();
+  let self_commit = view_share_commit(
+    party.n,
+    party.t,
+    party.index,
+    &self_pub_bytes,
+    &scalar_bytes(&party.view_share),
+    &party.view_salt,
+  );
+  if self_commit != self_r1.view_commit {
     return Err(E_CRYPTO);
   }
 
@@ -420,12 +479,6 @@ pub fn dkg_finalize(handle: u32, r1: &[u8], pins: &[u8], r2: &[u8]) -> Result<Ve
     total_view += *pv;
   }
   if total_view == DScalar::ZERO {
-    return Err(E_CRYPTO);
-  }
-  let expected_view_pub = parsed
-    .iter()
-    .fold(DPoint::identity(), |acc, pkt| acc + pkt.view_commit);
-  if (DPoint::generator() * total_view) != expected_view_pub {
     return Err(E_CRYPTO);
   }
 

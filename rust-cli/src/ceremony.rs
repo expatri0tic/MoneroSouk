@@ -196,9 +196,9 @@ impl RoomSession {
 
         let r2_seed = random_bytes_32()?;
         let r2_out = abi::dkg_r2(handle, &r2_seed, &r1_all, &pins).map_err(|e| format!("DKG_R2:{e}"))?;
-        if r2_out.is_empty() || r2_out.len() % 132 != 0 { return Err("DKG_R2_BAD_LEN".into()); }
+        if r2_out.is_empty() || r2_out.len() % 164 != 0 { return Err("DKG_R2_BAD_LEN".into()); }
         self.received.insert(Self::key("DKG_R2", self.role, ""), json!({ "r2Hex": "" }));
-        for chunk in r2_out.chunks_exact(132) {
+        for chunk in r2_out.chunks_exact(164) {
             let to = u16::from_le_bytes([chunk[2], chunk[3]]);
             let peer = self.peers.iter().find(|p| p.role == to).cloned().ok_or("DKG_R2_TARGET")?;
             self.publish_to("DKG_R2", &json!({ "r2Hex": hex::encode(chunk) }), "", &[peer])?;

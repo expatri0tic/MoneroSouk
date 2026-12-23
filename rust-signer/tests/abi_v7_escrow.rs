@@ -47,6 +47,7 @@ fn run_dkg(rng: &mut ChaCha20Rng) -> ([Vec<u8>; 3], Vec<u8>, Vec<u8>) {
 }
 
 struct BuiltEscrow {
+  #[allow(dead_code)]
   miner_fee: u64,
   input_total: u64,
   fee_amt: u64,
@@ -67,6 +68,7 @@ fn parse_escrow(out: &[u8]) -> BuiltEscrow {
   let d0 = 41 + tx_len + nkeys * 32;
   assert_eq!(out.len(), d0 + 32);
   let lock_digest = out[d0 .. d0 + 32].try_into().unwrap();
+  assert!(miner_fee > 0 && miner_fee <= abi::MAX_MINER_FEE_PICONERO);
   BuiltEscrow { miner_fee, input_total, fee_amt, secondary_amount, txblob, lock_digest }
 }
 

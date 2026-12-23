@@ -51,7 +51,7 @@ pub fn ed25519_sign(seed: &[u8], msg: &[u8]) -> Result<[u8; 64], i32> {
   rh.update(prefix);
   rh.update(msg);
   let rh_out = rh.finalize();
-  let rh_arr: [u8; 64] = rh_out.as_slice().try_into().unwrap();
+  let rh_arr: [u8; 64] = rh_out[..].try_into().unwrap();
   let r = DalekScalar::from_bytes_mod_order_wide(&rh_arr);
   let r_pub = ed_point_bytes(&(ED25519_BASEPOINT_POINT * r));
   let mut kh = Sha512::new();
@@ -59,7 +59,7 @@ pub fn ed25519_sign(seed: &[u8], msg: &[u8]) -> Result<[u8; 64], i32> {
   kh.update(a_pub);
   kh.update(msg);
   let kh_out = kh.finalize();
-  let kh_arr: [u8; 64] = kh_out.as_slice().try_into().unwrap();
+  let kh_arr: [u8; 64] = kh_out[..].try_into().unwrap();
   let k = DalekScalar::from_bytes_mod_order_wide(&kh_arr);
   let s = r + k * a;
   let mut out = [0u8; 64];
@@ -85,7 +85,7 @@ pub fn ed25519_verify(pub32: &[u8], msg: &[u8], sig64: &[u8]) -> Result<bool, i3
   kh.update(p);
   kh.update(msg);
   let kh_out = kh.finalize();
-  let kh_arr: [u8; 64] = kh_out.as_slice().try_into().unwrap();
+  let kh_arr: [u8; 64] = kh_out[..].try_into().unwrap();
   let k = DalekScalar::from_bytes_mod_order_wide(&kh_arr);
   let lhs = ED25519_BASEPOINT_POINT * s;
   let rhs = r + a * k;
@@ -257,7 +257,9 @@ pub fn nip44_encrypt(plain: &[u8], ck: &[u8], nonce: &[u8]) -> Result<Vec<u8>, i
   let hmac_key = &keys[44 .. 76];
   let padded = nip44_pad(plain)?;
   let mut ciphertext = padded;
-  let mut cipher = ChaCha20::new(Key::from_slice(chacha_key), Nonce::from_slice(chacha_nonce));
+  let c_key = Key::try_from(chacha_key).map_err(|_| -1)?;
+  let c_nonce = Nonce::try_from(chacha_nonce).map_err(|_| -1)?;
+  let mut cipher = ChaCha20::new(&c_key, &c_nonce);
   cipher.apply_keystream(&mut ciphertext);
   let mut aad = Vec::with_capacity(32 + ciphertext.len());
   aad.extend_from_slice(nonce);
@@ -297,7 +299,9 @@ pub fn nip44_decrypt(payload: &[u8], ck: &[u8]) -> Result<Vec<u8>, i32> {
     return Err(-3);
   }
   let mut padded = ciphertext.to_vec();
-  let mut cipher = ChaCha20::new(Key::from_slice(chacha_key), Nonce::from_slice(chacha_nonce));
+  let c_key = Key::try_from(chacha_key).map_err(|_| -2)?;
+  let c_nonce = Nonce::try_from(chacha_nonce).map_err(|_| -2)?;
+  let mut cipher = ChaCha20::new(&c_key, &c_nonce);
   cipher.apply_keystream(&mut padded);
   nip44_unpad(&padded)
 }

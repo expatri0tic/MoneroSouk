@@ -839,9 +839,9 @@ test("13: live Nostr transport runs 3-party DKG + 2-of-3 signing over WebSocket 
     // may appear in any relay frame or stored event content.
     assert.equal(r2Outputs.length, 3);
     for (const r2Hex of r2Outputs) {
-      assert.equal(r2Hex.length % 264, 0);
-      for (let off = 0; off < r2Hex.length; off += 264) {
-        const packet = r2Hex.slice(off, off + 264);
+      assert.equal(r2Hex.length % 328, 0);
+      for (let off = 0; off < r2Hex.length; off += 328) {
+        const packet = r2Hex.slice(off, off + 328);
         assert.equal(relay.frames.some((f) => f.includes(packet)), false, "plaintext R2 packet leaked");
       }
     }
@@ -852,7 +852,7 @@ test("13: live Nostr transport runs 3-party DKG + 2-of-3 signing over WebSocket 
     }
     assert.equal(relay.frames.some((f) => f.includes("r2Hex") || f.includes("DKG_R2") || f.includes("viewScalarHex")), false);
 
-    // Mandatory R2 split: two 132-byte packets must become two separately
+    // Mandatory R2 split: two 164-byte packets must become two separately
     // encrypted, peer-addressed events; never one concatenated blob.
     const splitEvents = [];
     const splitTransport = { publish: async (ev) => { splitEvents.push(ev); } };
@@ -870,8 +870,8 @@ test("13: live Nostr transport runs 3-party DKG + 2-of-3 signing over WebSocket 
     for (const c of splitParties) {
       c.setPeers(splitParties.map((x) => ({ role: x.roleIndex, roomPubHex: x.roomPubHex })));
     }
-    const p2 = "01000200" + "ab".repeat(128);
-    const p3 = "01000300" + "cd".repeat(128);
+    const p2 = "01000200" + "ab".repeat(160);
+    const p3 = "01000300" + "cd".repeat(160);
     await splitParties[0]._sendDkgR2(p2 + p3);
     assert.equal(splitEvents.length, 2, "one relay event per R2 target");
     for (const ev of splitEvents) {
@@ -885,7 +885,7 @@ test("13: live Nostr transport runs 3-party DKG + 2-of-3 signing over WebSocket 
       });
       const rumor = JSON.parse(await nip44Decrypt(ev.content, ck));
       assert.equal(rumor.round, "DKG_R2");
-      assert.equal(rumor.payload.r2Hex.length, 264);
+      assert.equal(rumor.payload.r2Hex.length, 328);
       assert.ok(rumor.payload.r2Hex === p2 || rumor.payload.r2Hex === p3);
     }
   } finally {

@@ -189,7 +189,7 @@ fn get_outs_single_shot_fail_closed() {
 
   // Demonstrate the rule: one request, no retry loop on the same node.
   let mut requests = 0usize;
-  let mut aborted = false;
+  let aborted;
   {
     // Simulated fetcher: single attempt. On error it returns Err; there is no
     // `while retries` here by construction.

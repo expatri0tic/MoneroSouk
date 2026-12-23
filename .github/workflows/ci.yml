@@ -14,6 +14,8 @@ jobs:
         with:
           node-version: "22"
       - run: npm run lint
+      - name: Build native monerosouk CLI for interop Test 44
+        run: cargo build --manifest-path rust-cli/Cargo.toml --release --bin monerosouk
       - run: npm test
       - run: npm run build:manifest
       - run: git diff --exit-code SHA256SUMS.json

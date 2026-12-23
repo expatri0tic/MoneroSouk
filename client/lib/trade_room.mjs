@@ -310,12 +310,12 @@ export class TradeRoomCeremony {
     await this._persist(`ROUND_${round}`);
   }
   async _sendDkgR2(r2Hex) {
-    if (typeof r2Hex !== "string" || r2Hex.length === 0 || r2Hex.length % 264 !== 0) {
+    if (typeof r2Hex !== "string" || r2Hex.length === 0 || r2Hex.length % 328 !== 0) {
       throw new Error("DKG_R2_BAD_PACKETS");
     }
     this._put("DKG_R2", this.roleIndex, { r2Hex: "" }, "");
-    for (let off = 0; off < r2Hex.length; off += 264) {
-      const packetHex = r2Hex.slice(off, off + 264);
+    for (let off = 0; off < r2Hex.length; off += 328) {
+      const packetHex = r2Hex.slice(off, off + 328);
       const head = hexToBytes(packetHex.slice(0, 8));
       const from = head[0] | (head[1] << 8);
       const to = head[2] | (head[3] << 8);
@@ -354,7 +354,7 @@ export class TradeRoomCeremony {
         }
         if (rumor.round === "DKG_R2") {
           const r2Hex = String(rumor.payload && rumor.payload.r2Hex || "");
-          if (!/^[0-9a-f]{264}$/i.test(r2Hex)) throw new Error("DKG_R2_BAD_PACKET");
+          if (!/^[0-9a-f]{328}$/i.test(r2Hex)) throw new Error("DKG_R2_BAD_PACKET");
           const head = hexToBytes(r2Hex.slice(0, 8));
           const from = head[0] | (head[1] << 8);
           const to = head[2] | (head[3] << 8);

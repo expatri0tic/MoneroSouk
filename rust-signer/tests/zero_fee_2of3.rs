@@ -106,3 +106,105 @@ fn probe_path_works() {
   assert_eq!(xmr_counter_wasm_signer::probe_2of3_sign_path(42), 1);
   assert!(xmr_counter_wasm_signer::probe_decoy_batch(9, 12345) > 0);
 }
+
+#[test]
+fn tx_preprocess_refuses_zero_fee_and_wrong_recipient() {
+  use rand_chacha::ChaCha20Rng;
+  use rand_core::{RngCore as _, SeedableRng as _};
+  use xmr_counter_wasm_signer::abi;
+
+  let mut rng = ChaCha20Rng::seed_from_u64(0xF330);
+  let mut rand32 = || { let mut b = [0u8; 32]; rng.fill_bytes(&mut b); b };
+
+  let mut ids = Vec::new();
+  let mut pins = Vec::new();
+  for _ in 0..3 {
+    let id = rand32();
+    pins.extend_from_slice(&abi::dkg_id_pub(&id).unwrap());
+    ids.push(id);
+  }
+  let mut handles = Vec::new();
+  let mut r1_all = Vec::new();
+  for i in 0..3 {
+    let seed = rand32();
+    let out = abi::dkg_r1((i + 1) as u16, 2, 3, &seed, &ids[i]).unwrap();
+    handles.push(u32::from_le_bytes(out[0..4].try_into().unwrap()));
+    r1_all.extend_from_slice(&out[4..]);
+  }
+  let mut r2_all = Vec::new();
+  for i in 0..3 {
+    let seed = rand32();
+    r2_all.extend_from_slice(&abi::dkg_r2(handles[i], &seed, &r1_all, &pins).unwrap());
+  }
+  let fin0 = abi::dkg_finalize(handles[0], &r1_all, &pins, &r2_all).unwrap();
+  let (group_pub, view_scalar, keys0) = (&fin0[0..32], &fin0[32..64], &fin0[64..]);
+  let inputs = abi::test_input(group_pub, 77).unwrap();
+  let ovk = rand32();
+  let pub1 = abi::dkg_id_pub(&ids[1]).unwrap();
+  let pub2 = abi::dkg_id_pub(&ids[2]).unwrap();
+
+  // 1) Legacy tx_preprocess (stagenet zero-fee tx refused when 50 bps, wrong recipient, or wrong digest)
+  let dep_s = String::from_utf8(abi::encode_address(1, group_pub, view_scalar).unwrap()).unwrap();
+  let rec_s = String::from_utf8(abi::encode_address(1, &pub1, view_scalar).unwrap()).unwrap();
+  let fee_s = String::from_utf8(abi::encode_address(1, &pub2, view_scalar).unwrap()).unwrap();
+  let out_s = abi::build_tx(
+    16, 1, &ovk, &inputs, rec_s.as_bytes(), &[], 0, dep_s.as_bytes(), 20_000, 10_000,
+  ).unwrap();
+  let tx_len_s = u32::from_le_bytes(out_s[25..29].try_into().unwrap()) as usize;
+  let txblob_s = &out_s[29..29 + tx_len_s];
+  let digest_s = &out_s[out_s.len() - 32..];
+
+  let s1 = rand32();
+  assert_eq!(
+    abi::tx_preprocess(keys0, txblob_s, &s1, digest_s, rec_s.as_bytes(), fee_s.as_bytes(), dep_s.as_bytes(), 50, 1),
+    Err(abi::E_CRYPTO),
+    "tx_preprocess must refuse zero-fee tx when 50 bps expected"
+  );
+  let s2 = rand32();
+  assert_eq!(
+    abi::tx_preprocess(keys0, txblob_s, &s2, digest_s, dep_s.as_bytes(), &[], dep_s.as_bytes(), 0, 1),
+    Err(abi::E_CRYPTO),
+    "tx_preprocess must refuse recipient mismatch"
+  );
+  let mut bad_digest = digest_s.to_vec();
+  bad_digest[0] ^= 0xff;
+  let s3 = rand32();
+  assert_eq!(
+    abi::tx_preprocess(keys0, txblob_s, &s3, &bad_digest, rec_s.as_bytes(), &[], dep_s.as_bytes(), 0, 1),
+    Err(abi::E_CRYPTO),
+    "tx_preprocess must refuse wrong txLockDigest"
+  );
+
+  // 2) Mainnet ABI v7 build_escrow_tx / tx_preprocess_escrow zero-fee refusal
+  let dep_m = String::from_utf8(abi::encode_address(0, group_pub, view_scalar).unwrap()).unwrap();
+  let rec_m = String::from_utf8(abi::encode_address(0, &pub1, view_scalar).unwrap()).unwrap();
+  let out_m = abi::build_escrow_tx(
+    16, 0, &ovk, &inputs, rec_m.as_bytes(), &[], 0, &[], 0, 0, dep_m.as_bytes(), 20_000, 10_000,
+  ).unwrap();
+  let tx_len_m = u32::from_le_bytes(out_m[33..37].try_into().unwrap()) as usize;
+  let txblob_m = &out_m[37..37 + tx_len_m];
+  let digest_m = &out_m[out_m.len() - 32..];
+
+  let s4 = rand32();
+  assert_eq!(
+    abi::tx_preprocess_escrow(
+      keys0, txblob_m, &s4, digest_m,
+      rec_m.as_bytes(), &[], 0,
+      abi::MAINNET_FEE_ADDRESS.as_bytes(), 50, 100_000_000_000,
+      dep_m.as_bytes(), 1,
+    ),
+    Err(abi::E_CRYPTO),
+    "tx_preprocess_escrow must refuse mainnet zero-fee tx when 50 bps protocol fee expected"
+  );
+  let s5 = rand32();
+  assert_eq!(
+    abi::tx_preprocess_escrow(
+      keys0, txblob_m, &s5, digest_m,
+      dep_m.as_bytes(), &[], 0,
+      &[], 0, 0,
+      dep_m.as_bytes(), 1,
+    ),
+    Err(abi::E_CRYPTO),
+    "tx_preprocess_escrow must refuse mainnet recipient substitution"
+  );
+}

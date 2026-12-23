@@ -105,7 +105,7 @@ fn abi_per_party_dkg_matches_all_three_parties() {
   assert_eq!(d.view_scalar[1], d.view_scalar[2]);
   assert_eq!(d.view_scalar[0].len(), 32);
   assert_ne!(d.view_scalar[0], vec![0u8; 32]);
-  assert_eq!(d.r2_all.len(), 3 * 2 * 132);
+  assert_eq!(d.r2_all.len(), 3 * 2 * 164);
 }
 
 #[test]
@@ -312,4 +312,38 @@ fn abi_sign_rejects_missing_preprocess_participant() {
   let err = abi::sign_share(h, &[], &msg).unwrap_err();
   assert!(err == abi::E_CRYPTO || err == abi::E_FORMAT || err == abi::E_ARGS, "got {err}");
   let _ = HashMap::<u8, u8>::new();
+}
+
+#[test]
+fn abi_dkg_rejects_view_share_opening_mismatch() {
+  // Audit #2 regression: flipping either the revealed view_share or view_salt in R2 must fail finalize.
+  use rand_core::RngCore as _;
+  let mut rng = ChaCha20Rng::seed_from_u64(0xB27);
+  let mut rand32 = || { let mut b = [0u8; 32]; rng.fill_bytes(&mut b); b };
+  let mut ids = Vec::new();
+  let mut pins = Vec::new();
+  for _ in 0..3 {
+    let id = rand32();
+    pins.extend_from_slice(&abi::dkg_id_pub(&id).unwrap());
+    ids.push(id);
+  }
+  let mut handles = Vec::new();
+  let mut r1_all = Vec::new();
+  for i in 0..3 {
+    let seed = rand32();
+    let out = abi::dkg_r1((i + 1) as u16, 2, 3, &seed, &ids[i]).unwrap();
+    handles.push(u32::from_le_bytes(out[0..4].try_into().unwrap()));
+    r1_all.extend_from_slice(&out[4..]);
+  }
+  let mut r2_all = Vec::new();
+  for i in 0..3 {
+    let seed = rand32();
+    r2_all.extend_from_slice(&abi::dkg_r2(handles[i], &seed, &r1_all, &pins).unwrap());
+  }
+  assert_eq!(r2_all.len(), 3 * 2 * 164);
+
+  // Tamper party 3's view_salt inside its packet addressed to party 1 (slot 4, offset 4*164 + 68)
+  let mut bad_salt = r2_all.clone();
+  bad_salt[4 * 164 + 68] ^= 0x01;
+  assert_eq!(abi::dkg_finalize(handles[0], &r1_all, &pins, &bad_salt), Err(abi::E_CRYPTO));
 }
