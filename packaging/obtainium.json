@@ -4,5 +4,5 @@
   "author": "expatri0tic",
   "name": "MoneroSouk",
   "preferredApkIndex": 0,
-  "additionalSettings": "{\"includePrereleases\":true,\"apkFilterRegEx\":\"monerosouk-.*arm64\\\\.apk$\",\"verifyLatestTag\":true,\"about\":\"Non-custodial 2-of-3 FROST + CLSAG Monero P2P marketplace over Nostr and Tor. Verify detached .asc GPG signature (4A72 3993 EA02 5855 E799 A0C1 CF39 A7C1 D2E1 C8EC) per VERIFYING.md.\"}"
+  "additionalSettings": "{\"includePrereleases\":true,\"apkFilterRegEx\":\"^monerosouk-v.*-arm64-v8a\\\\.apk$\",\"verifyLatestTag\":true,\"about\":\"Non-custodial 2-of-3 FROST + CLSAG Monero P2P marketplace over Nostr and Tor. Verify detached .asc GPG signature (4A72 3993 EA02 5855 E799 A0C1 CF39 A7C1 D2E1 C8EC) per VERIFYING.md.\"}"
 }

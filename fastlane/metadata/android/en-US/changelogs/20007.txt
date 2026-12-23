@@ -1,0 +1,5 @@
+v0.2.0-beta.7:
+- First official Android APK release (zero trackers, zero Play Services, local WASM escrow signer)
+- Stronger trade contract checks so nobody can swap the arbiter before you sign
+- Hardened escrow view-key generation against rushing attacks and buyer-only payment deadline checks
+- Improved arbiter directory reliability against bad relay timestamps

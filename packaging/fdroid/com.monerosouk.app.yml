@@ -9,7 +9,7 @@ IssueTracker: https://github.com/expatri0tic/MoneroSouk/issues
 Changelog: https://github.com/expatri0tic/MoneroSouk/releases
 
 AutoName: MoneroSouk
-Summary: Non-custodial 2-of-3 FROST Monero P2P trading over Nostr and Tor
+Summary: Private 2-of-3 Monero P2P trading over Nostr and Tor
 Description: |-
   MoneroSouk is a non-custodial peer-to-peer Monero (XMR) marketplace with
   zero accounts, zero central order-book servers, and 2-of-3 threshold FROST
@@ -17,12 +17,31 @@ Description: |-
 
   Features:
   * 0 XMR locked upfront for Makers across multiple fiat currencies and rails
-  * Dual-deposit 2-of-3 escrow (15-30% collateral or Tier-0 0% first-buy <= 0.15 XMR)
+  * Dual-deposit 2-of-3 escrow (15%-30% refundable collateral or Tier-0 0% first-buy <= 0.15 XMR)
   * E2E encrypted NIP-44 trade chat with EXIF/GPS-stripped <= 48 KB receipts
-  * Tor SOCKS5 and .onion support with user-configurable Nostr relays and Monero nodes
+  * Tor/Orbot proxy and .onion support with user-configurable Nostr relays and Monero nodes
 
 RepoType: git
 Repo: https://github.com/expatri0tic/MoneroSouk.git
-AllowedAPKSigningKeys: ""
+
+Builds:
+  - versionName: 0.2.0-beta.7
+    versionCode: 20007
+    commit: v0.2.0-beta.7
+    subdir: android/app
+    sudo:
+      - apt-get update
+      - apt-get install -y --no-install-recommends curl ca-certificates build-essential pkg-config
+    prebuild:
+      - rm -f ../../client/monero_2of3.wasm
+      - curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
+      - export PATH="$HOME/.cargo/bin:$PATH"
+      - rustup target add wasm32-unknown-unknown
+      - (cd ../../rust-signer && cargo build --release --target wasm32-unknown-unknown --features no-precomputed && cp target/wasm32-unknown-unknown/release/xmr_counter_wasm_signer.wasm ../client/monero_2of3.wasm)
+    gradle:
+      - yes
+
 AutoUpdateMode: Version
 UpdateCheckMode: Tags ^v[0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?$
+CurrentVersion: 0.2.0-beta.7
+CurrentVersionCode: 20007

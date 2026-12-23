@@ -1,4 +1,4 @@
-name: Release & Cross-Platform CLI
+name: Release, CLI & Android APK
 
 on:
   push:
@@ -25,7 +25,7 @@ jobs:
         run: |
           npm run build:plain
           npm run lint
-      - name: Build native CLI & run full 45-test suite
+      - name: Build native CLI & run full test suite
         run: |
           cargo test --manifest-path rust-cli/Cargo.toml --release
           cargo build --manifest-path rust-cli/Cargo.toml --release --bin monerosouk
@@ -54,3 +54,29 @@ jobs:
           targets: ${{ matrix.target }}
       - name: Build release CLI
         run: cargo build --manifest-path rust-cli/Cargo.toml --release --target ${{ matrix.target }} --bin monerosouk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: rust-cli/target/${{ matrix.target }}/release/monerosouk*
+
+  build-android-apk:
+    needs: verify-web-and-wasm
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.10.2"
+      - name: Build unsigned release APK (F-Droid clean, zero Play Services)
+        run: |
+          gradle -p android assembleRelease --no-daemon
+          cp android/app/build/outputs/apk/release/app-release-unsigned.apk monerosouk-arm64-v8a-unsigned.apk
+          sha256sum monerosouk-arm64-v8a-unsigned.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: monerosouk-android-unsigned-apk
+          path: monerosouk-arm64-v8a-unsigned.apk

@@ -1,6 +1,6 @@
 [package]
 name = "monerosouk-cli"
-version = "0.2.0-beta.6"
+version = "0.2.0-beta.7"
 edition = "2021"
 license = "MIT"
 description = "Native Rust CLI/TUI cypherpunk client for MoneroSouk (2-of-3 FROST + CLSAG, Tor SOCKS5, NIP-69/NIP-44)"

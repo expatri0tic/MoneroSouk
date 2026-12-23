@@ -1,8 +1,14 @@
-name: MoneroSouk
-version: 0.2.0-beta.6
-summary: Non-custodial 2-of-3 FROST Monero P2P marketplace over Nostr and Tor
-homepage: https://monerosouk.com
 repository: https://github.com/expatri0tic/MoneroSouk
+match: "^monerosouk-v.*-arm64-v8a\\.apk$"
+name: MoneroSouk
+summary: Private 2-of-3 Monero P2P trading over Nostr and Tor
+description: |
+  MoneroSouk is a non-custodial peer-to-peer Monero (XMR) marketplace with zero accounts,
+  zero central order-book servers, and 2-of-3 threshold FROST + CLSAG escrow running locally
+  in an airgapped WebAssembly worker. Includes dual security deposits (15%-30%), Tier-0 0%
+  first-buy offers up to 0.15 XMR, multi-currency NIP-69 order books with zero upfront maker
+  lock, and private E2E NIP-44 trade chat with EXIF/GPS-stripped receipts.
+homepage: https://monerosouk.com
 license: MIT
 tags:
   - monero
@@ -10,5 +16,6 @@ tags:
   - privacy
   - nostr
   - tor
-artifacts:
-  - dist/monerosouk-v0.2.0-beta.6-arm64.apk
+icon: fastlane/metadata/android/en-US/images/icon.png
+metadata_sources:
+  - github

@@ -19,7 +19,7 @@
 
 <div class="banner">
   <div class="wrap">
-    <strong>MAINNET BETA v0.2.0-beta.6:</strong> unaudited, 1 XMR maximum per trade. Use small amounts at your own risk.
+    <strong>MAINNET BETA v0.2.0-beta.7:</strong> unaudited, 1 XMR maximum per trade. Use small amounts at your own risk.
   </div>
 </div>
 
@@ -78,7 +78,7 @@ gpg --import RELEASE_SIGNING_KEY.asc</code></pre>
   <p>If you install via Obtainium or Zapstore, verify the signing certificate SHA-256 on first install against the value published in the release notes.</p>
 
   <h2>4b. Verify the native Rust CLI binary (monerosouk)</h2>
-  <p>Download <code>monerosouk-v0.2.0-beta.6-&lt;platform&gt;</code>, <code>SHA256SUMS-RELEASE.txt</code>, and <code>SHA256SUMS-RELEASE.txt.asc</code> from GitHub Releases or the <code>.onion</code> mirror:</p>
+  <p>Download <code>monerosouk-v0.2.0-beta.7-&lt;platform&gt;</code>, <code>SHA256SUMS-RELEASE.txt</code>, and <code>SHA256SUMS-RELEASE.txt.asc</code> from GitHub Releases or the <code>.onion</code> mirror:</p>
   <pre><code>gpg --verify SHA256SUMS-RELEASE.txt.asc SHA256SUMS-RELEASE.txt
 sha256sum -c --ignore-missing SHA256SUMS-RELEASE.txt</code></pre>
   <p>Confirm <code>Good signature</code> and exact fingerprint <code>4A72 3993 EA02 5855 E799 A0C1 CF39 A7C1 D2E1 C8EC</code> before executing <code>monerosouk --tor 127.0.0.1:9050 tui</code>. Obtainium (<code>packaging/obtainium.json</code>), Zapstore (<code>zapstore.yaml</code>), and F-Droid (<code>packaging/fdroid/com.monerosouk.app.yml</code>) metadata pin the same repository and signing identity.</p>
@@ -87,7 +87,7 @@ sha256sum -c --ignore-missing SHA256SUMS-RELEASE.txt</code></pre>
   <p>If you clone the repository to audit or rebuild the WASM signer from source:</p>
   <pre><code>git clone https://github.com/expatri0tic/MoneroSouk.git
 cd MoneroSouk
-git tag -v v0.2.0-beta.6</code></pre>
+git tag -v v0.2.0-beta.7</code></pre>
   <p>Confirm <code>Good signature</code> from <code>4A72 3993 EA02 5855 E799 A0C1 CF39 A7C1 D2E1 C8EC</code> before building.</p>
 
   <h2>6. Rebuild the WASM signer locally (optional)</h2>

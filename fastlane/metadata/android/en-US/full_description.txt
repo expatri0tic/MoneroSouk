@@ -1,0 +1,10 @@
+MoneroSouk is a non-custodial peer-to-peer Monero (XMR) marketplace with zero accounts, zero central order-book servers, and 2-of-3 threshold FROST/CLSAG escrow running locally inside an airgapped WebAssembly worker.
+
+Features:
+* Dual-deposit 2-of-3 escrow (15%-30% refundable security deposits) plus Tier-0 first-buy offers (0% buyer deposit up to 0.15 XMR)
+* Zero XMR locked upfront for Makers posting multi-currency, multi-rail offers on the global NIP-69 order book
+* Private end-to-end encrypted NIP-44 trade chat with EXIF/GPS-stripped receipt photos (<= 48 KB)
+* Works with user-selected Nostr relays, Monero RPC nodes, and local Orbot/Tor SOCKS5 proxy
+* Zero trackers, zero analytics, zero Google Play Services
+
+Mainnet Beta notice: Unaudited software capped at 1 XMR per trade.
