@@ -23,3 +23,7 @@
 .qr-box svg { display: block; width: 240px; max-width: 100%; height: auto; }
 .receipt-thumb { max-width: 260px; max-height: 200px; border-radius: 8px; border: 1px solid var(--border); display: block; margin-top: 6px; }
 .hidden { display: none !important; }
+.actions { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; }
+.portal-root .btn-primary, .portal-root .btn-ghost { margin: 0.35rem 0.5rem 0.25rem 0; }
+.portal-root .actions .btn-primary, .portal-root .actions .btn-ghost { margin: 0; }
+.portal-root .fld { margin: 0.4rem 0 0.2rem; }

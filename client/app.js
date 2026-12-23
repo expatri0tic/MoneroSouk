@@ -777,10 +777,17 @@ $("btn-side-sell").onclick = () => {
   $("btn-side-buy").classList.remove("active");
   void recalcQuote();
 };
-$("inp-dest").oninput = async () => {
-  const r = await callWorker("FINGERPRINT_ADDR", { address: $("inp-dest").value.trim() });
-  if (r.ok) $("out-vault").textContent = `${strings.vault_fp || "Airgapped Vault Fingerprint"}: ${r.fingerprint}`;
-};
+async function updateVaultFingerprint() {
+  const addr = $("inp-dest").value.trim();
+  const label = strings.vault_fp || "Airgapped Vault Fingerprint";
+  if (!addr) {
+    $("out-vault").textContent = `${label}: (enter your 4... or 8... address)`;
+    return;
+  }
+  const r = await callWorker("FINGERPRINT_ADDR", { address: addr });
+  if (r.ok) $("out-vault").textContent = `${label}: ${r.fingerprint}`;
+}
+$("inp-dest").oninput = () => { void updateVaultFingerprint(); };
 
 $("btn-start").onclick = async () => {
   try {
@@ -1458,8 +1465,7 @@ async function bootApp() {
   await ensureSignerAbi();
   await loadNostrIdentity();
   void refreshGlobalOrderBook();
-  const fp = await callWorker("FINGERPRINT_ADDR", { address: $("inp-dest").value.trim() });
-  if (fp.ok) $("out-vault").textContent = `${strings.vault_fp || "Airgapped Vault Fingerprint"}: ${fp.fingerprint}`;
+  await updateVaultFingerprint();
   const recoverable = await journal.listActiveTrades();
   if (recoverable.length > 0) {
     activeTrade = recoverable[0].snapshot;
