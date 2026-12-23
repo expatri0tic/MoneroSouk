@@ -3271,3 +3271,129 @@ test("43: beta.6 Chunk 4 standalone /arbiter/ portal, no-JS /plain/ onion direct
     fs.rmSync(tmpSentinelDir, { recursive: true, force: true });
   }
 });
+
+test("44: beta.6 Chunk 5B native Rust monerosouk CLI interoperates live over Nostr with JS WASM (nym parity, NIP-69 book, 3-party DKG & ABI v7 3-out release)", async () => {
+  const { spawn } = await import("node:child_process");
+  const { fetchOffersOnceLowData } = await import("../client/lib/nostr_client.mjs");
+  const cliBin = [
+    process.env.MONEROSOUK_CLI_BIN,
+    path.join(ROOT, "rust-cli", "target", "release", "monerosouk"),
+    "/home/hermes/Projects/monerosouk-cli-target/release/monerosouk"
+  ].find((cand) => cand && fs.existsSync(cand));
+  if (!fs.existsSync(cliBin)) {
+    throw new Error(`CLI_BINARY_MISSING:${cliBin} (build rust-cli --release or set MONEROSOUK_CLI_BIN)`);
+  }
+  const runCliAsync = (argv) => new Promise((resolve, reject) => {
+    const proc = spawn(cliBin, argv, { stdio: ["ignore", "pipe", "pipe"] });
+    let out = "", err = "";
+    proc.stdout.on("data", (d) => { out += String(d); });
+    proc.stderr.on("data", (d) => { err += String(d); });
+    proc.on("close", (code) => code === 0 ? resolve(JSON.parse(out)) : reject(new Error(`CLI_EXIT_${code}:${err}`)));
+  });
+
+  const wasmBytes = fs.readFileSync(path.join(ROOT, "client", "monero_2of3.wasm"));
+  const fx = JSON.parse(fs.readFileSync(path.join(ROOT, "tests", "fixtures", "live_deposit_fixture.json"), "utf8"));
+  const { instance } = await WebAssembly.instantiate(wasmBytes, {});
+  const abi = createSignerAbi(instance.exports);
+  const signer = async (op, payload) => abi.call(op, payload);
+
+  // 1) Exact JS <-> Rust deterministic Anon Nym parity
+  const seedHex = "a1".repeat(32);
+  const jsSk = await deriveNostrSecretHex(seedHex);
+  const jsPub = (await signer("SECP_XONLY_PUB", { skHex: jsSk })).pubHex;
+  const cliNym = await runCliAsync(["nym", "--seed", seedHex, "--json"]);
+  assert.equal(cliNym.pubkey, jsPub);
+  assert.equal(cliNym.nym, formatAnonNym(jsPub).display);
+
+  // 2) Live relay stub: Rust CLI posts NIP-69 order -> JS & Rust both verify it
+  const relay = await startNostrRelayStub();
+  try {
+    const posted = await runCliAsync([
+      "post", "--seed", seedHex, "--order", "CLI-INTEROP-44", "--side", "sell",
+      "--currency", "THB", "--rails", "PromptPay,Wise", "--min", "500", "--max", "9000",
+      "--deposit", "2000", "--tier0", "--relay", relay.url
+    ]);
+    assert.equal(posted.relaysSent, 1);
+
+    const cliBook = await runCliAsync(["book", "--currency", "THB", "--relay", relay.url, "--json"]);
+    assert.equal(cliBook.length, 1);
+    assert.equal(cliBook[0].offer_id, "CLI-INTEROP-44");
+
+    const jsEvents = await fetchOffersOnceLowData({
+      relays: [relay.url],
+      filter: buildGlobalOrderBookFilter({ currency: "THB", limit: 10 }),
+      verifyEvent: (ev) => verifyNostrEvent(ev, signer)
+    });
+    const jsBook = await mergeVerifiedOfferBook(jsEvents, { verifyEvent: (ev) => verifyNostrEvent(ev, signer) });
+    assert.equal(jsBook.length, 1);
+    assert.equal(jsBook[0].makerNym, cliNym.nym);
+
+    // 3) Live 3-party FROST DKG: Role 1 = Native Rust CLI, Role 2 & 3 = JS WASM
+    const r1Seed = "81".repeat(32);
+    const r2Seed = "82".repeat(32);
+    const r3Seed = "83".repeat(32);
+    const pubOf = async (sk) => (await signer("SECP_XONLY_PUB", { skHex: sk })).pubHex;
+    const peers = [
+      { role: 1, roomPubHex: await pubOf(r1Seed) },
+      { role: 2, roomPubHex: await pubOf(r2Seed) },
+      { role: 3, roomPubHex: await pubOf(r3Seed) }
+    ];
+    const peersArg = peers.map((p) => `${p.role}:${p.roomPubHex}`).join(",");
+    const contractDigest = "99".repeat(32);
+
+    const t2 = new NostrRelayClient({ relays: [relay.url], reconnectBaseMs: 25, reconnectMaxMs: 150 });
+    const t3 = new NostrRelayClient({ relays: [relay.url], reconnectBaseMs: 25, reconnectMaxMs: 150 });
+    const c2 = new TradeRoomCeremony({ tradeId: "TRD-CLI-44", role: 2, signer, transport: t2, contractDigestHex: contractDigest });
+    const c3 = new TradeRoomCeremony({ tradeId: "TRD-CLI-44", role: 3, signer, transport: t3, contractDigestHex: contractDigest });
+    c2.roomSeedHex = r2Seed; c2.setPeers(peers);
+    c3.roomSeedHex = r3Seed; c3.setPeers(peers);
+
+    const [cliDkg] = await Promise.all([
+      runCliAsync(["dkg", "--trade", "TRD-CLI-44", "--role", "1", "--room-seed", r1Seed, "--peers", peersArg, "--contract-digest", contractDigest, "--relay", relay.url]),
+      c2.runDkg(),
+      c3.runDkg()
+    ]);
+    assert.equal(cliDkg.group_pub_hex, c2.groupPubHex);
+    assert.equal(cliDkg.deposit_address, c2.depositAddress);
+    assert.equal(cliDkg.deposit_address, c3.depositAddress);
+
+    // 4) Live cross-client ABI v7 3-output escrow release [Role 1 Rust CLI + Role 2 JS WASM] (Role 3 offline)
+    c3.detach();
+    c2.keysHex = fx.keys[1];
+    c2.groupPubHex = fx.groupPubHex;
+    c2.viewScalarHex = fx.viewScalarHex;
+    c2.depositAddress = fx.depositAddress;
+    c2.depositReady = true;
+    const T = combineLiveInputsHex([fx.inputsHex]).totalAtomic;
+    const P = ((T * 2n) / 3n / 10000n) * 10000n;
+    const Ds = (P * 2500n) / 10000n;
+    const ovkHex = "ef".repeat(32);
+
+    const [cliTx, jsTx] = await Promise.all([
+      runCliAsync([
+        "escrow-sign", "--trade", "TRD-CLI-44", "--role", "1", "--coalition", "1,2",
+        "--room-seed", r1Seed, "--peers", peersArg, "--keys", fx.keys[0],
+        "--deposit-addr", fx.depositAddress, "--primary", MAINNET_RECIPIENT,
+        "--secondary", fx.depositAddress, "--secondary-amt", Ds.toString(),
+        "--fee-addr", PROTOCOL_FEE_ADDRESS, "--fee-bps", "50", "--fee-base", P.toString(),
+        "--inputs", fx.inputsHex, "--ovk", ovkHex, "--relay", relay.url
+      ]),
+      c2.runEscrowTxCeremony({
+        coalition: [1, 2],
+        primaryRecipient: MAINNET_RECIPIENT,
+        secondaryRecipient: fx.depositAddress,
+        secondaryAmount: Ds.toString(),
+        feeAddress: PROTOCOL_FEE_ADDRESS,
+        feeBps: 50,
+        feeBaseAmount: P.toString(),
+        inputsHex: fx.inputsHex,
+        ovkHex
+      })
+    ]);
+    assert.equal(cliTx.txid_hex, jsTx.txidHex, "Rust CLI & JS WASM must produce identical signed CLSAG txid");
+    assert.equal(cliTx.tx_hex, jsTx.txHex);
+    c2.detach(); t2.close(); t3.close();
+  } finally {
+    await relay.close();
+  }
+});

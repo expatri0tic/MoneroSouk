@@ -1,3 +1,4 @@
+pub mod ceremony;
 pub mod nostr;
 pub mod nym;
 pub mod relay;
