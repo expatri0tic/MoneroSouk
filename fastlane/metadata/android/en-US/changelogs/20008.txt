@@ -1,0 +1,5 @@
+v0.2.0-beta.8:
+- Fix Android 15-17 edge-to-edge status/gesture bar insets and mobile text wrapping
+- Drop AppCompat/Kotlin bloat (INTERNET is now the sole APK permission)
+- Wire in-app Orbot SOCKS5 proxy toggle and native SAF encrypted backup save dialog
+- Route default Slot #3 sentinel to dedicated 24/7 key while keeping owner vouch key airgapped

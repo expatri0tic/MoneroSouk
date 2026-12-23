@@ -25,23 +25,23 @@ RepoType: git
 Repo: https://github.com/expatri0tic/MoneroSouk.git
 
 Builds:
-  - versionName: 0.2.0-beta.7
-    versionCode: 20007
-    commit: v0.2.0-beta.7
+  - versionName: 0.2.0-beta.8
+    versionCode: 20008
+    commit: v0.2.0-beta.8
     subdir: android/app
     sudo:
       - apt-get update
-      - apt-get install -y --no-install-recommends curl ca-certificates build-essential pkg-config
+      - apt-get install -y --no-install-recommends rustup build-essential pkg-config
     prebuild:
       - rm -f ../../client/monero_2of3.wasm
-      - curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
-      - export PATH="$HOME/.cargo/bin:$PATH"
+      - rustup default 1.85.0
       - rustup target add wasm32-unknown-unknown
-      - (cd ../../rust-signer && cargo build --release --target wasm32-unknown-unknown --features no-precomputed && cp target/wasm32-unknown-unknown/release/xmr_counter_wasm_signer.wasm ../client/monero_2of3.wasm)
+      - (cd ../../rust-signer && RUSTFLAGS="--remap-path-prefix=$HOME=/src --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo" cargo build --release --target wasm32-unknown-unknown --features no-precomputed && cp target/wasm32-unknown-unknown/release/xmr_counter_wasm_signer.wasm ../client/monero_2of3.wasm)
     gradle:
       - yes
 
+AllowedAPKSigningKeys: 2f416fd059f8bc1a3ce42e84a05b4db0057fba6882db39335b09ae9a3468b458
 AutoUpdateMode: Version
 UpdateCheckMode: Tags ^v[0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?$
-CurrentVersion: 0.2.0-beta.7
-CurrentVersionCode: 20007
+CurrentVersion: 0.2.0-beta.8
+CurrentVersionCode: 20008

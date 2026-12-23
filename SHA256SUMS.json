@@ -3,7 +3,7 @@
   "version": "2.0.0",
   "files": {
     "_headers": "f7b31a2c566e0737b0642791fa7dec6675f9127d10ceed716a7f55e7075b2872",
-    "app.js": "5dfd12c6c06aa62a41ac0f2b6d379b6ca3a126cc302a0acc198d4660b7379a6f",
+    "app.js": "e71cd710ccfee519a94fc30332ba025a9a4c3c72b29fb7de6c853fa05c38aeb4",
     "data/rails.json": "85dc4f6966bd1eeaa0f9d8c9268a0e2d19092faed425385d31f75b811effac9f",
     "i18n/ar.json": "51d455467b687754904c93ffbc04b37a849dc1ae13f54384be258525dea92130",
     "i18n/bn.json": "e167e5b31da174d4359d6f42d35453bf82ffbd4ca15b16fa4dc165ff2e37db7b",
@@ -60,8 +60,8 @@
     "lib/watermark.mjs": "e978dd7835934c59ef9dede6932eab1e9a44080980e1209c9f415a3cb22de896",
     "manifest.webmanifest": "4e3bccc269a79fd2fe1693f28a3bdce35ebceda3ae1eea5f28bfe2a5e9053a48",
     "monero_2of3.wasm": "a7c1c167502b03223f138fbbee160128aa6f004857811f59db742eed6c1a5612",
-    "styles.css": "77654cce8e43e1990a799d8e4dcecb3a2682961b7a361e5edf2173df519eb83a",
-    "sw.js": "5db6935b2a7dc70fccd3fbdcd44628181fef426b966aa94aa7078006c411c894",
+    "styles.css": "ca9ae270f48fc4afe89c758b87db045807c712a6121a550e8dcae38040a5b80d",
+    "sw.js": "4ce08a3b1894bcf58be72243207daacd70325254e6792a607cd8a70233be69f5",
     "vault-worker.js": "290b399dfa9a85daaf3993b12ec742a4382330c7c00c4cc50753ab2a067c2886"
   }
 }

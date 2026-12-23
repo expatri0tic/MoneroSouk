@@ -1,5 +1,6 @@
 repository: https://github.com/expatri0tic/MoneroSouk
 match: "^monerosouk-v.*-arm64-v8a\\.apk$"
+prerelease_channel: main
 name: MoneroSouk
 summary: Private 2-of-3 Monero P2P trading over Nostr and Tor
 description: |

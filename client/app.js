@@ -75,6 +75,22 @@ let gateDismissed = false;
 let priceOracle = null;
 let recalcSeq = 0;
 const isOnionHost = location.hostname.endsWith(".onion");
+const isAndroidApk = location.hostname === "appassets.androidplatform.net" || typeof globalThis.MoneroSoukAndroid === "object";
+function saveJsonDownload(filename, text) {
+  if (typeof globalThis.MoneroSoukAndroid?.saveBackupFile === "function") {
+    globalThis.MoneroSoukAndroid.saveBackupFile(filename, text);
+    return;
+  }
+  const blob = new Blob([text], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 const BLOCKED_DONATION_ADDRESS = "44AFFq5kSiGBoZ4NMDwYtN18obc8AemS33DBLWs3H7otXft3XjrpDtQGv7SqSsaBYBb98uNbr2VBBEt7f2wfn3RVGQBEP3A";
 const PINNED_ARBITER = Object.freeze({
   id: "expatri0tic",
@@ -758,7 +774,12 @@ $("mk-currency").onchange = syncMakeCurrency;
 $("inp-custom-cur").oninput = () => { void recalcQuote(); };
 $("inp-custom-rate").oninput = () => { void recalcQuote(); };
 $("inp-amount").oninput = () => { void recalcQuote(); };
-$("adv-net").onchange = refreshNudgeBanner;
+$("adv-net").onchange = () => {
+  if (typeof globalThis.MoneroSoukAndroid?.setTorProxy === "function") {
+    globalThis.MoneroSoukAndroid.setTorProxy($("adv-net").value === "tor_vpn" ? "socks5://127.0.0.1:9050" : "");
+  }
+  refreshNudgeBanner();
+};
 
 $("desk-max-xmr").oninput = () => { saveDeskState(); renderMakerDeskRows(); };
 $("desk-deposit-bps").onchange = () => { saveDeskState(); renderMakerDeskRows(); };
@@ -1347,16 +1368,9 @@ $("btn-export-nym").onclick = async () => {
     const box = await encryptNymBackup({ seedHex: res.seedHex, pubHex: nostrIdentityPubHex || "", passphrase });
     lsSet("xmr_seed_backed_up", "1");
     const nymSlug = formatAnonNym(nostrIdentityPubHex || "").handle;
-    const blob = new Blob([JSON.stringify(box, null, 2) + "\n"], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `monerosouk-${nymSlug}.nym.json`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-    $("out-nym-backup").textContent = `Exported ${a.download}`;
+    const fileName = `monerosouk-${nymSlug}.nym.json`;
+    saveJsonDownload(fileName, JSON.stringify(box, null, 2) + "\n");
+    $("out-nym-backup").textContent = `Exported ${fileName}`;
   } catch (err) {
     $("out-nym-backup").textContent = `Export failed: ${String(err && err.message ? err.message : err)}`;
   }
@@ -1442,16 +1456,9 @@ $("btn-export-room-backup").onclick = async () => {
       trade: activeTrade,
       checkpoint
     }, passphrase);
-    const blob = new Blob([JSON.stringify(box)], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = `monerosouk-trade-${activeTrade.tradeId}.backup.json`;
-    document.body.appendChild(anchor);
-    anchor.click();
-    anchor.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-    $("out-room-backup").textContent = `Encrypted backup exported: ${anchor.download}`;
+    const fileName = `monerosouk-trade-${activeTrade.tradeId}.backup.json`;
+    saveJsonDownload(fileName, JSON.stringify(box));
+    $("out-room-backup").textContent = `Encrypted backup exported: ${fileName}`;
   } catch (err) {
     $("out-room-backup").textContent = `Backup failed: ${String(err && err.message ? err.message : err)}`;
   }
@@ -1484,7 +1491,7 @@ function enterApp() {
 $("btn-warn-continue").onclick = enterApp;
 
 (async () => {
-  if (isOnionHost) {
+  if (isOnionHost || isAndroidApk) {
     $("view-warn").classList.add("hidden");
     $("app-shell").classList.remove("hidden");
   }
@@ -1493,11 +1500,14 @@ $("btn-warn-continue").onclick = enterApp;
   $("adv-node-b").value = nodeSets.broadcast.map((n) => n.url).join(", ");
   $("adv-relays").value = relayDefaultsForHost(location.hostname).join("\n");
   $("adv-net").value = isOnionHost ? "tor_vpn" : "clearnet";
+  if (isAndroidApk && typeof globalThis.MoneroSoukAndroid?.getTorProxy === "function") {
+    if (globalThis.MoneroSoukAndroid.getTorProxy()) $("adv-net").value = "tor_vpn";
+  }
   const railsRes = await fetch("./data/rails.json");
   catalog = await railsRes.json();
   await loadLocale("en");
   populateCurrencies();
-  if (isOnionHost) {
+  if (isOnionHost || isAndroidApk) {
     enterApp();
     return;
   }

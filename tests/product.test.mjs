@@ -1817,12 +1817,12 @@ test("27: release pages and docs carry Mainnet Beta, onion-location and zero das
   assert.equal(index.includes("Test network only"), false);
   for (const doc of ["README.md", "VERIFYING.md", "site/verify.html"]) {
     const text = fs.readFileSync(path.join(ROOT, doc), "utf8");
-    assert.ok(/v0\.2\.0-beta\.7/.test(text), `${doc} release tag`);
+    assert.ok(/v0\.2\.0-beta\.8/.test(text), `${doc} release tag`);
     assert.ok(text.includes("1 XMR"), `${doc} 1 XMR cap`);
     assert.ok(text.includes("4A72 3993 EA02 5855 E799 A0C1 CF39 A7C1 D2E1 C8EC") || text.includes("4A723993EA025855E799A0C1CF39A7C1D2E1C8EC"), `${doc} fingerprint`);
   }
-  assert.ok(fs.readFileSync(path.join(ROOT, "README.md"), "utf8").includes("v0.2.0-beta.7"));
-  assert.ok(fs.readFileSync(path.join(ROOT, "SECURITY.md"), "utf8").includes("v0.2.0-beta.7"));
+  assert.ok(fs.readFileSync(path.join(ROOT, "README.md"), "utf8").includes("v0.2.0-beta.8"));
+  assert.ok(fs.readFileSync(path.join(ROOT, "SECURITY.md"), "utf8").includes("v0.2.0-beta.8"));
 });
 
 test("28: clearnet single-primary broadcast happy path and failover without get_outs retry", async () => {
@@ -3406,7 +3406,7 @@ test("44: beta.6 Chunk 5B native Rust monerosouk CLI interoperates live over Nos
 test("45: beta.6 Chunk 5C release staging, distribution manifests (GitHub, Obtainium, F-Droid, Zapstore, systemd) & v0.2.0-beta.6 verification docs", async () => {
   const os = await import("node:os");
   const { packageRelease, RELEASE_VERSION, SIGNING_FINGERPRINT } = await import("../scripts/package_release.mjs");
-  assert.equal(RELEASE_VERSION, "0.2.0-beta.7");
+  assert.equal(RELEASE_VERSION, "0.2.0-beta.8");
   assert.equal(SIGNING_FINGERPRINT, "4A723993EA025855E799A0C1CF39A7C1D2E1C8EC");
 
   const zap = fs.readFileSync(path.join(ROOT, "zapstore.yaml"), "utf8");
@@ -3433,7 +3433,7 @@ test("45: beta.6 Chunk 5C release staging, distribution manifests (GitHub, Obtai
 
   for (const rel of ["VERIFYING.md", "site/verify.html", "README.md"]) {
     const doc = fs.readFileSync(path.join(ROOT, rel), "utf8");
-    assert.ok(doc.includes("v0.2.0-beta.7"), `${rel} v0.2.0-beta.6`);
+    assert.ok(doc.includes("v0.2.0-beta.8"), `${rel} v0.2.0-beta.6`);
     assert.equal(doc.includes("/app/#arbiter"), false, `${rel} no stale /app/#arbiter`);
   }
 
@@ -3600,8 +3600,8 @@ test("46: beta.7 Audit Round-2 closes (#1 CRIT arbiter swap/self-deal, #3 kind-3
 test("47: beta.7 Android APK Gradle project, Fastlane metadata, Zapstore v2 & F-Droid source-build recipe", () => {
   const gradle = fs.readFileSync(path.join(ROOT, "android/app/build.gradle"), "utf8");
   assert.ok(gradle.includes('applicationId "com.monerosouk.app"'));
-  assert.ok(gradle.includes('versionCode 20007'));
-  assert.ok(gradle.includes('versionName "0.2.0-beta.7"'));
+  assert.ok(gradle.includes('versionCode 20008'));
+  assert.ok(gradle.includes('versionName "0.2.0-beta.8"'));
   assert.ok(gradle.includes("includeInApk = false"), "F-Droid dependency metadata block stripped");
   assert.equal(gradle.includes("play-services"), false, "zero Google Play Services");
   assert.equal(gradle.includes("firebase"), false, "zero Firebase trackers");
@@ -3622,7 +3622,7 @@ test("47: beta.7 Android APK Gradle project, Fastlane metadata, Zapstore v2 & F-
 
   const icon = fs.readFileSync(path.join(ROOT, "fastlane/metadata/android/en-US/images/icon.png"));
   assert.equal(icon.subarray(0, 8).toString("hex"), "89504e470d0a1a0a", "valid PNG header");
-  assert.ok(fs.existsSync(path.join(ROOT, "fastlane/metadata/android/en-US/changelogs/20007.txt")));
+  assert.ok(fs.existsSync(path.join(ROOT, "fastlane/metadata/android/en-US/changelogs/20008.txt")));
 
   const zap = fs.readFileSync(path.join(ROOT, "zapstore.yaml"), "utf8");
   assert.ok(zap.includes("repository: https://github.com/expatri0tic/MoneroSouk"));
@@ -3630,8 +3630,14 @@ test("47: beta.7 Android APK Gradle project, Fastlane metadata, Zapstore v2 & F-
   assert.equal(zap.includes("\nartifacts:"), false, "zsp v2 rejects legacy artifacts key");
 
   const fdroid = fs.readFileSync(path.join(ROOT, "packaging/fdroid/com.monerosouk.app.yml"), "utf8");
-  assert.ok(fdroid.includes("versionCode: 20007"));
+  assert.ok(fdroid.includes("versionCode: 20008"));
   assert.ok(fdroid.includes("wasm32-unknown-unknown"), "F-Droid recipe rebuilds WASM from source");
+  assert.equal(fdroid.includes("sh.rustup.rs"), false, "F-Droid recipe uses apt rustup, not curl|sh");
+  assert.equal(gradle.includes("appcompat"), false, "AppCompat bloat removed");
+  assert.equal(gradle.includes("kotlin-bom"), false, "Kotlin BOM bloat removed");
+  assert.equal(manifest.includes("ACCESS_NETWORK_STATE"), false, "INTERNET is sole permission");
+  assert.equal(fs.readFileSync(path.join(ROOT, "README.md"), "utf8").toLowerCase().includes("apk planned"), false);
+  assert.equal(fs.readFileSync(path.join(ROOT, "VERIFYING.md"), "utf8").includes("no APK has been published yet"), false);
 });
 
 test("48: owner key (cakdee) stays separated from online Slot #3 sentinel pubkey", async () => {

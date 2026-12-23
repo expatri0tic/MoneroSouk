@@ -1,6 +1,6 @@
 # Verifying MoneroSouk Releases
 
-Mainnet Beta release `v0.2.0-beta.7` is unaudited and caps each trade at 1 XMR. Use small amounts at your own risk.
+Mainnet Beta release `v0.2.0-beta.8` is unaudited and caps each trade at 1 XMR. Use small amounts at your own risk.
 
 Never run a downloaded wallet or escrow client on trust alone. A compromised web host, CDN, or mirror can swap JavaScript, WebAssembly (`monero_2of3.wasm`), or APK binaries silently.
 
@@ -53,10 +53,10 @@ A clearnet website cannot securely verify itself with same-host Subresource Inte
 
 ## 4. Verify the Android APK (GitHub Releases, Obtainium, Zapstore, or Tor mirror)
 
-Status: no APK has been published yet. When signed APKs ship, download the APK and the detached signature (`.asc`) from GitHub Releases or the `.onion` mirror:
+Download `monerosouk-v0.2.0-beta.8-arm64-v8a.apk` and its detached signature (`.asc`) from GitHub Releases or the `.onion` mirror:
 
 ```
-gpg --verify MoneroSouk-vX.Y.Z.apk.asc MoneroSouk-vX.Y.Z.apk
+gpg --verify monerosouk-v0.2.0-beta.8-arm64-v8a.apk.asc monerosouk-v0.2.0-beta.8-arm64-v8a.apk
 ```
 
 A valid check must output:
@@ -66,11 +66,11 @@ A valid check must output:
 
 `gpg` may print a warning that "This key is not certified with a trusted signature" unless you have locally signed or set trust on the key. That warning is normal. What matters is `Good signature` AND an exact match on all 40 characters of the fingerprint.
 
-If you install via Obtainium or Zapstore, verify the signing certificate SHA-256 on first install against the value published in the release notes.
+If you install via Obtainium or Zapstore, verify the signing certificate SHA-256 on first install against `2f416fd059f8bc1a3ce42e84a05b4db0057fba6882db39335b09ae9a3468b458`.
 
 ## 4b. Verify the Native Rust CLI Binary (`monerosouk`)
 
-Download `monerosouk-v0.2.0-beta.7-<platform>`, `SHA256SUMS-RELEASE.txt`, and `SHA256SUMS-RELEASE.txt.asc` from GitHub Releases or the `.onion` mirror:
+Download `monerosouk-v0.2.0-beta.8-<platform>`, `SHA256SUMS-RELEASE.txt`, and `SHA256SUMS-RELEASE.txt.asc` from GitHub Releases or the `.onion` mirror:
 
     gpg --verify SHA256SUMS-RELEASE.txt.asc SHA256SUMS-RELEASE.txt
     sha256sum -c --ignore-missing SHA256SUMS-RELEASE.txt
@@ -84,7 +84,7 @@ If you clone the repository to audit or rebuild the WASM signer from source:
 ```
 git clone https://github.com/expatri0tic/MoneroSouk.git
 cd MoneroSouk
-git tag -v v0.2.0-beta.7
+git tag -v v0.2.0-beta.8
 ```
 
 Confirm `Good signature` from `4A72 3993 EA02 5855 E799 A0C1 CF39 A7C1 D2E1 C8EC` before building.

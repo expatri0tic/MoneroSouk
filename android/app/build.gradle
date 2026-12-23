@@ -10,8 +10,8 @@ android {
         applicationId "com.monerosouk.app"
         minSdk 26
         targetSdk 35
-        versionCode 20007
-        versionName "0.2.0-beta.7"
+        versionCode 20008
+        versionName "0.2.0-beta.8"
     }
 
     buildTypes {
@@ -46,6 +46,11 @@ android {
     }
 }
 
+tasks.withType(AbstractArchiveTask).configureEach {
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+}
+
 tasks.register('syncWebAssets', Sync) {
     from(rootProject.file('../client')) {
         exclude '_headers'
@@ -54,13 +59,18 @@ tasks.register('syncWebAssets', Sync) {
     into layout.projectDirectory.dir('src/main/assets/www')
 }
 
+tasks.register('syncSiteIcons', Sync) {
+    from(rootProject.file('../site/assets')) {
+        include 'favicon.png'
+        include 'emblem-192.png'
+    }
+    into layout.projectDirectory.dir('src/main/assets/assets')
+}
+
 tasks.named('preBuild').configure {
-    dependsOn 'syncWebAssets'
+    dependsOn 'syncWebAssets', 'syncSiteIcons'
 }
 
 dependencies {
-    implementation platform('org.jetbrains.kotlin:kotlin-bom:1.8.22')
-    implementation 'androidx.activity:activity:1.9.3'
-    implementation 'androidx.appcompat:appcompat:1.7.0'
     implementation 'androidx.webkit:webkit:1.12.1'
 }
