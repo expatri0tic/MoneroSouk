@@ -52,12 +52,15 @@ export function selectSpotPrice(responses = [], { referencePrice = null } = {}) 
   }
 
   const sorted = [...valid].sort((a, b) => a.price - b.price);
+  const relSpread = (arr) => (arr.length < 2 ? Infinity : (arr[arr.length - 1].price - arr[0].price) / arr[0].price);
   let best = [];
   for (let i = 0; i < sorted.length; i++) {
     let j = i;
     while (j + 1 < sorted.length && sorted[j + 1].price <= sorted[i].price * band) j++;
     const cluster = sorted.slice(i, j + 1);
-    if (cluster.length > best.length) best = cluster;
+    if (cluster.length > best.length || (cluster.length === best.length && cluster.length >= 2 && relSpread(cluster) < relSpread(best))) {
+      best = cluster;
+    }
   }
   if (best.length < 2) {
     return { ok: false, reason: "PRICE_DISAGREEMENT", responses: valid };
@@ -73,10 +76,18 @@ export function selectSpotPrice(responses = [], { referencePrice = null } = {}) 
   };
 }
 
-async function fetchJson(fetchImpl, url) {
-  const res = await fetchImpl(url, { cache: "no-store" });
-  if (res && res.ok === false) throw new Error(`HTTP_${res.status || "ERR"}`);
-  return res.json();
+async function fetchJson(fetchImpl, url, timeoutMs = 8000) {
+  const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+  const timer = ctrl ? setTimeout(() => ctrl.abort(new Error("FETCH_TIMEOUT")), timeoutMs) : null;
+  if (timer && typeof timer.unref === "function") timer.unref();
+  try {
+    const opts = ctrl ? { cache: "no-store", signal: ctrl.signal } : { cache: "no-store" };
+    const res = await fetchImpl(url, opts);
+    if (res && res.ok === false) throw new Error(`HTTP_${res.status || "ERR"}`);
+    return await res.json();
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 export async function fetchPriceFeeds(fetchImpl = globalThis.fetch) {

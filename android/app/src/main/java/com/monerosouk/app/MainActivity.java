@@ -290,8 +290,21 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public boolean setTorProxy(String proxyUri) {
             String clean = proxyUri == null ? "" : proxyUri.trim();
-            if (!clean.isEmpty() && !clean.startsWith("socks5://") && !clean.startsWith("http://")) {
-                return false;
+            if (!clean.isEmpty()) {
+                if (!clean.startsWith("socks5://") && !clean.startsWith("http://")) {
+                    return false;
+                }
+                Uri parsed = Uri.parse(clean);
+                String host = parsed.getHost() == null ? "" : parsed.getHost().toLowerCase(Locale.US);
+                int port = parsed.getPort();
+                boolean isLoopback = "127.0.0.1".equals(host) || "localhost".equals(host) || "[::1]".equals(host) || "::1".equals(host);
+                if (!isLoopback || port < 1 || port > 65535) {
+                    return false;
+                }
+                if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
+                    getSharedPreferences(PREFS, MODE_PRIVATE).edit().remove(KEY_TOR_PROXY).apply();
+                    return false;
+                }
             }
             getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(KEY_TOR_PROXY, clean).apply();
             runOnUiThread(MainActivity.this::applySavedProxy);
@@ -300,6 +313,9 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public String getTorProxy() {
+            if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
+                return "";
+            }
             return getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_TOR_PROXY, "");
         }
 

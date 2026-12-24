@@ -1,3 +1,4 @@
+import { verifyNostrEvent } from "./nostr_transport.mjs";
 // Self-custody arbiter auth: NIP-07, NIP-46, encrypted keyfile. No DB, no passwords server.
 import { signNostrEvent, NostrRelayClient } from "./nostr_transport.mjs";
 import { conversationKeyFromSigner, encrypt as nip44Encrypt, decrypt as nip44Decrypt } from "./nip44.mjs";
@@ -117,8 +118,16 @@ function assertKeyfileShape(k) {
   if (k.format !== KEYFILE_FORMAT || k.version !== 1) throw new Error("UNSUPPORTED_KEYFILE");
   if (k.kdf !== "PBKDF2-SHA256" || k.cipher !== "AES-256-GCM") throw new Error("UNSUPPORTED_KEYFILE");
   if (!/^[0-9a-f]{64}$/i.test(String(k.pubkey || ""))) throw new Error("BAD_KEYFILE_PUBKEY");
-  if (!Number.isInteger(k.iterations) || k.iterations < 10000) throw new Error("BAD_KEYFILE_ITERATIONS");
-  if (!/^[0-9a-f]+$/i.test(String(k.salt || "")) || !/^[0-9a-f]+$/i.test(String(k.iv || "")) || !/^[0-9a-f]+$/i.test(String(k.ciphertext || ""))) {
+  if (!Number.isInteger(k.iterations) || k.iterations < 10000 || k.iterations > 1000000) {
+    throw new Error("BAD_KEYFILE_ITERATIONS");
+  }
+  const saltStr = String(k.salt || "");
+  const ivStr = String(k.iv || "");
+  const ctStr = String(k.ciphertext || "");
+  if (
+    saltStr.length > 128 || ivStr.length > 64 || ctStr.length > 512 ||
+    !/^[0-9a-f]+$/i.test(saltStr) || !/^[0-9a-f]+$/i.test(ivStr) || !/^[0-9a-f]+$/i.test(ctStr)
+  ) {
     throw new Error("BAD_KEYFILE_CIPHERTEXT");
   }
 }
@@ -338,7 +347,7 @@ export class Nip46Session {
     this.unsubscribe = this.relayClient.subscribe(
       this.clientPubHex,
       (ev) => { void this._onEvent(ev); },
-      { filter: { kinds: [24133], "#p": [this.clientPubHex], since, limit: 20 }, subId: `nip46-${this.clientPubHex.slice(0, 10)}` }
+      { filter: { kinds: [24133], "#p": [this.clientPubHex], since, limit: 20 }, subId: `nip46-${this.clientPubHex.slice(0, 10)}`, verifyEvent: (ev) => verifyNostrEvent(ev, this.signer) }
     );
   }
 
@@ -365,7 +374,7 @@ export class Nip46Session {
   }
 
   async _onEvent(ev) {
-    if (!ev || ev.kind !== 24133 || typeof ev.content !== "string") return;
+    if (!ev || ev.kind !== 24133 || typeof ev.content !== "string" || ev.content.length > 65536) return;
     if (this.remotePubkey && String(ev.pubkey).toLowerCase() !== this.remotePubkey) return;
     const candidate = String(ev.pubkey || "").toLowerCase();
     if (!/^[0-9a-f]{64}$/.test(candidate)) return;
@@ -537,13 +546,18 @@ export function saveNip46Session(session) {
     userPubkey: String(session.userPubkey).toLowerCase(),
     relays: Array.isArray(session.relays) ? session.relays.map(String) : []
   };
-  try { globalThis.localStorage?.setItem(NIP46_SESSION_STORAGE_KEY, JSON.stringify(data)); } catch (_) {}
+  try {
+    const target = globalThis.sessionStorage || globalThis.localStorage;
+    target?.setItem(NIP46_SESSION_STORAGE_KEY, JSON.stringify(data));
+    if (globalThis.sessionStorage) globalThis.localStorage?.removeItem(NIP46_SESSION_STORAGE_KEY);
+  } catch (_) {}
   return true;
 }
 
 export function loadNip46Session() {
   try {
-    const raw = globalThis.localStorage?.getItem(NIP46_SESSION_STORAGE_KEY);
+    const target = globalThis.sessionStorage || globalThis.localStorage;
+    const raw = target?.getItem(NIP46_SESSION_STORAGE_KEY);
     if (!raw) return null;
     const data = JSON.parse(raw);
     if (!/^[0-9a-f]{64}$/i.test(String(data.clientPrivkey || ""))) return null;
@@ -554,6 +568,7 @@ export function loadNip46Session() {
 }
 
 export function clearNip46Session() {
+  try { globalThis.sessionStorage?.removeItem(NIP46_SESSION_STORAGE_KEY); } catch (_) {}
   try { globalThis.localStorage?.removeItem(NIP46_SESSION_STORAGE_KEY); } catch (_) {}
 }
 

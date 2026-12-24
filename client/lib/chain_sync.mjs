@@ -189,7 +189,14 @@ export async function verifyBroadcastTx({
   if (uniq.length < minQuorum) throw new Error("VERIFY_QUORUM_INSUFFICIENT");
   const responses = await fetchTransactions(uniq, [txid], { fetchImpl, timeoutMs });
   const checks = responses.map((r) => verifyTxAccepted({ txid, response: r }));
-  return { ...checks[0], confirmedBy: checks.length };
+  const minedHeights = checks.filter((c) => !c.inPool && c.blockHeight > 0).map((c) => c.blockHeight);
+  if (minedHeights.length === checks.length) {
+    if (Math.max(...minedHeights) !== Math.min(...minedHeights)) {
+      throw new Error("BROADCAST_HEIGHT_MISMATCH_ACROSS_NODES");
+    }
+    return { txid: checks[0].txid, inPool: false, blockHeight: minedHeights[0], confirmedBy: checks.length };
+  }
+  return { txid: checks[0].txid, inPool: true, blockHeight: 0, confirmedBy: checks.length };
 }
 export async function broadcastSignedTx({
   txHex,
@@ -298,17 +305,37 @@ export async function scanLiveDeposit({
   fetchImpl = globalThis.fetch,
   timeoutMs = DEFAULT_TIMEOUT_MS
 }) {
-  const [response] = await fetchTransactions(lookupNodes, [txid], {
+  const list = normalizeNodes(lookupNodes);
+  if (list.length < 2) throw new Error("RING_QUORUM_REQUIRED: Need at least 2 Lookup Set A nodes.");
+  const wantId = String(txid || "").toLowerCase();
+  const responses = await fetchTransactions(list, [wantId], {
     decodeAsJson: true,
     fetchImpl,
     timeoutMs
   });
-  const txRecord = (response.txs || [])[0];
-  if (!txRecord) throw new Error("DEPOSIT_TX_NOT_FOUND");
+  const records = responses.map((response) => {
+    const rec = (response.txs || []).find((t) => String(t.tx_hash || "").toLowerCase() === wantId) || (response.txs || [])[0];
+    if (!rec) throw new Error("DEPOSIT_TX_NOT_FOUND");
+    return rec;
+  });
+  const txRecord = records[0];
+  const refHash = String(txRecord.tx_hash || wantId).toLowerCase();
+  const refHeight = Number(txRecord.block_height || 0);
+  const refInPool = txRecord.in_pool === true;
+  const refHex = String(txRecord.as_hex || "").toLowerCase();
+  for (const rec of records.slice(1)) {
+    if (String(rec.tx_hash || "").toLowerCase() !== refHash) throw new Error("DEPOSIT_TX_MISMATCH_ACROSS_NODES");
+    if (Number(rec.block_height || 0) !== refHeight || (rec.in_pool === true) !== refInPool) {
+      throw new Error("DEPOSIT_HEIGHT_MISMATCH_ACROSS_NODES");
+    }
+    if (refHex && String(rec.as_hex || "").toLowerCase() !== refHex) {
+      throw new Error("DEPOSIT_TX_MISMATCH_ACROSS_NODES");
+    }
+  }
   let height = chainHeight;
   if (!height) {
-    const info = await getLookupPoolInfo(lookupNodes, { fetchImpl, timeoutMs });
-    height = info.height;
+    const info = await getLookupPoolInfo(list, { fetchImpl, timeoutMs });
+    height = Math.min(...info.infos.map((i) => Number(i.height || 0)));
   }
   const txJson = typeof txRecord.as_json === "string" ? JSON.parse(txRecord.as_json) : null;
   return {
@@ -436,6 +463,10 @@ export async function prepareLiveDepositInput({
     if (refIdxJson && JSON.stringify(rec.output_indices || []) !== refIdxJson) {
       throw new Error("OUTPUT_INDICES_MISMATCH_ACROSS_NODES");
     }
+  }
+  const txHashRes = await signer("MONERO_TX_HASH", { txHex });
+  if (!txHashRes || String(txHashRes.txidHex || "").toLowerCase() !== wantId) {
+    throw new Error("DEPOSIT_TX_HASH_MISMATCH");
   }
   const txJson = typeof txRecord.as_json === "string" ? JSON.parse(txRecord.as_json) : null;
   if (!txJson) throw new Error("DEPOSIT_TX_NOT_DECODED");

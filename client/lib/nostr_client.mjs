@@ -20,10 +20,10 @@ export const DEFAULT_SENTINEL_PUBKEY = "34deb7c4b668d2864c9e22e69939cb4e94d03f09
 export const ACTIVE_ARBITER_LIST_D = `${OFFER_NAMESPACE}:active-arbiters`;
 export const ARBITER_VOUCH_BADGE = "arbiter-vouch";
 export const DEFAULT_RELAYS = [
+  "wss://transport.monerosouk.com",
+  "wss://relay.monostr.com",
   "wss://relay.primal.net",
-  "wss://relay.snort.social",
   "wss://nos.lol",
-  "wss://offchain.pub",
   "wss://relay.damus.io"
 ];
 export function buildLowDataOfferFilter({ currency, side = null, limit = 50 }) {
@@ -378,9 +378,12 @@ export async function fetchOffersOnceLowData({ relays = DEFAULT_RELAYS, filter, 
               const raw = String(ev.data || "");
               if (raw.length > 262144) return;
               const msg = JSON.parse(raw);
-              if (msg[0] === "EVENT" && msg[2] && msg[2].id) {
-                const k = `${msg[2].id}:${msg[2].sig || ""}`;
-                eventsById.set(k, msg[2]);
+              if (msg[0] === "EVENT" && msg[2] && typeof msg[2].id === "string") {
+                if (eventsById.size >= 250) { clearTimeout(timer); done(); return; }
+                const cid = msg[2].id.toLowerCase();
+                if (!/^[0-9a-f]{64}$/.test(cid)) return;
+                const k = `${cid}:${String(msg[2].sig || "").toLowerCase()}`;
+                eventsById.set(k, { ...msg[2], id: cid });
               } else if (msg[0] === "EOSE") {
                 clearTimeout(timer);
                 ws.send(JSON.stringify(["CLOSE", subId]));

@@ -27,7 +27,12 @@ import {
   verifyNostrEvent as verifySignedNostrEvent
 } from "./lib/nostr_transport.mjs";
 import { formatAnonNym } from "./lib/identity.mjs";
-import { formatFiatVerificationCode } from "./lib/receipt.mjs";
+import {
+  formatFiatVerificationCode,
+  createBankNameCommitment,
+  evaluateBankCommitmentAge,
+  verifyBankSenderAgainstCommitment
+} from "./lib/receipt.mjs";
 import { getPriceOracle, rateForCurrency } from "./lib/price_oracle.mjs";
 import { assertDisjointNodeSets } from "./lib/rpc_guard.mjs";
 import { prepareLiveDepositInput, broadcastSignedTx } from "./lib/chain_sync.mjs";
@@ -731,6 +736,33 @@ function renderRoom(rec) {
   if (dkgDone && rec.contract && rec.contractDigestHex) {
     void ensureTradeChatSession(rec);
   }
+  const stepNum = !dkgDone
+    ? 1
+    : awaitDeposit
+      ? 2
+      : rec.state === "DEPOSIT_LOCKED_10_CONFS"
+        ? 3
+        : 4;
+  for (let s = 1; s <= 4; s++) {
+    const pill = $(`step-pill-${s}`);
+    if (pill) {
+      pill.classList.toggle("active", s === stepNum);
+      pill.classList.toggle("done", s < stepNum || rec.state === "RELEASED_2_OF_3" || rec.state === "REFUNDED_0_FEE");
+    }
+  }
+  const guide = $("room-human-guide");
+  if (guide) {
+    guide.textContent = stepNum === 1
+      ? "Step 1: Exchange the contract JSON below with your counterparty so all 3 keys derive your 2-of-3 Monero escrow address."
+      : stepNum === 2
+        ? `Step 2: Fund the 2-of-3 escrow address (${c.depositAddress}) from your Monero wallet, then paste the funding TXID(s) after 10 confirmations.`
+        : rec.state === "DEPOSIT_LOCKED_10_CONFS"
+          ? `Step 3: Escrow is locked on-chain. Buyer sends ${rec.jitter.exactAmountToSend} ${rec.code} via ${rec.rail.name}, then clicks I Have Paid Fiat.`
+          : rec.state === "RELEASED_2_OF_3" || rec.state === "REFUNDED_0_FEE"
+            ? "Complete: 2-of-3 RingCT settlement transaction signed and broadcast."
+            : "Step 4: Confirm fiat receipt (and sender name match on bank rails), then co-sign the 2-of-3 Monero release.";
+  }
+  if ($("wrap-bank-check")) $("wrap-bank-check").classList.toggle("hidden", !canReceipt);
   $("wrap-receipt").classList.toggle("hidden", !canReceipt);
   $("btn-send-receipt").classList.toggle("hidden", !(canReceipt && stagedReceipt));
   $("btn-receipt-code").classList.toggle("hidden", !(isReceiver && canReceipt));
@@ -774,12 +806,78 @@ $("mk-currency").onchange = syncMakeCurrency;
 $("inp-custom-cur").oninput = () => { void recalcQuote(); };
 $("inp-custom-rate").oninput = () => { void recalcQuote(); };
 $("inp-amount").oninput = () => { void recalcQuote(); };
-$("adv-net").onchange = () => {
-  if (typeof globalThis.MoneroSoukAndroid?.setTorProxy === "function") {
-    globalThis.MoneroSoukAndroid.setTorProxy($("adv-net").value === "tor_vpn" ? "socks5://127.0.0.1:9050" : "");
+function applyAndroidProxySelection() {
+  if (typeof globalThis.MoneroSoukAndroid?.setTorProxy !== "function") return;
+  const wantProxy = $("adv-net").value === "tor_vpn";
+  const uri = wantProxy ? (($("adv-proxy-uri")?.value || "socks5://127.0.0.1:9050").trim()) : "";
+  const ok = globalThis.MoneroSoukAndroid.setTorProxy(uri);
+  if (wantProxy && !ok) {
+    $("adv-net").value = "clearnet";
+    alert("Proxy override rejected: use a localhost URI (socks5://127.0.0.1:9050 or http://127.0.0.1:8118) on a WebView supporting PROXY_OVERRIDE.");
   }
+}
+$("adv-net").onchange = () => {
+  applyAndroidProxySelection();
   refreshNudgeBanner();
 };
+if ($("adv-proxy-uri")) {
+  $("adv-proxy-uri").onchange = () => {
+    if ($("adv-net").value === "tor_vpn") applyAndroidProxySelection();
+  };
+}
+
+function renderBankCommitmentStatus() {
+  const out = $("out-bank-commit");
+  if (!out) return;
+  try {
+    const raw = lsGet("xmr_bank_commit_v1", "");
+    if (!raw) {
+      out.textContent = "Not committed yet (optional local anti-triangle-fraud guard).";
+      return;
+    }
+    const age = evaluateBankCommitmentAge(JSON.parse(raw));
+    out.textContent = `Local commitment ${age.commitmentHex.slice(0, 14)}... | ${age.ageTier} (${age.ageDays}d) | 0 B sent to relays`;
+  } catch (_) {
+    out.textContent = "Stored commitment invalid; save a fresh local commitment.";
+  }
+}
+if ($("btn-commit-bank")) {
+  $("btn-commit-bank").onclick = async () => {
+    try {
+      const holderName = ($("inp-bank-holder")?.value || "").trim();
+      const saltBytes = new Uint8Array(16);
+      crypto.getRandomValues(saltBytes);
+      const saltHex = (nostrIdentityPubHex && /^[0-9a-f]{64}$/i.test(nostrIdentityPubHex))
+        ? nostrIdentityPubHex.slice(0, 32) + bytesToHex(saltBytes)
+        : bytesToHex(saltBytes) + bytesToHex(saltBytes);
+      const rec = await createBankNameCommitment({ holderName, saltHex });
+      lsSet("xmr_bank_commit_v1", JSON.stringify(rec));
+      if ($("inp-bank-holder")) $("inp-bank-holder").value = "";
+      renderBankCommitmentStatus();
+    } catch (err) {
+      if ($("out-bank-commit")) $("out-bank-commit").textContent = `Commitment failed: ${String(err && err.message ? err.message : err)}`;
+    }
+  };
+}
+if ($("btn-verify-sender")) {
+  $("btn-verify-sender").onclick = async () => {
+    const out = $("out-sender-check");
+    if (!out) return;
+    try {
+      const raw = lsGet("xmr_bank_commit_v1", "");
+      if (!raw) throw new Error("NO_LOCAL_COMMITMENT_SAVED_IN_SETTINGS");
+      const res = await verifyBankSenderAgainstCommitment({
+        commitment: JSON.parse(raw),
+        observedSenderName: ($("inp-sender-check")?.value || "").trim()
+      });
+      out.textContent = res.match
+        ? `MATCH VERIFIED (${res.ageTier}, hash ${res.commitmentHex.slice(0, 12)}...)`
+        : "MISMATCH: Sender does not match committed holder. Do NOT release escrow to third-party bank transfers.";
+    } catch (err) {
+      out.textContent = `Check error: ${String(err && err.message ? err.message : err)}`;
+    }
+  };
+}
 
 $("desk-max-xmr").oninput = () => { saveDeskState(); renderMakerDeskRows(); };
 $("desk-deposit-bps").onchange = () => { saveDeskState(); renderMakerDeskRows(); };
@@ -1501,8 +1599,13 @@ $("btn-warn-continue").onclick = enterApp;
   $("adv-relays").value = relayDefaultsForHost(location.hostname).join("\n");
   $("adv-net").value = isOnionHost ? "tor_vpn" : "clearnet";
   if (isAndroidApk && typeof globalThis.MoneroSoukAndroid?.getTorProxy === "function") {
-    if (globalThis.MoneroSoukAndroid.getTorProxy()) $("adv-net").value = "tor_vpn";
+    const savedProxy = globalThis.MoneroSoukAndroid.getTorProxy();
+    if (savedProxy) {
+      $("adv-net").value = "tor_vpn";
+      if ($("adv-proxy-uri")) $("adv-proxy-uri").value = savedProxy;
+    }
   }
+  renderBankCommitmentStatus();
   const railsRes = await fetch("./data/rails.json");
   catalog = await railsRes.json();
   await loadLocale("en");

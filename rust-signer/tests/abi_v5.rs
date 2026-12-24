@@ -288,10 +288,26 @@ fn abi_v5_build_and_sign_stagenet_style_tx() {
   let pruned: monero_wallet::transaction::Transaction<monero_wallet::transaction::Pruned> =
     tx.clone().into();
   assert_eq!(
+    tx.hash()[..],
+    txid[..],
+    "reported txid must be the 3-part RingCT network txid"
+  );
+  assert_ne!(
     pruned.hash_with_prunable_hash([0u8; 32]).unwrap()[..],
     txid[..],
-    "reported txid must be the network txid (prunable excluded)"
+    "RingCT v2 network txid must hash real prunable bytes, not zero placeholder"
   );
+  assert_eq!(
+    xmr_counter_wasm_signer::live_input::monero_tx_hash(&txbytes).unwrap()[..],
+    txid[..],
+    "monero_tx_hash must match 3-part RingCT network txid"
+  );
+  let mut tampered_tail = txbytes.clone();
+  let tail_idx = tampered_tail.len() - 2;
+  tampered_tail[tail_idx] ^= 0x01;
+  if let Ok(tampered_hash) = xmr_counter_wasm_signer::live_input::monero_tx_hash(&tampered_tail) {
+    assert_ne!(tampered_hash[..], txid[..], "prunable tail mutation must change or fail monero_tx_hash");
+  }
   match &tx {
     Transaction::V2 { prefix, proofs } => {
       assert_eq!(prefix.inputs.len(), 1);
@@ -316,7 +332,7 @@ fn abi_v5_build_and_sign_stagenet_style_tx() {
     &mut rng,
   )
   .expect("SELLER + ARBITER must assemble the tx");
-  assert_eq!(signed_b[0 .. 32], txid[..], "txid is coalition-independent");
+  assert_ne!(signed_b[0 .. 32], txid[..], "separate CLSAG ceremonies have distinct prunable hashes and network txids");
   assert_ne!(signed_b[32 ..], txbytes[..]);
   let txb: Transaction = Transaction::read(&mut &signed_b[32 ..]).expect("dispute tx parses");
   match &txb {
@@ -344,7 +360,9 @@ fn abi_v5_build_and_sign_stagenet_style_tx() {
     &mut rng,
   )
   .expect("3-of-3 must assemble the tx");
-  assert_eq!(signed_c[0 .. 32], txid[..]);
+  assert_ne!(signed_c[0 .. 32], txid[..], "3-of-3 ceremony uses fresh CLSAG nonces so 3-part network txid differs");
+  let tx_3of3: Transaction = Transaction::read(&mut &signed_c[32 ..]).expect("3-of-3 tx parses");
+  assert_eq!(tx_3of3.hash()[..], signed_c[0 .. 32], "3-of-3 reported txid matches 3-part network hash");
 
   // 1-of-3 must fail, and a tampered tx blob must not parse.
   assert!(sign_tx(&[(&d.keys[0], 1)], &built.txblob, &built.lock_digest, recipient.as_bytes(), &[], deposit.as_bytes(), 0, built.principal, &mut rng).is_err());

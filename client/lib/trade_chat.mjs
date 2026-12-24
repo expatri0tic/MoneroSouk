@@ -156,7 +156,13 @@ export async function verifyChatMessage({
     throw new Error("CHAT_CONTRACT_DIGEST_MISMATCH");
   }
   if (!/^[0-9a-f]{32}$/i.test(String(msg.msgId || ""))) throw new Error("CHAT_BAD_MSG_ID");
-  if (!Number.isInteger(msg.createdAt) || msg.createdAt <= 0) throw new Error("CHAT_BAD_TIMESTAMP");
+  const maxAllowedTs = Math.floor(Date.now() / 1000) + 86400;
+  if (!Number.isInteger(msg.createdAt) || msg.createdAt <= 0 || msg.createdAt > maxAllowedTs) {
+    throw new Error("CHAT_BAD_TIMESTAMP");
+  }
+  if (typeof msg.stamp === "string" && msg.stamp.length > 160) {
+    throw new Error("CHAT_STAMP_TOO_LONG");
+  }
   const role = Number(msg.role);
   const sender = String(msg.senderPubHex || "").toLowerCase();
   if (!/^[0-9a-f]{64}$/.test(sender)) throw new Error("CHAT_BAD_SENDER");

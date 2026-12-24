@@ -1,0 +1,5 @@
+- Fix RingCT v2 3-part network txid parity in tx_complete & deposit txid hash binding
+- Bind signed ArbiterRuling to DKG group key, escrow address, OVK hash & UTXO set
+- Dual-signed wash-resistant trade receipts & global settlementTxid deduplication
+- Progressive 4-step trade room UI, local bank-name commitment check & custom localhost Tor/InviZible proxy URI
+- Multi-relay Rust CLI ceremonies, fail-closed Service Worker & protocol-only transport relay

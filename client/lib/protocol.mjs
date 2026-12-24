@@ -222,7 +222,7 @@ export function markPaymentSentAndLockCancel(tradeRecord, nowUnixSec, trackingOr
     throw new Error(`INVALID_TRANSITION: Cannot mark paid from [${tradeRecord.state}].`);
   }
   const role = actorRole ?? tradeRecord.ceremony?.roleIndex ?? tradeRecord.roleIndex ?? null;
-  if (role != null && Number(role) !== 1 && String(role).toUpperCase() !== "BUYER") {
+  if (role == null || (Number(role) !== 1 && String(role).toUpperCase() !== "BUYER")) {
     throw new Error("ONLY_BUYER_CAN_MARK_FIAT_SENT");
   }
   const now = Number(nowUnixSec);

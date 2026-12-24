@@ -115,24 +115,27 @@
           <input id="inp-custom-rate" type="number" min="0" step="any" placeholder="Auto-filled when live FX exists" />
         </label>
 
-        <div class="row2">
-          <label class="fld"><span id="t-amount">Amount (Fiat)</span>
-            <input id="inp-amount" type="number" value="5000" min="0.0002" step="any" />
-          </label>
-          <label class="fld">Security Deposit (Both Sides)
-            <select id="sel-deposit-bps">
-              <option value="1500">15% Dual Deposit</option>
-              <option value="2000">20% Dual Deposit</option>
-              <option value="2500">25% Dual Deposit</option>
-              <option value="3000">30% Dual Deposit</option>
-            </select>
-          </label>
-        </div>
-
-        <label class="chk-row">
-          <input id="chk-tier0" type="checkbox" />
-          <span>First-Buy Tier-0 (0% buyer deposit, max 0.15 XMR, 30 min window, 15% seller deposit)</span>
+        <label class="fld"><span id="t-amount">Amount (Fiat)</span>
+          <input id="inp-amount" type="number" value="5000" min="0.0002" step="any" />
         </label>
+
+        <details class="tech-details">
+          <summary>Escrow Collateral &amp; First-Buy Options (15% Default)</summary>
+          <div class="drawer-body">
+            <label class="fld">Security Deposit (Both Sides)
+              <select id="sel-deposit-bps">
+                <option value="1500">15% Dual Deposit</option>
+                <option value="2000">20% Dual Deposit</option>
+                <option value="2500">25% Dual Deposit</option>
+                <option value="3000">30% Dual Deposit</option>
+              </select>
+            </label>
+            <label class="chk-row">
+              <input id="chk-tier0" type="checkbox" />
+              <span>First-Buy Tier-0 (0% buyer deposit, max 0.15 XMR, 30 min window, 15% seller deposit)</span>
+            </label>
+          </div>
+        </details>
 
         <div class="summary">
           <div><span id="t-rate">Protected Rate</span><strong id="out-rate" dir="ltr">--</strong></div>
@@ -154,11 +157,23 @@
 
       <section id="view-room" class="card hidden">
         <div id="room-badge" class="badge">Step 1/4</div>
-        <pre id="room-summary" class="summary mono" dir="ltr"></pre>
-        <pre id="room-payout" class="summary mono" dir="ltr"></pre>
-        <pre id="room-ceremony" class="summary mono" dir="ltr"></pre>
-        <div id="room-verify" class="summary mono hidden" dir="ltr"></div>
+        <div id="room-stepper" class="stepper" aria-label="Trade Progress">
+          <span id="step-pill-1" class="step-pill active">1. Contract</span>
+          <span id="step-pill-2" class="step-pill">2. Fund XMR</span>
+          <span id="step-pill-3" class="step-pill">3. Send Fiat</span>
+          <span id="step-pill-4" class="step-pill">4. Release</span>
+        </div>
+        <div id="room-human-guide" class="guide-box">Exchange signed contract packets below so all 3 slots derive your 2-of-3 Monero escrow address.</div>
         <div id="room-pay" class="paybox hidden" dir="ltr"></div>
+        <div id="room-verify" class="summary mono hidden" dir="ltr"></div>
+        <details class="tech-details">
+          <summary>Escrow Breakdown &amp; FROST Ceremony Proof</summary>
+          <div class="drawer-body">
+            <pre id="room-summary" class="summary mono" dir="ltr"></pre>
+            <pre id="room-payout" class="summary mono" dir="ltr"></pre>
+            <pre id="room-ceremony" class="summary mono" dir="ltr"></pre>
+          </div>
+        </details>
         <div id="room-onion-backup" class="nudge backup-box hidden">
           <strong>Tor Browser clears IndexedDB on exit.</strong>
           <span>Export the encrypted trade recovery backup right after escrow setup.</span>
@@ -202,6 +217,17 @@
             <input id="inp-buyer-deposit-txid" type="text" dir="ltr" placeholder="64-hex mainnet buyer deposit txid" spellcheck="false" />
           </label>
         </div>
+
+        <details id="wrap-bank-check" class="tech-details hidden">
+          <summary>Bank Sender Name Match Guard (Triangle-Fraud Check)</summary>
+          <div class="drawer-body">
+            <label class="fld">Observed Fiat Sender Name (checked locally against your SHA-256 commitment)
+              <input id="inp-sender-check" type="text" maxlength="120" placeholder="Exact sender name shown on your bank transfer" spellcheck="false" />
+            </label>
+            <button id="btn-verify-sender" class="btn-ghost small" type="button">Check Sender Against Local Commitment</button>
+            <small id="out-sender-check" class="sub mono" dir="ltr">No plaintext names leave your device.</small>
+          </div>
+        </details>
 
         <button id="btn-conf" class="btn-primary hidden" type="button">1. Verify 10/10 Escrow Deposit Confs</button>
         <button id="btn-cancel-refund" class="btn-ghost hidden" type="button">Pre-Fiat Cancel &amp; 0-Fee Refund (Slot #3)</button>
@@ -325,9 +351,23 @@
         <label class="fld"><span id="t-adv-privacy">Network Privacy Mode</span>
           <select id="adv-net">
             <option id="opt-clearnet" value="clearnet">Clearnet (Default)</option>
-            <option id="opt-tor" value="tor_vpn">VPN / Tor SOCKS5 Active</option>
+            <option id="opt-tor" value="tor_vpn">VPN / Tor / InviZible SOCKS5 Active</option>
           </select>
         </label>
+        <label class="fld">Local Tor / InviZible / Orbot Proxy URI (Android WebView override)
+          <input id="adv-proxy-uri" type="text" dir="ltr" value="socks5://127.0.0.1:9050" placeholder="socks5://127.0.0.1:9050 or http://127.0.0.1:8118" spellcheck="false" />
+        </label>
+
+        <details class="tech-details">
+          <summary>Local Bank-Name Commitment (0 Bytes Sent to Relays)</summary>
+          <div class="drawer-body">
+            <label class="fld">Your Bank / Fiat Account Holder Name (hashed locally with salted SHA-256)
+              <input id="inp-bank-holder" type="text" maxlength="120" placeholder="e.g. Jane M. Doe (hashed locally, plaintext discarded)" spellcheck="false" />
+            </label>
+            <button id="btn-commit-bank" class="btn-ghost small" type="button">Save Local Salted Name Commitment</button>
+            <small id="out-bank-commit" class="sub mono" dir="ltr">Not committed yet.</small>
+          </div>
+        </details>
 
         <label class="fld"><span id="t-adv-relays">Nostr Relay Pool</span>
           <textarea id="adv-relays" rows="3" dir="ltr" spellcheck="false"></textarea>

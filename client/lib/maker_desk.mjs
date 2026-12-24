@@ -111,42 +111,133 @@ export class MakerLiquidityDesk {
   }
 }
 
+export function buildSignedTradeReceiptTemplate({
+  contractDigestHex,
+  contractSignatures,
+  buyerNostrPub,
+  sellerNostrPub,
+  principalAtomic,
+  settlementTxid,
+  disputed = false
+}) {
+  const digest = String(contractDigestHex || "").toLowerCase();
+  const buyerPub = String(buyerNostrPub || "").toLowerCase();
+  const sellerPub = String(sellerNostrPub || "").toLowerCase();
+  const buyerSig = String(contractSignatures?.buyer || contractSignatures?.buyerSignature || "").toLowerCase();
+  const sellerSig = String(contractSignatures?.seller || contractSignatures?.sellerSignature || "").toLowerCase();
+  const txid = String(settlementTxid || "").toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(digest)) throw new Error("RECEIPT_BAD_CONTRACT_DIGEST");
+  if (!/^[0-9a-f]{64}$/.test(buyerPub) || !/^[0-9a-f]{64}$/.test(sellerPub) || buyerPub === sellerPub) {
+    throw new Error("RECEIPT_BAD_PARTIES");
+  }
+  if (!/^[0-9a-f]{128}$/.test(buyerSig) || !/^[0-9a-f]{128}$/.test(sellerSig)) {
+    throw new Error("RECEIPT_DUAL_SIGNATURES_REQUIRED");
+  }
+  if (!/^[0-9a-f]{64}$/.test(txid)) throw new Error("RECEIPT_BAD_SETTLEMENT_TXID");
+  const principal = BigInt(principalAtomic || "0");
+  if (principal <= 0n) throw new Error("RECEIPT_BAD_PRINCIPAL");
+  return {
+    kind: KIND_TRADE_RECEIPT,
+    tags: [
+      ["d", `monerosouk-v1:receipt:${digest}`],
+      ["t", "monerosouk-v1"],
+      ["p", buyerPub],
+      ["p", sellerPub]
+    ],
+    content: JSON.stringify({
+      contractDigestHex: digest,
+      contractSignatures: { buyer: buyerSig, seller: sellerSig },
+      buyerNostrPub: buyerPub,
+      sellerNostrPub: sellerPub,
+      principalAtomic: principal.toString(),
+      settlementTxid: txid,
+      disputed: Boolean(disputed)
+    })
+  };
+}
+
 export async function evaluateFeeAnchoredReputation({
   pubkey,
   receiptEvents = [],
   verifyEvent = null,
+  signer = null,
   confirmedFeeProofs = new Map(),
   nowSec = Math.floor(Date.now() / 1000)
 } = {}) {
   const target = String(pubkey || "").toLowerCase();
   if (!/^[0-9a-f]{64}$/.test(target)) throw new Error("BAD_REP_PUBKEY");
-  const seenTxids = new Set();
-  let settledTrades = 0;
-  let disputes = 0;
-  let volumeAtomic = 0n;
-  let firstSeenAt = null;
-  for (const ev of receiptEvents || []) {
-    if (!ev || ev.kind !== KIND_TRADE_RECEIPT) continue;
-    if (typeof verifyEvent === "function" && !(await verifyEvent(ev))) continue;
+  if (typeof verifyEvent !== "function" || typeof signer !== "function") {
+    throw new Error("REP_VERIFIERS_REQUIRED");
+  }
+
+  const ordered = [...(receiptEvents || [])]
+    .filter((ev) => ev && ev.kind === KIND_TRADE_RECEIPT)
+    .sort((a, b) => (Number(a.created_at || 0) - Number(b.created_at || 0)) || String(a.id || "").localeCompare(String(b.id || "")));
+
+  const globalSeenTxids = new Set();
+  const globalSeenContracts = new Set();
+  const acceptedTrades = [];
+
+  for (const ev of ordered) {
+    if (!(await verifyEvent(ev))) continue;
     let body;
     try { body = JSON.parse(ev.content || "{}"); } catch { continue; }
     const buyerPub = String(body.buyerNostrPub || "").toLowerCase();
     const sellerPub = String(body.sellerNostrPub || "").toLowerCase();
-    if (buyerPub !== target && sellerPub !== target) continue;
+    const authorPub = String(ev.pubkey || "").toLowerCase();
+    if (!/^[0-9a-f]{64}$/.test(buyerPub) || !/^[0-9a-f]{64}$/.test(sellerPub)) continue;
+    if (buyerPub === sellerPub) continue;
+    if (authorPub !== buyerPub && authorPub !== sellerPub) continue;
+
+    const digestHex = String(body.contractDigestHex || "").toLowerCase();
+    const sigs = body.contractSignatures || {};
+    const buyerSig = String(sigs.buyer || sigs.buyerSignature || body.buyerContractSig || "").toLowerCase();
+    const sellerSig = String(sigs.seller || sigs.sellerSignature || body.sellerContractSig || "").toLowerCase();
+    if (!/^[0-9a-f]{64}$/.test(digestHex) || !/^[0-9a-f]{128}$/.test(buyerSig) || !/^[0-9a-f]{128}$/.test(sellerSig)) {
+      continue;
+    }
+
     const txid = String(body.settlementTxid || "").toLowerCase();
-    if (!/^[0-9a-f]{64}$/.test(txid) || seenTxids.has(txid)) continue;
+    if (!/^[0-9a-f]{64}$/.test(txid)) continue;
+    if (globalSeenTxids.has(txid) || globalSeenContracts.has(digestHex)) continue;
+
     const proof = confirmedFeeProofs instanceof Map ? confirmedFeeProofs.get(txid) : confirmedFeeProofs[txid];
     if (!proof || proof.feeAddress !== MAINNET_FEE_ADDRESS || Number(proof.confirmations || 0) < 10) continue;
-    const principal = BigInt(body.principalAtomic || "0");
+    let principal;
+    try { principal = BigInt(body.principalAtomic || "0"); } catch { continue; }
     const minFee = (principal * PROTOCOL_FEE_BPS) / 10_000n;
     if (principal <= 0n || BigInt(proof.feeAmountAtomic || "0") < minFee) continue;
-    seenTxids.add(txid);
-    settledTrades += 1;
-    volumeAtomic += principal;
-    if (body.disputed === true) disputes += 1;
-    const ts = Number(ev.created_at || 0);
-    if (ts > 0 && (firstSeenAt === null || ts < firstSeenAt)) firstSeenAt = ts;
+
+    const bOk = await signer("BIP340_VERIFY", { pubHex: buyerPub, msgHex: digestHex, sigHex: buyerSig });
+    if (!bOk || !bOk.valid) continue;
+    const sOk = await signer("BIP340_VERIFY", { pubHex: sellerPub, msgHex: digestHex, sigHex: sellerSig });
+    if (!sOk || !sOk.valid) continue;
+
+    globalSeenTxids.add(txid);
+    globalSeenContracts.add(digestHex);
+    acceptedTrades.push({
+      buyerPub,
+      sellerPub,
+      principal,
+      disputed: body.disputed === true,
+      createdAt: Number(ev.created_at || 0)
+    });
   }
+
+  let settledTrades = 0;
+  let disputes = 0;
+  let volumeAtomic = 0n;
+  let firstSeenAt = null;
+  for (const t of acceptedTrades) {
+    if (t.buyerPub !== target && t.sellerPub !== target) continue;
+    settledTrades += 1;
+    volumeAtomic += t.principal;
+    if (t.disputed) disputes += 1;
+    if (t.createdAt > 0 && (firstSeenAt === null || t.createdAt < firstSeenAt)) {
+      firstSeenAt = t.createdAt;
+    }
+  }
+
   const xmrVol = Number(volumeAtomic) / 1e12;
   const volumeTier = xmrVol >= 10 ? "T3 (10+ XMR)" : xmrVol >= 1 ? "T2 (1+ XMR)" : xmrVol > 0 ? "T1 (<1 XMR)" : "T0 (New)";
   const ageDays = firstSeenAt ? Math.max(0, Math.floor((Number(nowSec) - firstSeenAt) / 86400)) : 0;

@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const CLIENT_DIR = path.join(ROOT, "client");
+const SITE_DIR = path.join(ROOT, "site");
 
 function sha256File(full) {
   return crypto.createHash("sha256").update(fs.readFileSync(full)).digest("hex");
@@ -46,7 +47,6 @@ const preFiles = walk(CLIENT_DIR);
 const swHashes = {};
 for (const [rel, hash] of Object.entries(preFiles)) {
   if (rel === "sw.js") continue;
-  if (rel.startsWith("i18n/") && rel !== "i18n/en.json") continue;
   swHashes[rel] = hash;
 }
 replaceBlock(
@@ -56,11 +56,13 @@ replaceBlock(
   JSON.stringify(swHashes)
 );
 
+const siteFiles = fs.existsSync(SITE_DIR) ? walk(SITE_DIR) : {};
 const manifest = {
   name: "monerosouk",
   version: "2.0.0",
-  files: walk(CLIENT_DIR)
+  files: walk(CLIENT_DIR),
+  siteFiles
 };
 
 fs.writeFileSync(path.join(ROOT, "SHA256SUMS.json"), JSON.stringify(manifest, null, 2) + "\n");
-console.log(`SHA256SUMS.json updated (${Object.keys(manifest.files).length} client files; wasm ${wasmHash.slice(0, 12)}...).`);
+console.log(`SHA256SUMS.json updated (${Object.keys(manifest.files).length} client files, ${Object.keys(siteFiles).length} site files; wasm ${wasmHash.slice(0, 12)}...).`);

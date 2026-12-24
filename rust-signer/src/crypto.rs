@@ -143,7 +143,7 @@ pub fn derive_output_key(tx_pub: &[u8], view_scalar: &[u8], spend_pub: &[u8], ou
   let v = scalar(view_scalar)?;
   let r = point(tx_pub)?;
   let spend = point(spend_pub)?;
-  if is_small_order_point(&spend) {
+  if is_small_order_point(&r) || is_small_order_point(&spend) {
     return Err(-2);
   }
   let d0 = r * v;

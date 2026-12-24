@@ -1981,10 +1981,9 @@ pub fn tx_complete(handle: u32, shares: &[u8]) -> Result<Vec<u8>, i32> {
   }
   let tx = machine.complete(map).map_err(|_| E_CRYPTO)?;
   let blob = tx.serialize();
-  // Monero txid excludes the prunable part (BP + CLSAG), which is randomized
-  // per signing run; hash with a zero prunable hash like the network does.
-  let (pruned, _prunable) = tx.pruned_with_prunable();
-  let txid = pruned.hash_with_prunable_hash([0u8; 32]).ok_or(E_CRYPTO)?;
+  // Monero network txid for RingCT v2 is keccak(H(prefix) || H(rct_base) || keccak(prunable)),
+  // using a zero prunable hash only for RctType::Null (`Transaction::hash()`).
+  let txid = tx.hash();
   let mut out = Vec::with_capacity(32 + blob.len());
   out.extend_from_slice(&txid);
   out.extend_from_slice(&blob);
@@ -2357,6 +2356,10 @@ pub extern "C" fn xmr_nip44_decrypt(payload_ptr: u32, payload_len: u32, ck_ptr: 
 #[no_mangle]
 pub extern "C" fn xmr_monero_derive_output_key(tx_pub_ptr: u32, tx_pub_len: u32, view_ptr: u32, view_len: u32, spend_ptr: u32, spend_len: u32, output_index: u32, out: u32, cap: u32) -> i32 {
   emit(crypto::derive_output_key(slice(tx_pub_ptr, tx_pub_len), slice(view_ptr, view_len), slice(spend_ptr, spend_len), output_index).map(|v| v.to_vec()), out, cap)
+}
+#[no_mangle]
+pub extern "C" fn xmr_monero_tx_hash(tx_ptr: u32, tx_len: u32, out: u32, cap: u32) -> i32 {
+  emit(live_input::monero_tx_hash(slice(tx_ptr, tx_len)).map(|v| v.to_vec()), out, cap)
 }
 #[no_mangle]
 pub extern "C" fn xmr_build_live_input(tx_ptr: u32, tx_len: u32, view_ptr: u32, view_len: u32, spend_ptr: u32, spend_len: u32, ring_ptr: u32, ring_len: u32, out: u32, cap: u32) -> i32 {

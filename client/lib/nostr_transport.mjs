@@ -4,17 +4,17 @@ export const KIND_RESTING_OFFER = 30078;
 export const KIND_P2P_ORDER = 38383;
 export const KIND_ARBITER_PROFILE = 30078;
 export const CLEARNET_RELAYS = [
+  "wss://transport.monerosouk.com",
+  "wss://relay.monostr.com",
   "wss://relay.primal.net",
-  "wss://relay.snort.social",
   "wss://nos.lol",
-  "wss://offchain.pub",
   "wss://relay.damus.io"
 ];
 export const TOR_RELAYS = [
+  "wss://transport.monerosouk.com",
+  "wss://relay.monostr.com",
   "wss://relay.primal.net",
-  "wss://relay.snort.social",
   "wss://nos.lol",
-  "wss://offchain.pub",
   "wss://relay.damus.io"
 ];
 export function relayDefaultsForHost(hostname = "") {
@@ -299,21 +299,26 @@ export class NostrRelayClient {
     if (!Array.isArray(msg) || msg.length < 2) return;
     const type = msg[0];
     if (type === "EVENT" && msg[2] && typeof msg[2].id === "string") {
-      const ev = msg[2];
-      if (typeof ev.content === "string" && ev.content.length > 131072) return;
+      const rawEv = msg[2];
+      const canonicalId = String(rawEv.id || "").toLowerCase();
+      if (!/^[0-9a-f]{64}$/.test(canonicalId)) return;
+      if (typeof rawEv.content === "string" && rawEv.content.length > 131072) return;
       const sub = this.subscriptions.get(msg[1]);
       if (!sub) return;
-      if (sub.seenIds.has(ev.id)) return;
-      const sigKey = `${ev.id}:${typeof ev.sig === "string" ? ev.sig : ""}`;
+      if (sub.seenIds.has(canonicalId)) return;
+      if (sub.inFlight.size >= 64) return;
+      const canonicalSig = typeof rawEv.sig === "string" ? rawEv.sig.toLowerCase() : "";
+      const sigKey = `${canonicalId}:${canonicalSig}`;
       if (sub.inFlight.has(sigKey)) return;
+      const ev = { ...rawEv, id: canonicalId };
       sub.inFlight.add(sigKey);
       Promise.resolve()
         .then(async () => {
           if (typeof sub.verifyEvent === "function" && !(await sub.verifyEvent(ev))) return;
-          if (sub.seenIds.has(ev.id)) return;
+          if (sub.seenIds.has(canonicalId)) return;
           const accepted = await sub.handler(ev);
           if (accepted === false) return;
-          sub.seenIds.add(ev.id);
+          sub.seenIds.add(canonicalId);
           if (sub.seenIds.size > 10000) {
             const first = sub.seenIds.values().next().value;
             sub.seenIds.delete(first);
@@ -400,7 +405,7 @@ export class NostrRelayClient {
     const subId = `xmr-query-${Math.random().toString(36).slice(2, 10)}`;
     const unsub = this.subscribe(
       "query",
-      (ev) => { if (ev && ev.id) events.set(ev.id, ev); },
+      (ev) => { if (ev && ev.id && events.size < 250) events.set(String(ev.id).toLowerCase(), ev); },
       { filter, subId, verifyEvent }
     );
     await new Promise((resolve) => {

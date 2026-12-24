@@ -1,0 +1,15 @@
+{
+  "names": {
+    "_": "89ccea93718c9cfd21fc56f3037f6892b30467030ba7f1e085651f1bdf4e00b7",
+    "expatriotic": "89ccea93718c9cfd21fc56f3037f6892b30467030ba7f1e085651f1bdf4e00b7",
+    "expatri0tic": "89ccea93718c9cfd21fc56f3037f6892b30467030ba7f1e085651f1bdf4e00b7",
+    "sentinel": "34deb7c4b668d2864c9e22e69939cb4e94d03f0949d83d26417f4b87bb96bfc2"
+  },
+  "relays": {
+    "89ccea93718c9cfd21fc56f3037f6892b30467030ba7f1e085651f1bdf4e00b7": [
+      "wss://relay.monostr.com",
+      "wss://relay.primal.net",
+      "wss://nos.lol"
+    ]
+  }
+}

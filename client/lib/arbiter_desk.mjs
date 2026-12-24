@@ -23,6 +23,7 @@ export const ACCEPT_FORMAT = "monerosouk-trade-accept-v1";
 export const DESK_BACKUP_FORMAT = "monerosouk-arbiter-desk-backup-v1";
 export const CONTRACT_PROPOSAL_FORMAT = "monerosouk-contract-proposal-v1";
 export const CONTRACT_SIGNED_FORMAT = "monerosouk-contract-signed-v1";
+export const RULING_FORMAT = "monerosouk-arbiter-ruling-v1";
 
 function randomHex(n = 32) {
   const b = new Uint8Array(n);
@@ -53,9 +54,215 @@ async function sendKind1059({ to, type, body, fromSeedHex, signer, relayClient }
 
 const DISPUTE_CANONICAL_FIELDS = [
   "format", "type", "trade_id", "contract", "contractSignatures", "contractDigestHex",
-  "disputedByRole", "disputedByNostrPub", "requestedAt", "depositTxid",
+  "disputedByRole", "disputedByNostrPub", "requestedAt", "depositTxid", "buyerDepositTxid",
   "payoutRecipient", "principal", "feeAddress"
 ];
+
+function hexBytes(hex) {
+  if (typeof hex !== "string" || hex.length % 2 !== 0 || !/^[0-9a-f]+$/i.test(hex)) {
+    throw new Error("BAD_HEX_INPUT");
+  }
+  const out = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < out.length; i++) out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  return out;
+}
+
+export async function deriveDeterministicEscrowOvkHex({ contractDigestHex, viewScalarHex }) {
+  const cd = String(contractDigestHex || "").toLowerCase();
+  const vs = String(viewScalarHex || "").toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(cd) || !/^[0-9a-f]{64}$/.test(vs)) {
+    throw new Error("OVK_DERIVATION_INPUT_INVALID");
+  }
+  return bytesToHex(await sha256(utf8Bytes(`monerosouk-escrow-ovk-v1|${cd}|${vs}`)));
+}
+
+export async function computeOvkHashHex(ovkHex) {
+  const clean = String(ovkHex || "").toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(clean)) throw new Error("BAD_OVK_HEX");
+  return bytesToHex(await sha256(utf8Bytes(`monerosouk-ovk-hash-v1|${clean}`)));
+}
+
+export async function computeDepositSetDigest(inputsHex) {
+  const buf = hexBytes(inputsHex);
+  const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  if (buf.length < 4) throw new Error("BAD_DEPOSIT_INPUTS");
+  const n = dv.getUint32(0, true);
+  if (n < 1 || n > 8) throw new Error("BAD_DEPOSIT_INPUTS");
+  let off = 4;
+  const utxos = [];
+  for (let i = 0; i < n; i++) {
+    if (off + 4 > buf.length) throw new Error("BAD_DEPOSIT_INPUTS");
+    const count = dv.getUint32(off, true);
+    off += 4;
+    if (count < 1 || count > 20 || off + count * 72 + 76 > buf.length) throw new Error("BAD_DEPOSIT_INPUTS");
+    const ringStart = off;
+    off += count * 72;
+    const realIndex = dv.getUint32(off, true);
+    if (realIndex >= count) throw new Error("BAD_DEPOSIT_INPUTS");
+    const memberOff = ringStart + realIndex * 72;
+    const globalPos = dv.getBigUint64(memberOff, true);
+    const realKey = bytesToHex(buf.subarray(memberOff + 8, memberOff + 40));
+    const realCom = bytesToHex(buf.subarray(memberOff + 40, memberOff + 72));
+    off += 4 + 32 + 32;
+    const amt = dv.getBigUint64(off, true);
+    off += 8;
+    utxos.push(`${globalPos.toString()}:${realKey}:${realCom}:${amt.toString()}`);
+  }
+  if (off !== buf.length) throw new Error("BAD_DEPOSIT_INPUTS");
+  utxos.sort();
+  return bytesToHex(await sha256(utf8Bytes(`monerosouk-deposit-set-v1|${utxos.join(",")}`)));
+}
+
+export function canonicalRulingBody(ruling) {
+  if (!ruling || typeof ruling !== "object") throw new Error("BAD_ARBITER_RULING");
+  const coal = Array.isArray(ruling.coalition)
+    ? [...new Set(ruling.coalition.map(Number))].sort((a, b) => a - b)
+    : [];
+  return {
+    format: RULING_FORMAT,
+    tradeId: String(ruling.tradeId || ""),
+    contractDigestHex: String(ruling.contractDigestHex || "").toLowerCase(),
+    winnerRole: Number(ruling.winnerRole || 0),
+    planKind: String(ruling.planKind || ""),
+    coalition: coal,
+    groupPubHex: String(ruling.groupPubHex || "").toLowerCase(),
+    depositAddress: String(ruling.depositAddress || ""),
+    ovkHash: String(ruling.ovkHash || "").toLowerCase(),
+    depositSetDigest: String(ruling.depositSetDigest || "").toLowerCase(),
+    primaryRecipient: String(ruling.primaryRecipient || ""),
+    secondaryRecipient: String(ruling.secondaryRecipient || ""),
+    secondaryAmount: String(ruling.secondaryAmount || "0"),
+    feeAddress: String(ruling.feeAddress || ""),
+    feeBps: Number(ruling.feeBps || 0),
+    feeBaseAmount: String(ruling.feeBaseAmount || "0"),
+    arbiterNostrPub: String(ruling.arbiterNostrPub || "").toLowerCase(),
+    issuedAt: Number(ruling.issuedAt || 0)
+  };
+}
+
+export async function signArbiterRuling({
+  tradeId,
+  contractDigestHex,
+  winnerRole,
+  planKind = null,
+  plan,
+  groupPubHex,
+  depositAddress,
+  ovkHex = null,
+  ovkHash = null,
+  depositInputsHex = null,
+  depositSetDigest = null,
+  arbiterNostrPub,
+  skHex = null,
+  signDigest = null,
+  authSigner = null,
+  signer,
+  issuedAt = Math.floor(Date.now() / 1000)
+}) {
+  const win = Number(winnerRole);
+  if (![1, 2].includes(win)) throw new Error("BAD_RULING_WINNER");
+  const resolvedKind = planKind || (win === 2 ? "DISPUTE_SELLER_WINS" : "DISPUTE_BUYER_WINS");
+  if (!["DISPUTE_BUYER_WINS", "DISPUTE_SELLER_WINS"].includes(resolvedKind)) {
+    throw new Error("BAD_RULING_PLAN_KIND");
+  }
+  const expectedCoal = win === 2 ? [2, 3] : [1, 3];
+  const resolvedOvkHash = ovkHash || (ovkHex ? await computeOvkHashHex(ovkHex) : "");
+  const resolvedSetDigest = depositSetDigest || (depositInputsHex ? await computeDepositSetDigest(depositInputsHex) : "");
+  if (!/^[0-9a-f]{64}$/i.test(String(groupPubHex || ""))) throw new Error("RULING_GROUP_PUB_REQUIRED");
+  if (!depositAddress) throw new Error("RULING_DEPOSIT_ADDRESS_REQUIRED");
+  if (!/^[0-9a-f]{64}$/i.test(resolvedOvkHash)) throw new Error("RULING_OVK_HASH_REQUIRED");
+  if (!/^[0-9a-f]{64}$/i.test(resolvedSetDigest)) throw new Error("RULING_DEPOSIT_SET_REQUIRED");
+
+  const body = canonicalRulingBody({
+    tradeId,
+    contractDigestHex,
+    winnerRole: win,
+    planKind: resolvedKind,
+    coalition: plan && Array.isArray(plan.coalition) ? plan.coalition : expectedCoal,
+    groupPubHex,
+    depositAddress,
+    ovkHash: resolvedOvkHash,
+    depositSetDigest: resolvedSetDigest,
+    primaryRecipient: plan.primaryRecipient || plan.recipient || "",
+    secondaryRecipient: plan.secondaryRecipient || "",
+    secondaryAmount: String(plan.secondaryAmount || "0"),
+    feeAddress: plan.feeAddress || "",
+    feeBps: Number(plan.feeBps || 0),
+    feeBaseAmount: String(plan.feeBaseAmount || "0"),
+    arbiterNostrPub,
+    issuedAt
+  });
+  const rulingDigestHex = bytesToHex(await sha256(utf8Bytes(JSON.stringify(body))));
+  let rulingSignature;
+  if (typeof signDigest === "function") {
+    rulingSignature = await signDigest(rulingDigestHex);
+  } else if (authSigner && typeof authSigner.signDigest === "function") {
+    rulingSignature = await authSigner.signDigest(rulingDigestHex);
+  } else if (/^[0-9a-f]{64}$/i.test(String(skHex || ""))) {
+    rulingSignature = (await signer("BIP340_SIGN", { skHex, msgHex: rulingDigestHex, auxHex: randomHex(32) })).sigHex;
+  } else {
+    throw new Error("RULING_SIGNER_REQUIRED");
+  }
+  return { ...body, rulingDigestHex, rulingSignature };
+}
+
+export async function verifyArbiterRuling({
+  ruling,
+  contract,
+  contractDigestHex,
+  plan = null,
+  expectedPlanKind = null,
+  groupPubHex = null,
+  depositAddress = null,
+  ovkHex = null,
+  depositInputsHex = null,
+  signer
+}) {
+  if (!ruling || typeof ruling !== "object" || ruling.format !== RULING_FORMAT) {
+    throw new Error("ARBITER_RULING_REQUIRED");
+  }
+  const body = canonicalRulingBody(ruling);
+  if (body.tradeId !== String(contract.tradeId)) throw new Error("RULING_TRADE_ID_MISMATCH");
+  if (body.contractDigestHex !== String(contractDigestHex || "").toLowerCase()) throw new Error("RULING_CONTRACT_MISMATCH");
+  if (body.arbiterNostrPub !== String(contract.arbiterNostrPub || "").toLowerCase()) throw new Error("RULING_ARBITER_MISMATCH");
+  if (![1, 2].includes(body.winnerRole)) throw new Error("BAD_RULING_WINNER");
+  const wantKind = body.winnerRole === 2 ? "DISPUTE_SELLER_WINS" : "DISPUTE_BUYER_WINS";
+  const wantCoal = body.winnerRole === 2 ? [2, 3] : [1, 3];
+  if (body.planKind !== wantKind) throw new Error("RULING_PLAN_MISMATCH");
+  if (expectedPlanKind && body.planKind !== expectedPlanKind) throw new Error("RULING_PLAN_MISMATCH");
+  if (JSON.stringify(body.coalition) !== JSON.stringify(wantCoal)) throw new Error("RULING_COALITION_MISMATCH");
+  if (!/^[0-9a-f]{64}$/.test(body.groupPubHex) || !body.depositAddress) throw new Error("RULING_CEREMONY_MISSING");
+  if (!/^[0-9a-f]{64}$/.test(body.ovkHash) || !/^[0-9a-f]{64}$/.test(body.depositSetDigest)) {
+    throw new Error("RULING_BINDING_MISSING");
+  }
+  if (groupPubHex && body.groupPubHex !== String(groupPubHex).toLowerCase()) throw new Error("RULING_GROUP_PUB_MISMATCH");
+  if (depositAddress && body.depositAddress !== String(depositAddress)) throw new Error("RULING_DEPOSIT_ADDRESS_MISMATCH");
+  if (ovkHex && body.ovkHash !== (await computeOvkHashHex(ovkHex))) throw new Error("RULING_OVK_MISMATCH");
+  if (depositInputsHex && body.depositSetDigest !== (await computeDepositSetDigest(depositInputsHex))) {
+    throw new Error("RULING_DEPOSIT_SET_MISMATCH");
+  }
+  if (plan) {
+    if (Array.isArray(plan.coalition) && JSON.stringify([...plan.coalition].sort((a, b) => a - b)) !== JSON.stringify(body.coalition)) {
+      throw new Error("RULING_PLAN_MISMATCH");
+    }
+    if (body.primaryRecipient !== String(plan.primaryRecipient || plan.recipient || "")) throw new Error("RULING_PLAN_MISMATCH");
+    if (body.secondaryRecipient !== String(plan.secondaryRecipient || "")) throw new Error("RULING_PLAN_MISMATCH");
+    if (body.secondaryAmount !== String(plan.secondaryAmount || "0")) throw new Error("RULING_PLAN_MISMATCH");
+    if (body.feeAddress !== String(plan.feeAddress || "")) throw new Error("RULING_PLAN_MISMATCH");
+    if (body.feeBps !== Number(plan.feeBps || 0)) throw new Error("RULING_PLAN_MISMATCH");
+    if (body.feeBaseAmount !== String(plan.feeBaseAmount || "0")) throw new Error("RULING_PLAN_MISMATCH");
+  }
+  const expectedDigest = bytesToHex(await sha256(utf8Bytes(JSON.stringify(body))));
+  if (String(ruling.rulingDigestHex || "").toLowerCase() !== expectedDigest) throw new Error("BAD_RULING_DIGEST");
+  if (!/^[0-9a-f]{128}$/i.test(String(ruling.rulingSignature || ""))) throw new Error("BAD_RULING_SIGNATURE");
+  const ok = await signer("BIP340_VERIFY", {
+    pubHex: body.arbiterNostrPub,
+    msgHex: expectedDigest,
+    sigHex: String(ruling.rulingSignature).toLowerCase()
+  });
+  if (!ok || !ok.valid) throw new Error("BAD_RULING_SIGNATURE");
+  return { ...body, rulingDigestHex: expectedDigest };
+}
 
 function canonicalDisputeBody(ticket) {
   const out = {};
@@ -526,11 +733,37 @@ export async function runRelease({ activeTrade, signer, relays = [], onPayoutRev
         sellerRefundAddress: contract.sellerRefundAddress,
         feeAddress: PROTOCOL_FEE_ADDRESS
       });
+      const resolvedOvkHex = activeTrade.ovkHex || (ceremony.viewScalarHex
+        ? await deriveDeterministicEscrowOvkHex({ contractDigestHex: verified.digestHex, viewScalarHex: ceremony.viewScalarHex })
+        : randomHex(32));
       let plan;
       if (mode === "CANCEL_REFUND") {
         plan = { ...escrow.plans.preFiatCancel, coalition: [ceremony.roleIndex, 3] };
       } else if (activeTrade.disputed || activeTrade.feeRouting === "ARBITER") {
-        plan = ceremony.roleIndex === 2 ? escrow.plans.disputeSellerWins : escrow.plans.disputeBuyerWins;
+        const ruling = activeTrade.arbiterRuling || null;
+        if (!ruling || ruling.format !== RULING_FORMAT) {
+          throw new Error("ARBITER_RULING_REQUIRED");
+        }
+        plan = ruling.planKind === "DISPUTE_SELLER_WINS"
+          ? escrow.plans.disputeSellerWins
+          : ruling.planKind === "DISPUTE_BUYER_WINS"
+            ? escrow.plans.disputeBuyerWins
+            : null;
+        if (!plan) throw new Error("BAD_RULING_PLAN_KIND");
+        await verifyArbiterRuling({
+          ruling,
+          contract,
+          contractDigestHex: verified.digestHex,
+          plan,
+          groupPubHex: ceremony.groupPubHex,
+          depositAddress: ceremony.depositAddress,
+          ovkHex: resolvedOvkHex,
+          depositInputsHex: activeTrade.depositInputsHex,
+          signer
+        });
+        if (!plan.coalition.includes(ceremony.roleIndex)) {
+          throw new Error("LOCAL_PARTY_NOT_RULING_WINNER");
+        }
       } else {
         plan = escrow.plans.happyRelease;
       }
@@ -543,7 +776,7 @@ export async function runRelease({ activeTrade, signer, relays = [], onPayoutRev
         feeBps: plan.feeBps,
         feeBaseAmount: plan.feeBaseAmount.toString(),
         inputsHex: activeTrade.depositInputsHex,
-        ovkHex: activeTrade.ovkHex || randomHex(32)
+        ovkHex: resolvedOvkHex
       });
       return { ...res, groupPubHex: ceremony.groupPubHex, txBytes: res.txHex.length / 2 };
     }
@@ -859,7 +1092,7 @@ export async function mountArbiterDesk({
             feeBps: PROTOCOL_FEE_BPS_NUM,
             feeBaseAmount: String(c.amountAtomic),
             inputsHex,
-            ovkHex: trade.ovkHex || randomHex(32)
+            ovkHex: trade.ovkHex || (trade.ceremony.viewScalarHex ? await deriveDeterministicEscrowOvkHex({ contractDigestHex: verified.digestHex, viewScalarHex: trade.ceremony.viewScalarHex }) : randomHex(32))
           })
         : await trade.ceremony.runTxCeremony({
             coalition: side === "buyer" ? [1, 3] : [2, 3],
@@ -884,18 +1117,35 @@ export async function mountArbiterDesk({
 
   async function handleInvite(msg, ev) {
     const tradeId = String((msg && msg.trade_id) || "").trim();
-    if (!tradeId || desk.trades.has(tradeId) || desk.inflightInvites.has(tradeId)) return;
+    if (!tradeId || tradeId.length > 96 || desk.trades.has(tradeId) || desk.inflightInvites.has(tradeId)) return;
     if (!msg.contract || !msg.contractSignatures) return;
+    if (desk.trades.size >= 64 || desk.activeDkgs >= 4) return;
     const sender = String((ev && ev.pubkey) || "").toLowerCase();
-    const senderCount = desk.senderInviteCounts.get(sender) || 0;
-    if (desk.trades.size >= 64 || desk.activeDkgs >= 4 || senderCount >= 4) return;
     desk.inflightInvites.add(tradeId);
     desk.activeDkgs += 1;
-    desk.senderInviteCounts.set(sender, senderCount + 1);
     let stored = false;
     try {
       const check = await verifyAnyTradeContract({ contract: msg.contract, signatures: msg.contractSignatures, signer: signerCall });
       const contract = check.contract;
+      const allowedSenders = [
+        contract.buyerRoomPubHex, contract.sellerRoomPubHex,
+        contract.buyerNostrPub, contract.sellerNostrPub
+      ].map((x) => String(x || "").toLowerCase());
+      if (!allowedSenders.includes(sender)) throw new Error("INVITE_SENDER_NOT_CONTRACT_PARTY");
+      const now = Date.now();
+      for (const [k, rec] of desk.senderInviteCounts.entries()) {
+        if (now - rec.ts > 600000) desk.senderInviteCounts.delete(k);
+      }
+      for (const party of [contract.buyerNostrPub, contract.sellerNostrPub]) {
+        const cur = desk.senderInviteCounts.get(party);
+        if (cur && cur.count >= 4) throw new Error("INVITE_PARTY_RATE_LIMITED");
+      }
+      if (desk.senderInviteCounts.size < 256) {
+        for (const party of [contract.buyerNostrPub, contract.sellerNostrPub]) {
+          const cur = desk.senderInviteCounts.get(party);
+          desk.senderInviteCounts.set(party, { count: (cur ? cur.count : 0) + 1, ts: cur ? cur.ts : now });
+        }
+      }
       if (contract.tradeId !== tradeId) throw new Error("INVITE_TRADE_CONTRACT_MISMATCH");
       const selfPub = authSigner.pubkey.toLowerCase();
       if (contract.arbiterNostrPub !== selfPub) throw new Error("INVITE_WRONG_ARBITER");

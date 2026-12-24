@@ -16,12 +16,13 @@ pub const BOOTSTRAP_OWNER_PUBKEY: &str =
 pub const PROTOCOL_FEE_ADDRESS: &str =
     "85EV6M5kTmkBpaSctZuGVcZ429VcJvgvAYsMaVchp4PLZTSxPF8VXir1QjcuwPWp8Y74vVtQH9h4bLQUWef2dQJsCXxLM4f";
 pub const DEFAULT_RELAYS: [&str; 5] = [
+    "wss://transport.monerosouk.com",
+    "wss://relay.monostr.com",
     "wss://relay.primal.net",
-    "wss://relay.snort.social",
     "wss://nos.lol",
-    "wss://offchain.pub",
     "wss://relay.damus.io",
 ];
+pub const DEFAULT_SENTINEL_PUBKEY: &str = "34deb7c4b668d2864c9e22e69939cb4e94d03f0949d83d26417f4b87bb96bfc2";
 const MAX_NIP44_B64: usize = 131_072;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -180,14 +181,14 @@ pub fn build_nip69_order_event(
         vec!["asset".into(), "XMR".into()],
         vec!["bond".into(), deposit_bps.to_string()],
         vec!["tier0".into(), if allow_tier0 { "1" } else { "0" }.into()],
-        vec!["arbiter".into(), BOOTSTRAP_OWNER_PUBKEY.into()],
+        vec!["arbiter".into(), DEFAULT_SENTINEL_PUBKEY.into()],
         vec!["fee".into(), "0.50% taker / 0% maker".into()],
     ];
     let content = json!({
         "offerId": offer_id, "side": full_side, "currency": cur,
         "rails": rails, "rail": rails[0], "amountMin": amount_min, "amountMax": amount_max,
         "marginBps": margin_bps, "pricingMode": "FLOATING_SPOT", "depositBps": deposit_bps,
-        "allowFirstBuyZeroDeposit": allow_tier0, "arbiterPubHex": BOOTSTRAP_OWNER_PUBKEY,
+        "allowFirstBuyZeroDeposit": allow_tier0, "arbiterPubHex": DEFAULT_SENTINEL_PUBKEY,
         "status": "pending", "fee": "0.50% taker / 0% maker"
     }).to_string();
     sign_event(sk_hex, KIND_P2P_ORDER, tags, content, None)
@@ -234,6 +235,6 @@ pub fn parse_order_event(ev: &NostrEvent) -> Option<OrderSummary> {
         maker_nym: format_anon_nym(&ev.pubkey).display, created_at: ev.created_at,
         side, currency, rails, amount_min, amount_max, margin_bps,
         deposit_bps: deposit_bps.clamp(1500, 3000), allow_tier0,
-        arbiter_pub_hex: BOOTSTRAP_OWNER_PUBKEY.into(),
+        arbiter_pub_hex: DEFAULT_SENTINEL_PUBKEY.into(),
     })
 }

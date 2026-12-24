@@ -141,11 +141,27 @@ fn extract_tx_keys(extra: &[u8]) -> Result<(Vec<[u8; 32]>, Vec<[u8; 32]>), i32> 
 }
 
 fn eight_ecdh(tx_key: &[u8; 32], view: &curve25519_dalek::scalar::Scalar) -> Result<[u8; 32], i32> {
+  use curve25519_dalek::traits::Identity as _;
   let pt = curve25519_dalek::edwards::CompressedEdwardsY(*tx_key)
     .decompress()
     .ok_or(-2)?;
+  if pt.mul_by_cofactor() == curve25519_dalek::edwards::EdwardsPoint::identity() {
+    return Err(-2);
+  }
   let d = pt * view;
   Ok(d.mul_by_cofactor().compress().to_bytes())
+}
+
+pub fn monero_tx_hash(tx_blob: &[u8]) -> Result<[u8; 32], i32> {
+  if tx_blob.is_empty() {
+    return Err(-1);
+  }
+  let mut rd = &tx_blob[..];
+  let tx: Transaction = Transaction::read(&mut rd).map_err(|_| -2)?;
+  if !rd.is_empty() {
+    return Err(-2);
+  }
+  Ok(tx.hash())
 }
 
 fn decrypt_commitment(shared: MScalar, enc: &EncryptedAmount) -> Result<(MScalar, u64), i32> {

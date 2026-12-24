@@ -11,7 +11,7 @@ use crate::nostr::{
     nip44_decrypt_str, nip44_encrypt_str, random_bytes_32, random_hex, sign_event, verify_event,
     NostrEvent, KIND_GIFT_WRAP, PROTOCOL_FEE_ADDRESS,
 };
-use crate::socks_ws::{connect_relay_ws, send_text_frame, RelaySocket};
+use crate::socks_ws::{connect_relay_ws_with_ctl, send_text_frame, RelaySocket, MAX_WS_BYTES};
 
 pub const KIND_ROOM_RUMOR: u32 = 24200;
 
@@ -40,13 +40,30 @@ pub struct EscrowSignResult {
     pub tx_lock_digest_hex: String,
 }
 
+const VALID_ROUNDS: &[&str] = &[
+    "ID_PUB", "DKG_R1", "DKG_R2", "DKG_FINALIZED",
+    "SIGN_PROPOSAL", "SIGN_PREPROCESS", "SIGN_SHARE", "SIGN_COMPLETE",
+    "TX_PROPOSAL", "TX_PREPROCESS", "TX_SHARE", "TX_COMPLETE",
+    "ESCROW_PROPOSAL", "ESCROW_PREPROCESS", "ESCROW_SHARE", "ESCROW_COMPLETE",
+];
+
+fn valid_round_and_attempt(round: &str, attempt: &str) -> bool {
+    if !VALID_ROUNDS.contains(&round) {
+        return false;
+    }
+    if matches!(round, "ID_PUB" | "DKG_R1" | "DKG_R2" | "DKG_FINALIZED") {
+        return attempt.is_empty();
+    }
+    attempt.is_empty() || (attempt.len() == 16 && attempt.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
 pub struct RoomSession {
     pub trade_id: String,
     pub role: u16,
     pub room_seed_hex: String,
     pub room_pub_hex: String,
     pub peers: Vec<Peer>,
-    pub ws: RelaySocket,
+    pub sockets: Vec<RelaySocket>,
     seq: u64,
     seen_ids: HashSet<String>,
     received: HashMap<String, Value>,
@@ -61,25 +78,59 @@ impl RoomSession {
         relay_url: &str,
         socks5_proxy: Option<&str>,
     ) -> Result<Self, String> {
+        let urls: Vec<String> = relay_url
+            .split(',')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+        Self::connect_relays(trade_id, role, room_seed_hex, peers, &urls, socks5_proxy)
+    }
+
+    pub fn connect_relays(
+        trade_id: &str,
+        role: u16,
+        room_seed_hex: &str,
+        peers: Vec<Peer>,
+        relay_urls: &[String],
+        socks5_proxy: Option<&str>,
+    ) -> Result<Self, String> {
+        if relay_urls.is_empty() {
+            return Err("NO_RELAYS_CONFIGURED".into());
+        }
         let self_peer = peers
             .iter()
             .find(|p| p.role == role)
             .ok_or_else(|| "SELF_NOT_IN_PEERS".to_string())?;
         let room_pub_hex = self_peer.room_pub_hex.to_ascii_lowercase();
-        let mut ws = connect_relay_ws(relay_url, socks5_proxy, Duration::from_secs(10))?;
-        if let MaybeTlsStream::Plain(s) = ws.get_ref() {
-            let _ = s.set_read_timeout(Some(Duration::from_millis(120)));
-        }
         let sub_id = format!("rm-{}-{}", role, random_hex(4)?);
         let req = json!(["REQ", sub_id, {"kinds": [KIND_GIFT_WRAP], "#p": [&room_pub_hex], "limit": 100}]).to_string();
-        send_text_frame(&mut ws, req)?;
+        let mut sockets = Vec::new();
+        let mut last_err = String::from("NO_RELAY_CONNECTED");
+        for url in relay_urls {
+            match connect_relay_ws_with_ctl(url, socks5_proxy, Duration::from_secs(10)) {
+                Ok((mut ws, ctl)) => {
+                    if send_text_frame(&mut ws, req.clone()).is_ok() {
+                        if let Some(s) = ctl {
+                            let _ = s.set_read_timeout(Some(Duration::from_millis(60)));
+                        } else if let MaybeTlsStream::Plain(s) = ws.get_ref() {
+                            let _ = s.set_read_timeout(Some(Duration::from_millis(60)));
+                        }
+                        sockets.push(ws);
+                    }
+                }
+                Err(e) => last_err = e,
+            }
+        }
+        if sockets.is_empty() {
+            return Err(last_err);
+        }
         Ok(Self {
             trade_id: trade_id.to_string(),
             role,
             room_seed_hex: room_seed_hex.to_ascii_lowercase(),
             room_pub_hex,
             peers,
-            ws,
+            sockets,
             seq: 0,
             seen_ids: HashSet::new(),
             received: HashMap::new(),
@@ -108,7 +159,16 @@ impl RoomSession {
             let ct = nip44_encrypt_str(&self.room_seed_hex, &peer.room_pub_hex, &rumor)?;
             let outer_sk = random_hex(32)?;
             let ev = sign_event(&outer_sk, KIND_GIFT_WRAP, vec![vec!["p".into(), peer.room_pub_hex.clone()]], ct, None)?;
-            send_text_frame(&mut self.ws, json!(["EVENT", ev]).to_string())?;
+            let frame = json!(["EVENT", ev]).to_string();
+            let mut sent_any = false;
+            for ws in &mut self.sockets {
+                if send_text_frame(ws, frame.clone()).is_ok() {
+                    sent_any = true;
+                }
+            }
+            if !sent_any {
+                return Err("ALL_ROOM_RELAYS_SEND_FAILED".into());
+            }
         }
         Ok(())
     }
@@ -120,35 +180,56 @@ impl RoomSession {
     }
 
     fn poll_once(&mut self) -> Result<(), String> {
-        match self.ws.read() {
-            Ok(Message::Text(txt)) => {
-                let Ok(arr) = serde_json::from_str::<Value>(&txt) else { return Ok(()); };
-                if arr.get(0).and_then(Value::as_str) != Some("EVENT") { return Ok(()); }
-                let Some(v) = arr.get(2) else { return Ok(()); };
-                let Ok(ev) = serde_json::from_value::<NostrEvent>(v.clone()) else { return Ok(()); };
-                if !self.seen_ids.insert(ev.id.clone()) || !verify_event(&ev) || ev.kind != KIND_GIFT_WRAP {
-                    return Ok(());
+        let mut alive = 0usize;
+        for ws in &mut self.sockets {
+            match ws.read() {
+                Ok(Message::Text(txt)) => {
+                    alive += 1;
+                    if txt.len() > MAX_WS_BYTES { continue; }
+                    let Ok(arr) = serde_json::from_str::<Value>(&txt) else { continue; };
+                    if arr.get(0).and_then(Value::as_str) != Some("EVENT") { continue; }
+                    let Some(v) = arr.get(2) else { continue; };
+                    let Ok(mut ev) = serde_json::from_value::<NostrEvent>(v.clone()) else { continue; };
+                    ev.id = ev.id.to_ascii_lowercase();
+                    if ev.kind != KIND_GIFT_WRAP || self.seen_ids.contains(&ev.id) || !verify_event(&ev) {
+                        continue;
+                    }
+                    if self.seen_ids.len() >= 2048 {
+                        self.seen_ids.clear();
+                    }
+                    self.seen_ids.insert(ev.id.clone());
+                    for peer in &self.peers {
+                        if peer.role == self.role { continue; }
+                        let Ok(plain) = nip44_decrypt_str(&self.room_seed_hex, &peer.room_pub_hex, &ev.content) else { continue; };
+                        let Ok(rumor) = serde_json::from_str::<Value>(&plain) else { continue; };
+                        if rumor.get("trade_id").and_then(Value::as_str) != Some(self.trade_id.as_str()) { continue; }
+                        if rumor.get("role").and_then(Value::as_u64) != Some(peer.role as u64) { continue; }
+                        let Some(round) = rumor.get("round").and_then(Value::as_str) else { continue; };
+                        let attempt = rumor.get("attempt").and_then(Value::as_str).unwrap_or("");
+                        if !valid_round_and_attempt(round, attempt) || self.received.len() >= 64 {
+                            continue;
+                        }
+                        let Some(payload) = rumor.get("payload").cloned() else { continue; };
+                        let k = Self::key(round, peer.role, attempt);
+                        self.received.entry(k).or_insert(payload);
+                        break;
+                    }
                 }
-                for peer in &self.peers {
-                    if peer.role == self.role { continue; }
-                    let Ok(plain) = nip44_decrypt_str(&self.room_seed_hex, &peer.room_pub_hex, &ev.content) else { continue; };
-                    let Ok(rumor) = serde_json::from_str::<Value>(&plain) else { continue; };
-                    if rumor.get("trade_id").and_then(Value::as_str) != Some(self.trade_id.as_str()) { continue; }
-                    if rumor.get("role").and_then(Value::as_u64) != Some(peer.role as u64) { continue; }
-                    let Some(round) = rumor.get("round").and_then(Value::as_str) else { continue; };
-                    let attempt = rumor.get("attempt").and_then(Value::as_str).unwrap_or("");
-                    let Some(payload) = rumor.get("payload").cloned() else { continue; };
-                    let k = Self::key(round, peer.role, attempt);
-                    self.received.entry(k).or_insert(payload);
-                    break;
+                Ok(Message::Ping(p)) => {
+                    alive += 1;
+                    let _ = ws.send(Message::Pong(p));
                 }
-                Ok(())
+                Err(WsError::Io(e)) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+                    alive += 1;
+                }
+                Err(_) => {}
+                _ => { alive += 1; }
             }
-            Ok(Message::Ping(p)) => { let _ = self.ws.send(Message::Pong(p)); Ok(()) }
-            Err(WsError::Io(e)) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => Ok(()),
-            Err(e) => Err(format!("ROOM_WS_ERR:{e}")),
-            _ => Ok(()),
         }
+        if alive == 0 {
+            return Err("ALL_ROOM_RELAYS_DISCONNECTED".into());
+        }
+        Ok(())
     }
 
     fn wait_for(&mut self, round: &str, roles: &[u16], attempt: Option<&str>, timeout: Duration) -> Result<String, String> {

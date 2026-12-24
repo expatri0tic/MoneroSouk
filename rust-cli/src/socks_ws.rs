@@ -1,11 +1,14 @@
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::time::Duration;
+use tungstenite::protocol::WebSocketConfig;
 use tungstenite::stream::MaybeTlsStream;
 use tungstenite::{client_tls_with_config, Message, WebSocket};
 use url::Url;
 
 pub type RelaySocket = WebSocket<MaybeTlsStream<TcpStream>>;
+
+pub const MAX_WS_BYTES: usize = 262_144;
 
 /// Connect over SOCKS5 with ATYP=0x03 (remote DNS) so hostnames never leak outside Tor.
 pub fn connect_via_socks5(
@@ -66,11 +69,11 @@ pub fn connect_via_socks5(
     Ok(stream)
 }
 
-pub fn connect_relay_ws(
+pub fn connect_relay_ws_with_ctl(
     relay_url: &str,
     socks5_proxy: Option<&str>,
     timeout: Duration,
-) -> Result<RelaySocket, String> {
+) -> Result<(RelaySocket, Option<TcpStream>), String> {
     let parsed = Url::parse(relay_url).map_err(|e| format!("BAD_RELAY_URL:{e}"))?;
     let scheme = parsed.scheme();
     if scheme != "ws" && scheme != "wss" {
@@ -97,9 +100,21 @@ pub fn connect_relay_ws(
         s
     };
 
-    let (ws, _) = client_tls_with_config(relay_url, tcp, None, None)
+    let ctl = tcp.try_clone().ok();
+    let mut cfg = WebSocketConfig::default();
+    cfg.max_message_size = Some(MAX_WS_BYTES);
+    cfg.max_frame_size = Some(MAX_WS_BYTES);
+    let (ws, _) = client_tls_with_config(relay_url, tcp, Some(cfg), None)
         .map_err(|e| format!("WS_HANDSHAKE:{e}"))?;
-    Ok(ws)
+    Ok((ws, ctl))
+}
+
+pub fn connect_relay_ws(
+    relay_url: &str,
+    socks5_proxy: Option<&str>,
+    timeout: Duration,
+) -> Result<RelaySocket, String> {
+    connect_relay_ws_with_ctl(relay_url, socks5_proxy, timeout).map(|(ws, _)| ws)
 }
 
 pub fn send_text_frame(ws: &mut RelaySocket, text: String) -> Result<(), String> {

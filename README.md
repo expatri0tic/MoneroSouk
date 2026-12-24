@@ -10,9 +10,9 @@
 
 ---
 
-> **MAINNET BETA v0.2.0-beta.8:** MoneroSouk is early open-source software under active development and has **not** received an independent security audit. Mainnet beta caps each trade at **1 XMR**. Use only small amounts at your own risk. Verify all release artifacts with GPG ([`VERIFYING.md`](VERIFYING.md)) before running.
+> **MAINNET BETA v0.2.0-beta.9:** MoneroSouk is early open-source software under active development and has **not** received an independent security audit. Mainnet beta caps each trade at **1 XMR**. Use only small amounts at your own risk. Verify all release artifacts with GPG ([`VERIFYING.md`](VERIFYING.md)) before running.
 
-## What's New in v0.2.0-beta.8
+## What's New in v0.2.0-beta.9
 
 - **Dual-Deposit 2-of-3 Escrow (WASM ABI v7):** Configurable `15%-30%` dual security deposits (`P + D_s` from Seller, `D_b` from Buyer) plus **Tier-0 First-Buy** (`0%` buyer deposit up to `0.15 XMR`, `30 min` window). Protocol fee stays `0.50%` (`50 bps`) on principal `P` (`0%` maker); disputed losers forfeit their security deposit to the winner, and pre-fiat cancellations refund deposits with `0%` protocol fee via Slot #3.
 - **Global NIP-69 (`kind 38383`) Order Book & Zero-Lock Liquidity Desk:** Multi-currency, multi-rail maker corridors with `0 XMR` locked upfront under deterministic Anon Nyms (`adjective-noun-## · #xxxx`).
@@ -42,11 +42,11 @@ Custodial P2P markets become honeypots and shut down under pressure. Desktop-onl
 | **Live Nostr Relay Transport (`kind 1059`)** | Implemented (PR2 core) | Native WebSocket relay client, kind 30078 offers/arbiter profiles, NIP-44 v2 pairwise rooms, per-recipient R2 split; 3-client WebSocket ceremony test passes |
 | **Browser Chain Scan + Broadcast** | Implemented | Curated disjoint community mainnet pools (`node_pools.mjs`), view+spend output scan (`monero_scan.mjs`), single-shot sorted `/get_outs` with >=2 Set A agreement (`chain_sync.mjs`), 0/10 to 10/10 conf stages; clearnet single primary Set A send + failover to Set B, Tor Set B broadcast/failover + Set A verification |
 | **Tor `.onion` + Signed Android APK** | Live | `.onion` mirror live; GPG-signed `arm64-v8a` APK (`com.monerosouk.app`) live on GitHub Releases, Obtainium, and Zapstore (F-Droid recipe included) |
-| **Mainnet Beta / v0.2.0-beta.8** | Live | 1 XMR trade cap, Rust-verified `tx_preprocess` outputs, secret DKG view scalar, canonical NIP-01 verification, SW/WASM SHA-256 checks |
+| **Mainnet Beta / v0.2.0-beta.9** | Live | 1 XMR trade cap, Rust-verified `tx_preprocess` outputs, secret DKG view scalar, canonical NIP-01 verification, SW/WASM SHA-256 checks |
 
 ## Beta Status & Volunteer Arbiters
 
-MoneroSouk is in **Mainnet Beta** (`v0.2.0-beta.8`), unaudited and capped at **1 XMR per trade**. During initial beta, **`expatri0tic` is the bootstrap Slot #3 arbiter**. Release/code authority and Slot #3 dispute authority are concentrated in one person; Slot #3 alone is 1-of-3 and cannot spend without a second key. The live Arbiter Portal and remote Slot #3 desk run at `/arbiter/`.
+MoneroSouk is in **Mainnet Beta** (`v0.2.0-beta.9`), unaudited and capped at **1 XMR per trade**. During initial beta, **`expatri0tic` is the bootstrap Slot #3 arbiter**. Release/code authority and Slot #3 dispute authority are concentrated in one person; Slot #3 alone is 1-of-3 and cannot spend without a second key. The live Arbiter Portal and remote Slot #3 desk run at `/arbiter/`.
 
 - **Beta exit gate:** at least 3 independent volunteer arbiters active; the maintainer steps down from the default arbiter list within **90 days of beta launch**.
 - **Volunteers wanted:** no server, Docker stack, or personal Monero node required. Apply at [`site/arbitrate.html`](site/arbitrate.html) or `/arbitrate.html`. No Nostr account is required; a PGP-signed public proof is accepted for Stasher News, Monero Research Lab/Lounge, GitHub, personal site, X, Matrix, Telegram, or Signal.

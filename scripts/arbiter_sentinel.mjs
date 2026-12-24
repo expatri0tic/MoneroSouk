@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
@@ -47,9 +48,9 @@ export function assertSafeEmailAddress(addr, label = "EMAIL") {
 }
 
 export function safeFileSlug(id) {
-  const clean = String(id || "").replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 96);
-  if (!clean) throw new Error("BAD_TRADE_ID_SLUG");
-  return clean;
+  const s = String(id || "unknown").replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 64);
+  const h = crypto.createHash("sha256").update(String(id || "")).digest("hex").slice(0, 16);
+  return `${s}_${h}`;
 }
 
 export function buildDisputeAlertEmail({
@@ -153,10 +154,63 @@ export async function startArbiterSentinel({
   fs.mkdirSync(disputesDir, { recursive: true, mode: 0o700 });
 
   const trades = new Map();
+  const roomPubToTrade = new Map();
+  const peerPubToTrade = new Map();
   const alertedTrades = new Set();
   const inflight = new Set();
-  const senderCounts = new Map();
+  const partyInviteWindow = new Map();
   let activeDkgs = 0;
+
+  function indexTradeRecord(rec) {
+    if (!rec) return;
+    if (rec.roomPubHex) roomPubToTrade.set(String(rec.roomPubHex).toLowerCase(), rec);
+    const c = rec.contract || {};
+    for (const pk of [c.buyerRoomPubHex, c.sellerRoomPubHex, c.buyerNostrPub, c.sellerNostrPub]) {
+      if (pk) peerPubToTrade.set(String(pk).toLowerCase(), rec);
+    }
+  }
+
+  function unindexTradeRecord(rec) {
+    if (!rec) return;
+    if (rec.roomPubHex) roomPubToTrade.delete(String(rec.roomPubHex).toLowerCase());
+    const c = rec.contract || {};
+    for (const pk of [c.buyerRoomPubHex, c.sellerRoomPubHex, c.buyerNostrPub, c.sellerNostrPub]) {
+      if (pk && peerPubToTrade.get(String(pk).toLowerCase()) === rec) {
+        peerPubToTrade.delete(String(pk).toLowerCase());
+      }
+    }
+  }
+
+  function checkPartyRateLimit(partyKey) {
+    const now = Date.now();
+    for (const [k, rec] of partyInviteWindow.entries()) {
+      if (now - rec.startMs > 600000) partyInviteWindow.delete(k);
+    }
+    const cur = partyInviteWindow.get(partyKey);
+    if (!cur) {
+      if (partyInviteWindow.size >= 512) return false;
+      partyInviteWindow.set(partyKey, { count: 1, startMs: now });
+      return true;
+    }
+    if (cur.count >= 8) return false;
+    cur.count += 1;
+    return true;
+  }
+
+  function evictStaleTradesIfNeeded() {
+    if (trades.size < maxStoredTrades) return;
+    const cutoff = Math.floor(Date.now() / 1000) - 7 * 86400;
+    const ordered = [...trades.values()].sort((a, b) => Number(a.createdAt || 0) - Number(b.createdAt || 0));
+    for (const t of ordered) {
+      if (trades.size < maxStoredTrades) break;
+      if (alertedTrades.has(t.tradeId)) continue;
+      if (Number(t.createdAt || 0) < cutoff || trades.size >= maxStoredTrades) {
+        trades.delete(t.tradeId);
+        unindexTradeRecord(t);
+        try { fs.unlinkSync(path.join(tradesDir, `${safeFileSlug(t.tradeId)}.json`)); } catch (_) {}
+      }
+    }
+  }
 
   for (const name of fs.readdirSync(tradesDir)) {
     if (!name.endsWith(".json")) continue;
@@ -164,6 +218,7 @@ export async function startArbiterSentinel({
       const snap = JSON.parse(fs.readFileSync(path.join(tradesDir, name), "utf8"));
       if (snap && snap.tradeId && snap.keysHex) {
         trades.set(snap.tradeId, snap);
+        indexTradeRecord(snap);
       }
     } catch (_) {}
   }
@@ -190,15 +245,13 @@ export async function startArbiterSentinel({
 
   async function handleInvite(msg, ev) {
     const tradeId = String((msg && msg.trade_id) || "").trim();
-    if (!tradeId || trades.has(tradeId) || inflight.has(tradeId)) return;
+    if (!tradeId || tradeId.length > 96 || trades.has(tradeId) || inflight.has(tradeId)) return;
     if (!msg.contract || !msg.contractSignatures) return;
+    if (activeDkgs >= maxConcurrentDkgs) return;
     const sender = String((ev && ev.pubkey) || "").toLowerCase();
-    const count = senderCounts.get(sender) || 0;
-    if (trades.size >= maxStoredTrades || activeDkgs >= maxConcurrentDkgs || count >= 8) return;
 
     inflight.add(tradeId);
     activeDkgs += 1;
-    senderCounts.set(sender, count + 1);
     try {
       const check = await verifyAnyTradeContract({
         contract: msg.contract,
@@ -206,6 +259,18 @@ export async function startArbiterSentinel({
         signer
       });
       const contract = check.contract;
+      const allowedSenders = [
+        contract.buyerRoomPubHex,
+        contract.sellerRoomPubHex,
+        contract.buyerNostrPub,
+        contract.sellerNostrPub
+      ].map((x) => String(x || "").toLowerCase());
+      if (!allowedSenders.includes(sender)) throw new Error("INVITE_SENDER_NOT_CONTRACT_PARTY");
+      if (!checkPartyRateLimit(contract.buyerNostrPub) || !checkPartyRateLimit(contract.sellerNostrPub)) {
+        throw new Error("INVITE_PARTY_RATE_LIMITED");
+      }
+      evictStaleTradesIfNeeded();
+      if (trades.size >= maxStoredTrades) throw new Error("SENTINEL_STORE_FULL");
       if (contract.tradeId !== tradeId) throw new Error("INVITE_TRADE_ID_MISMATCH");
       if (contract.arbiterNostrPub !== pubHex) throw new Error("INVITE_WRONG_ARBITER");
       if (contract.protocolFeeAddress !== MAINNET_FEE_ADDRESS) throw new Error("INVITE_BAD_PROTOCOL_FEE");
@@ -269,6 +334,7 @@ export async function startArbiterSentinel({
         chatMessages: []
       };
       trades.set(tradeId, record);
+      indexTradeRecord(record);
       persistTrade(record);
     } catch (_) {
     } finally {
@@ -278,10 +344,14 @@ export async function startArbiterSentinel({
   }
 
   async function decryptIncomingGiftWrap(ev) {
-    // Try main arbiter identity key first, then known trade room keys
-    const candidateSeeds = [skHex];
-    for (const t of trades.values()) {
-      if (t.roomSeedHex) candidateSeeds.push(t.roomSeedHex);
+    const pTag = Array.isArray(ev.tags) ? ev.tags.find((t) => Array.isArray(t) && t[0] === "p" && typeof t[1] === "string") : null;
+    const targetPub = pTag ? pTag[1].toLowerCase() : pubHex;
+    const senderPub = String(ev.pubkey || "").toLowerCase();
+    const candidateSeeds = [];
+    if (targetPub === pubHex) candidateSeeds.push(skHex);
+    const matched = roomPubToTrade.get(targetPub) || peerPubToTrade.get(senderPub);
+    if (matched && matched.roomSeedHex && !candidateSeeds.includes(matched.roomSeedHex)) {
+      candidateSeeds.push(matched.roomSeedHex);
     }
     for (const seed of candidateSeeds) {
       try {

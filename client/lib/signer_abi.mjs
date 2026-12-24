@@ -32,7 +32,8 @@ export const SIGNER_OPS = new Set([
   "NIP44_MESSAGE_KEYS",
   "NIP44_ENCRYPT",
   "NIP44_DECRYPT",
-  "MONERO_DERIVE_OUTPUT_KEY"
+  "MONERO_DERIVE_OUTPUT_KEY",
+  "MONERO_TX_HASH"
 ]);
 function hexToBytes(hex) {
   if (typeof hex !== "string" || hex.length % 2 !== 0 || !/^[0-9a-fA-F]*$/.test(hex)) {
@@ -456,6 +457,13 @@ export function createSignerAbi(e) {
         )
       );
       return { keyHex: toHex(out) };
+    }
+    if (op === "MONERO_TX_HASH") {
+      const tx = hexToBytes(payload.txHex);
+      const out = abiCall([tx], 64, (ex, p, o, cap) =>
+        ex.xmr_monero_tx_hash(p[0], tx.length, o, cap)
+      );
+      return { txidHex: toHex(out) };
     }
     throw new Error(`UNKNOWN_SIGNER_OP: ${op}`);
   }
