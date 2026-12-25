@@ -2202,8 +2202,8 @@ test("34: GBP + global currencies, universal custom payment methods, and homepag
     assert.ok(covered.has(code), `${code} must have default arbiter coverage`);
   }
   const idx = fs.readFileSync(path.join(ROOT, "client/index.html"), "utf8");
-  assert.ok(idx.includes('id="inp-custom-rail"'));
-  assert.ok(idx.includes('id="inp-custom-cur"'));
+  assert.ok(idx.includes('id="mk-custom-rail"'));
+  assert.ok(idx.includes('id="mk-custom-cur"'));
   assert.ok(idx.includes("script-src 'self' 'wasm-unsafe-eval'"), "CSP must permit WASM");
   const home = fs.readFileSync(path.join(ROOT, "site/index.html"), "utf8");
   assert.equal(home.includes("<h3>Open source</h3>"), false, "redundant Open source tile removed");
@@ -2899,11 +2899,11 @@ test("41: beta.6 Chunk 2C pure trading PWA (no arbiter portal in app, anon nym p
   assert.equal(app.includes("arbiter_portal.mjs"), false);
   assert.equal(app.includes("arbiter_auth.mjs"), false);
 
-  // Anon Nym badge + encrypted Nym backup, NIP-69 order book, Liquidity Desk & 2-leg funding UI present
+  // UDL v0.3.0-beta.1 shell: Two-card home, Profile pill, 4-shelf Settings, wizards, bottom nav & 2-leg funding UI
   for (const id of [
-    "nym-pill", "flt-currency", "flt-side", "flt-rail", "sel-deposit-bps", "chk-tier0",
-    "inp-buyer-deposit-txid", "btn-cancel-refund", "desk-max-xmr", "desk-deposit-bps",
-    "mk-rails-box", "btn-add-corridor", "desk-rows-list", "btn-export-nym", "btn-import-nym"
+    "nym-pill", "card-see-offers", "card-create-offer", "flt-currency", "flt-side", "flt-rail",
+    "chk-tier0", "inp-buyer-deposit-txid", "btn-cancel-refund", "desk-deposit-bps",
+    "mk-rails-box", "desk-rows-list", "btn-export-nym", "btn-import-nym", "bottom-nav"
   ]) {
     assert.ok(html.includes(`id="${id}"`), `client/index.html missing #${id}`);
   }
@@ -3988,7 +3988,7 @@ test("50: beta.9 wash-resistant dual-signed reputation, local bank-name commitme
 
   // 3) Progressive UI elements, loopback-only Android proxy guard, and docs/CLI.md
   const html = fs.readFileSync(path.join(ROOT, "client/index.html"), "utf8");
-  for (const id of ["room-stepper", "room-human-guide", "wrap-bank-check", "adv-proxy-uri", "btn-commit-bank"]) {
+  for (const id of ["room-stepper", "room-timer-box", "wrap-name-match-guard", "adv-proxy-uri", "btn-save-pm"]) {
     assert.ok(html.includes(`id="${id}"`), `missing #${id}`);
   }
   const mainJava = fs.readFileSync(path.join(ROOT, "android/app/src/main/java/com/monerosouk/app/MainActivity.java"), "utf8");
@@ -4155,5 +4155,36 @@ test("51: v0.3.0-beta.1 lit-candle icon, payment buckets, two-timer bank holds, 
     }),
     /TESTIMONIAL_TOO_LONG/
   );
+});
+
+test("52: v0.3.0-beta.1 UDL UI (zero visible NIP jargon, zero sliders, 2-card Home, 4-shelf Settings, APK touch targets & RTL bdi)", () => {
+  const html = fs.readFileSync(path.join(ROOT, "client/index.html"), "utf8");
+  const css = fs.readFileSync(path.join(ROOT, "client/styles.css"), "utf8");
+  const app = fs.readFileSync(path.join(ROOT, "client/app.js"), "utf8");
+
+  // 1) Zero visible NIP jargon, zero sliders, zero oracle source spam, zero Airgapped Vault Fingerprint
+  assert.equal(/\bNIP-?\d+\b/i.test(html), false, "client/index.html must never show NIP jargon");
+  assert.equal(html.includes('type="range"'), false, "zero sliders allowed in client/index.html");
+  assert.equal(html.includes("coingecko"), false, "no raw price oracle feed spam in HTML");
+  assert.equal(html.includes("Airgapped Vault Fingerprint"), false, "no Airgapped Vault Fingerprint in HTML");
+  assert.equal(/<header[^>]*>[\s\S]*?<img\b/i.test(html), false, "lantern icon must not appear inside app topbar");
+
+  // 2) Two-card UDL Home + (i) buttons + quiet 3-tab bottom bar + 4 closed Settings shelves
+  for (const id of [
+    "view-home", "card-see-offers", "card-create-offer", "info-popover",
+    "nav-home", "nav-trades", "nav-offers",
+    "shelf-payments", "shelf-language", "shelf-network", "shelf-advanced",
+    "inp-custom-node", "btn-pct-up", "btn-pct-down", "chk-no-newbies",
+    "btn-flag-mismatch", "btn-funds-received", "inp-testimonial", "star-picker"
+  ]) {
+    assert.ok(html.includes(`id="${id}"`), `missing UDL element #${id}`);
+  }
+  assert.ok(html.includes('id="chk-no-newbies" type="checkbox" checked'), "No 0-deposit newcomers ON by default");
+
+  // 3) APK vs Web touch sizing & <bdi> RTL directional isolation
+  assert.ok(css.includes("body.is-apk .pct-arrow"), "APK touch dimensions defined for 0.1% arrows");
+  assert.ok(app.includes('document.body.classList.add("is-apk")'), "Android APK touch class applied");
+  assert.ok(app.includes('document.createElement("bdi")'), "dynamic numbers and handles isolated in <bdi>");
+  assert.ok(app.includes("nym.humanName"), "Profile pill displays clean humanName without hex salt");
 });
 

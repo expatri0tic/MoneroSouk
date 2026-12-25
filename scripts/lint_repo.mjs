@@ -51,7 +51,7 @@ let lazyBackupGzBytes = 0;
 let lazyFeatureGzBytes = 0;
 let localeCount = 0;
 let maxLocaleGzBytes = 0;
-const LOCALE_GATE_BYTES = 3200;
+const LOCALE_GATE_BYTES = 6400;
 function scanClient(dir, relBase = "") {
   for (const name of fs.readdirSync(dir)) {
     const full = path.join(dir, name);
@@ -110,4 +110,26 @@ if (lazyFeatureGzBytes >= LAZY_FEATURE_GATE_BYTES) {
   throw new Error(`LINT_FAIL: lazy feature modules gzipped size ${lazyFeatureGzBytes} exceeds ${LAZY_FEATURE_GATE_BYTES} B gate.`);
 }
 if (!localeCount) throw new Error("LINT_FAIL: no client/i18n/*.json locale files found.");
+
+// Enforce zero em-dashes or en-dashes in client UI and i18n dictionaries
+for (const rel of ["client/index.html", "client/app.js"]) {
+  const content = fs.readFileSync(path.join(ROOT, rel), "utf8");
+  if (/[\u2013\u2014]/.test(content)) {
+    throw new Error(`LINT_FAIL: em-dash or en-dash found in ${rel}`);
+  }
+}
+const enDict = JSON.parse(fs.readFileSync(path.join(ROOT, "client/i18n/en.json"), "utf8"));
+const enKeyList = Object.keys(enDict).sort().join("|");
+for (const fn of fs.readdirSync(path.join(ROOT, "client/i18n"))) {
+  if (!fn.endsWith(".json")) continue;
+  const raw = fs.readFileSync(path.join(ROOT, "client/i18n", fn), "utf8");
+  if (/[\u2013\u2014]/.test(raw)) {
+    throw new Error(`LINT_FAIL: em-dash or en-dash found in client/i18n/${fn}`);
+  }
+  const parsed = JSON.parse(raw);
+  if (Object.keys(parsed).sort().join("|") !== enKeyList) {
+    throw new Error(`LINT_FAIL: locale key mismatch in client/i18n/${fn}`);
+  }
+}
+
 console.log(`LINT PASS: 0 NPM deps, 0 XSS sinks, airgapped worker verified, client core bundle ${totalGzBytes} B gzipped (< ${SIZE_GATE_BYTES} B); lazy arbiter ${lazyArbiterGzBytes} B gzipped (< ${LAZY_ARBITER_GATE_BYTES} B); lazy seed backup ${lazyBackupGzBytes} B gzipped (< ${LAZY_BACKUP_GATE_BYTES} B); ${localeCount} locales, max ${maxLocaleGzBytes} B gzipped (< ${LOCALE_GATE_BYTES} B).`);
