@@ -4188,3 +4188,71 @@ test("52: v0.3.0-beta.1 UDL UI (zero visible NIP jargon, zero sliders, 2-card Ho
   assert.ok(app.includes("nym.humanName"), "Profile pill displays clean humanName without hex salt");
 });
 
+test("53: v0.3.0-beta.1 cypherpunk /plain/ portal (zero NIP jargon, CLI downloads & MAN page) + Rust CLI take/pay-account/man", async () => {
+  const os = await import("node:os");
+  const { execFileSync } = await import("node:child_process");
+
+  const plainHtml = fs.readFileSync(path.join(ROOT, "site/plain/index.html"), "utf8");
+  const plainCss = fs.readFileSync(path.join(ROOT, "site/plain/plain.css"), "utf8");
+  assert.equal(/\bNIP-?\d*\b/i.test(plainHtml), false, "/plain/ must never expose NIP jargon");
+  assert.equal(/<script/i.test(plainHtml), false, "/plain/ must remain 0-byte JS");
+  assert.ok(plainHtml.includes('id="live-offers"') && plainHtml.includes('id="get-cli"') && plainHtml.includes('id="manpage"'));
+  assert.ok(plainHtml.includes("MONEROSOUK(1) MANUAL PAGE"));
+  assert.ok(plainCss.includes("--amber: #ff8c00;"));
+
+  const cliBin = [
+    process.env.MONEROSOUK_CLI_BIN,
+    path.join(ROOT, "rust-cli", "target", "release", "monerosouk"),
+    "/home/hermes/Projects/monerosouk-cli-target/release/monerosouk"
+  ].find((cand) => cand && fs.existsSync(cand));
+
+  const manOut = execFileSync(cliBin, ["man"], { encoding: "utf8" });
+  assert.ok(manOut.includes("MONEROSOUK(1)") && manOut.includes("TWO-TIMER REVERSIBLE HOLDS"));
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "msouk-cli53-"));
+  const acctFile = path.join(tmpDir, "accounts.json");
+  const seedHex = "b2".repeat(32);
+  try {
+    assert.throws(
+      () => execFileSync(cliBin, [
+        "take", "--offline", "--order", "ORD-EUR-1", "--currency", "EUR",
+        "--rail", "SEPA Instant", "--amount", "74.35", "--address", PROTOCOL_FEE_ADDRESS,
+        "--accounts", acctFile, "--json"
+      ], { encoding: "utf8", stdio: "pipe" }),
+      /NAMED_PAYMENT_ACCOUNT_REQUIRED/
+    );
+    assert.throws(
+      () => execFileSync(cliBin, [
+        "take", "--offline", "--order", "ORD-EUR-1", "--currency", "EUR",
+        "--rail", "Cash in Person", "--amount", "80", "--address", PROTOCOL_FEE_ADDRESS,
+        "--accounts", acctFile, "--json"
+      ], { encoding: "utf8", stdio: "pipe" }),
+      /WHOLE_FIAT_AMOUNT_BAD_FOR_PRIVACY/
+    );
+    const added = JSON.parse(execFileSync(cliBin, [
+      "pay-account", "add", "--seed", seedHex, "--accounts", acctFile,
+      "--rail", "SEPA Instant", "--currency", "EUR", "--holder", "Jane M Doe",
+      "--details", "IBAN DE89370400440532013000", "--ack-warning", "--json"
+    ], { encoding: "utf8" }));
+    assert.equal(added.holder_name, "JANE M DOE");
+
+    assert.throws(
+      () => execFileSync(cliBin, [
+        "take", "--offline", "--order", "ORD-EUR-1", "--currency", "EUR",
+        "--rail", "SEPA Instant", "--amount", "74.35", "--address", MAINNET_RECIPIENT,
+        "--accounts", acctFile, "--json"
+      ], { encoding: "utf8", stdio: "pipe" }),
+      /ENTER_YOUR_OWN_MONERO_ADDRESS/
+    );
+    const taken = JSON.parse(execFileSync(cliBin, [
+      "take", "--offline", "--order", "ORD-EUR-1", "--currency", "EUR",
+      "--rail", "SEPA Instant", "--amount", "74.35", "--address", PROTOCOL_FEE_ADDRESS,
+      "--accounts", acctFile, "--json"
+    ], { encoding: "utf8" }));
+    assert.equal(taken.arrivalWindowSec, 3600);
+    assert.equal(taken.clawbackHoldSec, 4 * 86400);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+

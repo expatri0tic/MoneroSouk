@@ -22,9 +22,18 @@ const NYM_NOUN: [&str; 64] = [
     "sable","seal","shrike","stoat","swift","tern","vole","wren",
 ];
 
+fn cap_word(w: &str) -> String {
+    let mut ch = w.chars();
+    match ch.next() {
+        None => String::new(),
+        Some(f) => f.to_uppercase().collect::<String>() + ch.as_str(),
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AnonNym {
     pub handle: String,
+    pub human_name: String,
     pub tag: String,
     pub display: String,
     pub pub_hex: String,
@@ -45,6 +54,7 @@ pub fn format_anon_nym(pub_hex: &str) -> AnonNym {
     if pub_low.len() != 64 || hex::decode(&pub_low).is_err() {
         return AnonNym {
             handle: "anon-trader-00".into(),
+            human_name: "Anon Trader 00".into(),
             tag: "0000".into(),
             display: "anon-trader-00 \u{00b7} #0000".into(),
             pub_hex: String::new(),
@@ -56,6 +66,7 @@ pub fn format_anon_nym(pub_hex: &str) -> AnonNym {
     let num = (((b[2] as u16) << 8) | (b[3] as u16)) % 100;
     let tag = pub_low[0..4].to_string();
     let handle = format!("{adj}-{noun}-{num:02}");
+    let human_name = format!("{} {} {:02}", cap_word(adj), cap_word(noun), num);
     let display = format!("{handle} \u{00b7} #{tag}");
-    AnonNym { handle, tag, display, pub_hex: pub_low }
+    AnonNym { handle, human_name, tag, display, pub_hex: pub_low }
 }

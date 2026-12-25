@@ -10,6 +10,7 @@ import {
 } from "../client/lib/nostr_client.mjs";
 import { TOR_RELAYS, verifyNostrEvent } from "../client/lib/nostr_transport.mjs";
 import { formatAnonNym } from "../client/lib/identity.mjs";
+import { formatMarginSentence, normalizeCustomRailName } from "../client/lib/protocol.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const DEFAULT_ONION = "kkfytyloksrf77iewwwyiwhcnbybvo5uezu5r3wdxtxk5wnnd2cpofad.onion";
@@ -26,33 +27,146 @@ export function escapeHtml(raw) {
 }
 
 export const PLAIN_DIRECTORY_CSS = `:root {
-  --bg: #121418;
-  --surface: #1b1f27;
-  --border: #2e3440;
-  --text: #e5e9f0;
-  --muted: #9ba3b0;
-  --accent: #f26822;
-  --green: #7ee787;
-  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --bg: #070a0e;
+  --panel: #0d1219;
+  --panel-hi: #121923;
+  --border: #223042;
+  --amber: #ff8c00;
+  --amber-dim: #cc7000;
+  --green: #3fb950;
+  --cyan: #58a6ff;
+  --text: #d9e2ec;
+  --muted: #8294a8;
+  --mono: ui-monospace, "JetBrains Mono", "Fira Code", SFMono-Regular, Menlo, Consolas, monospace;
 }
 * { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--sans); line-height: 1.55; }
-.wrap { width: min(980px, 100% - 2rem); margin: 0 auto; padding: 1.2rem 0 2.4rem; }
-a { color: var(--accent); text-decoration: none; }
-a:hover { text-decoration: underline; }
-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 1rem; border-bottom: 1px solid var(--border); padding-bottom: 0.9rem; }
-nav { display: flex; flex-wrap: wrap; gap: 1rem; font-size: 0.92rem; }
-.notice { background: var(--surface); border: 1px solid var(--accent); border-radius: 10px; padding: 0.9rem 1.1rem; margin: 1rem 0; font-size: 0.92rem; }
-.cur-nav { display: flex; flex-wrap: wrap; gap: 0.45rem; margin: 1rem 0; }
-.pill { background: var(--surface); border: 1px solid var(--border); border-radius: 999px; padding: 0.22rem 0.7rem; font-size: 0.82rem; color: var(--text); }
-.order-table { width: 100%; border-collapse: collapse; margin: 0.8rem 0 1.6rem; font-size: 0.9rem; }
-.order-table th, .order-table td { border: 1px solid var(--border); padding: 0.6rem 0.7rem; text-align: left; vertical-align: top; }
-.order-table th { background: var(--surface); color: var(--muted); font-weight: 600; }
-code { font-family: var(--mono); font-size: 0.84rem; background: var(--surface); padding: 0.12rem 0.35rem; border-radius: 4px; word-break: break-all; }
-.badge-t0 { color: var(--green); font-weight: 600; }
-.muted { color: var(--muted); font-size: 0.85rem; }
-footer { border-top: 1px solid var(--border); margin-top: 2rem; padding-top: 1rem; font-size: 0.85rem; color: var(--muted); }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 14px;
+  line-height: 1.6;
+}
+.wrap { width: min(1040px, 100% - 1.8rem); margin: 0 auto; padding: 1rem 0 3rem; }
+a { color: var(--amber); text-decoration: none; }
+a:hover, a:focus-visible { text-decoration: underline; color: #ffb347; }
+.topbar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.8rem;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  padding: 0.65rem 0.9rem;
+}
+.brand-tag { color: var(--amber); font-weight: 700; letter-spacing: 0.05em; }
+.nav-links { display: flex; flex-wrap: wrap; gap: 0.9rem; font-size: 0.86rem; }
+.masthead {
+  border: 1px solid var(--amber-dim);
+  background: var(--panel);
+  padding: 1rem 1.1rem;
+  margin-top: 0.9rem;
+}
+.ascii-banner {
+  margin: 0 0 0.6rem;
+  color: var(--amber);
+  font-size: 0.78rem;
+  line-height: 1.2;
+  overflow-x: auto;
+}
+.status-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  font-size: 0.8rem;
+  color: var(--green);
+  border-top: 1px dashed var(--border);
+  padding-top: 0.6rem;
+  margin-top: 0.6rem;
+}
+.jump-bar {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 0.55rem;
+  margin: 0.9rem 0 1.3rem;
+}
+.jump-btn {
+  display: block;
+  background: var(--panel-hi);
+  border: 1px solid var(--border);
+  padding: 0.55rem 0.8rem;
+  color: var(--text);
+  font-weight: 700;
+  font-size: 0.84rem;
+}
+.jump-btn:hover { border-color: var(--amber); text-decoration: none; }
+.jump-num { color: var(--amber); margin-right: 0.35rem; }
+.term-win {
+  border: 1px solid var(--border);
+  background: var(--panel);
+  margin: 1.3rem 0;
+}
+.term-bar {
+  background: var(--panel-hi);
+  border-bottom: 1px solid var(--border);
+  padding: 0.45rem 0.85rem;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.82rem;
+  color: var(--amber);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+.term-body { padding: 0.95rem 1.05rem; }
+.term-body h2, .term-body h3 { margin: 0 0 0.55rem; color: var(--text); font-size: 1rem; }
+.term-body p { margin: 0.45rem 0 0.8rem; color: var(--text); }
+.cur-nav { display: flex; flex-wrap: wrap; gap: 0.45rem; margin: 0.4rem 0 1rem; }
+.pill {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  padding: 0.2rem 0.6rem;
+  font-size: 0.8rem;
+  color: var(--amber);
+}
+.pill:hover { border-color: var(--amber); text-decoration: none; }
+.order-table { width: 100%; border-collapse: collapse; margin: 0.6rem 0 1.2rem; font-size: 0.84rem; }
+.order-table th, .order-table td { border: 1px solid var(--border); padding: 0.55rem 0.65rem; text-align: left; vertical-align: top; }
+.order-table th { background: var(--panel-hi); color: var(--amber); font-weight: 700; text-transform: uppercase; font-size: 0.76rem; letter-spacing: 0.04em; }
+.order-table tr:nth-child(even) td { background: #0a0f15; }
+code, pre { font-family: var(--mono); }
+code { background: var(--bg); border: 1px solid var(--border); padding: 0.1rem 0.35rem; color: var(--green); word-break: break-all; }
+pre {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  padding: 0.8rem 0.95rem;
+  overflow-x: auto;
+  margin: 0.6rem 0 1rem;
+  color: var(--green);
+  font-size: 0.82rem;
+  line-height: 1.5;
+}
+pre code { border: 0; padding: 0; background: transparent; word-break: normal; }
+.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 0.9rem; }
+.badge-t0 { color: var(--green); font-weight: 700; font-size: 0.78rem; }
+.muted { color: var(--muted); font-size: 0.8rem; }
+.man-grid dt { color: var(--amber); font-weight: 700; margin-top: 0.75rem; }
+.man-grid dd { margin: 0.2rem 0 0.5rem 1.1rem; color: var(--text); }
+footer {
+  border-top: 1px solid var(--border);
+  margin-top: 2rem;
+  padding-top: 1rem;
+  font-size: 0.8rem;
+  color: var(--muted);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.6rem;
+}
 `;
 
 export function renderPlainDirectoryHtml({
@@ -62,11 +176,20 @@ export function renderPlainDirectoryHtml({
 } = {}) {
   const safeHost = escapeHtml(onionHost);
   const safeStamp = escapeHtml(generatedAtIso);
-  const currencies = [...new Set(offers.map((o) => String(o.currency || "OTHER").toUpperCase()))].sort();
+
+  // Group currencies sorted descending by live offer count, then strict alphabetical
+  const curCounts = new Map();
+  for (const o of offers) {
+    const c = String(o.currency || "OTHER").toUpperCase();
+    curCounts.set(c, (curCounts.get(c) || 0) + 1);
+  }
+  const currencies = [...curCounts.entries()]
+    .sort((a, b) => (b[1] - a[1]) || a[0].localeCompare(b[0], "en"))
+    .map(([c]) => c);
 
   const jumpLinks = currencies.length
-    ? currencies.map((c) => `<a class="pill" href="#cur-${escapeHtml(c)}">${escapeHtml(c)}</a>`).join(" ")
-    : `<span class="muted">No live relay orders in current snapshot</span>`;
+    ? currencies.map((c) => `<a class="pill" href="#cur-${escapeHtml(c)}">${escapeHtml(c)} (${curCounts.get(c)})</a>`).join(" ")
+    : `<span class="muted">0 active offers in current relay snapshot</span>`;
 
   const sections = [];
   for (const cur of currencies) {
@@ -75,48 +198,48 @@ export function renderPlainDirectoryHtml({
       const action = String(o.side || "").includes("BUY") ? "SELL XMR" : "BUY XMR";
       const min = o.amountMin == null ? "?" : escapeHtml(o.amountMin);
       const max = o.amountMax == null ? "?" : escapeHtml(o.amountMax);
-      const marginPct = ((Number(o.marginBps || 0)) / 100).toFixed(2);
-      const sign = Number(o.marginBps || 0) >= 0 ? "+" : "";
-      const rails = (Array.isArray(o.rails) && o.rails.length ? o.rails : [o.rail || "Custom"])
-        .map((r) => escapeHtml(r))
+      const marginLabel = escapeHtml(formatMarginSentence(Number(o.marginBps || 0)));
+      const rawRails = Array.isArray(o.rails) && o.rails.length ? o.rails : [o.rail || "Custom"];
+      const rails = rawRails
+        .map((r) => escapeHtml(o.isCustomRail ? `CUSTOM: ${normalizeCustomRailName(r)}` : r))
         .join(", ");
-      const nym = escapeHtml(o.makerNym || formatAnonNym(o.pubkey || "").display);
+      const traderName = escapeHtml(o.makerHumanName || formatAnonNym(o.pubkey || "").humanName);
+      const hours = escapeHtml(o.operatingHours || "Always available");
       const depPct = Math.round(Number(o.depositBps || 1500) / 100);
       const t0 = o.allowFirstBuyZeroDeposit
-        ? `<div class="badge-t0">0% First-Buy (&lt;= 0.15 XMR)</div>`
-        : "";
+        ? `<div class="badge-t0">0% starter deposit (&lt;= 0.15 XMR)</div>`
+        : `<div class="muted">Deposit required</div>`;
       const safeOfferId = escapeHtml(o.offerId);
       return [
         "<tr>",
-        `  <td><strong>${escapeHtml(action)}</strong><div class="muted">${nym}</div></td>`,
-        `  <td>${escapeHtml(cur)} ${min} to ${max}<div class="muted">Margin ${escapeHtml(sign + marginPct)}%</div></td>`,
-        `  <td>${rails}</td>`,
-        `  <td>${escapeHtml(depPct)}% dual deposit${t0}</td>`,
+        `  <td><strong>${escapeHtml(action)}</strong><div class="muted">${traderName}</div></td>`,
+        `  <td>${escapeHtml(cur)} ${min} to ${max}<div class="muted">${marginLabel}</div></td>`,
+        `  <td>${rails}<div class="muted">${hours}</div></td>`,
+        `  <td>${escapeHtml(depPct)}% refundable deposit${t0}</td>`,
         `  <td><code>monerosouk take --order ${safeOfferId}</code></td>`,
         "</tr>"
       ].join("\n");
     }).join("\n");
 
     sections.push([
-      `<section id="cur-${escapeHtml(cur)}">`,
-      `  <h2>${escapeHtml(cur)} Market (${curOffers.length})</h2>`,
+      `<div id="cur-${escapeHtml(cur)}">`,
+      `  <h3>[${escapeHtml(cur)}] ACTIVE OFFERS (${curOffers.length})</h3>`,
       `  <table class="order-table">`,
-      `    <thead><tr><th>Action / Maker Nym</th><th>Range &amp; Margin</th><th>Payment Rails</th><th>Collateral</th><th>Native CLI Command</th></tr></thead>`,
+      `    <thead><tr><th>Action / Trader</th><th>Range &amp; Price</th><th>Payment Methods</th><th>Protection</th><th>CLI Command</th></tr></thead>`,
       `    <tbody>`,
       rows,
       `    </tbody>`,
       `  </table>`,
-      `</section>`
+      `</div>`
     ].join("\n"));
   }
 
-  const emptyState = sections.length
+  const offersBody = sections.length
     ? sections.join("\n")
     : [
-        `<section id="empty-book" class="notice">`,
-        `  <h2>0 Live Orders in Snapshot</h2>`,
-        `  <p>Run <code>node scripts/build_plain_directory.mjs --live</code> on your onion host cron to refresh verified NIP-69 orders, or query relays directly from the terminal with <code>monerosouk book</code>.</p>`,
-        `</section>`
+        `<p><strong>0 live offers in this 120-second snapshot.</strong></p>`,
+        `<p class="muted">Query the relay pool directly over Tor or post the first offer from your terminal:</p>`,
+        `<pre><code>monerosouk --tor 127.0.0.1:9050 book\nmonerosouk --tor 127.0.0.1:9050 wizard</code></pre>`
       ].join("\n");
 
   return [
@@ -127,28 +250,120 @@ export function renderPlainDirectoryHtml({
     `<meta name="viewport" content="width=device-width, initial-scale=1">`,
     `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; form-action 'none'; base-uri 'none';">`,
     `<meta http-equiv="onion-location" content="http://${safeHost}/plain/">`,
-    `<title>MoneroSouk No-JS Order Directory (Tor Browser Safest)</title>`,
+    `<title>MoneroSouk /plain/ :: Zero-JS Order Book &amp; CLI Manual</title>`,
     `<link rel="icon" type="image/png" sizes="32x32" href="../assets/favicon.png">`,
     `<link rel="icon" type="image/png" sizes="192x192" href="../assets/emblem-192.png">`,
     `<link rel="stylesheet" href="./plain.css">`,
     `</head>`,
     `<body>`,
     `<div class="wrap">`,
-    `  <header>`,
-    `    <div><strong>MoneroSouk /plain/</strong> <span class="muted">Zero-JavaScript Verified NIP-69 Directory</span></div>`,
-    `    <nav aria-label="Directory Navigation">`,
-    `      <a href="../">Home</a>`,
-    `      <a href="/app/">Web App (WASM)</a>`,
-    `      <a href="../verify.html">Verify</a>`,
+    `  <header class="topbar">`,
+    `    <span class="brand-tag">MONEROSOUK // PLAIN TERMINAL</span>`,
+    `    <nav class="nav-links" aria-label="Primary">`,
+    `      <a href="/app/">APP</a>`,
+    `      <a href="https://github.com/expatri0tic/MoneroSouk/releases" rel="noopener">DOWNLOAD</a>`,
+    `      <a href="/verify.html">VERIFY</a>`,
+    `      <a href="http://${safeHost}/">ONION</a>`,
+    `      <a href="http://${safeHost}/plain/">ONION ORDERS</a>`,
     `    </nav>`,
     `  </header>`,
-    `  <div class="notice">`,
-    `    <strong>Tor Browser Safest Mode Compatible (0 bytes of JavaScript):</strong> Every order below is BIP-340 signature-verified before static rendering (snapshot <code>${safeStamp}</code>). Because 2-of-3 FROST RingCT multisig keys must stay on your device and never touch a web server, execute trades without browser JavaScript using the native Rust terminal client (<code>monerosouk</code>), or open <a href="/app/">/app/</a> if you use WebAssembly.`,
-    `  </div>`,
-    `  <div class="cur-nav" aria-label="Currency Markets">${jumpLinks}</div>`,
-    emptyState,
+    ``,
+    `  <section class="masthead" aria-label="Portal Status">`,
+    `    <pre class="ascii-banner">+-------------------------------------------------------------------------+
+|  MONEROSOUK :: NON-CUSTODIAL 2-OF-3 MONERO PEER-TO-PEER ORDER DIRECTORY |
+|  TOR BROWSER SAFEST MODE READY :: ZERO JAVASCRIPT :: ZERO WEB TRACKERS  |
++-------------------------------------------------------------------------+</pre>`,
+    `    <p>Every offer listed below is cryptographically signature-checked before static HTML generation. Because 2-of-3 escrow keys stay on your own machine and never touch a web server, settle trades without browser JavaScript using the compiled Rust terminal client (<code>monerosouk</code>), or open <a href="/app/">/app/</a> if you use the graphical WebAssembly client.</p>`,
+    `    <div class="status-strip">`,
+    `      <span>[JS: 0 BYTES]</span>`,
+    `      <span>[COOKIES: 0]</span>`,
+    `      <span>[CAP: 1.00 XMR BETA]</span>`,
+    `      <span>[SNAPSHOT: ${safeStamp}]</span>`,
+    `      <span>[VERIFIED OFFERS: ${offers.length}]</span>`,
+    `    </div>`,
+    `  </section>`,
+    ``,
+    `  <nav class="jump-bar" aria-label="Page Sections">`,
+    `    <a class="jump-btn" href="#live-offers"><span class="jump-num">01</span>LIVE OFFERS (${offers.length})</a>`,
+    `    <a class="jump-btn" href="#get-cli"><span class="jump-num">02</span>GET THE RUST CLI</a>`,
+    `    <a class="jump-btn" href="#how-it-works"><span class="jump-num">03</span>HOW CLI TRADING WORKS</a>`,
+    `    <a class="jump-btn" href="#manpage"><span class="jump-num">04</span>MAN MONEROSOUK(1)</a>`,
+    `  </nav>`,
+    ``,
+    `  <section id="live-offers" class="term-win" aria-labelledby="hdr-offers">`,
+    `    <div class="term-bar"><span id="hdr-offers">01 // LIVE SIGNATURE-VERIFIED OFFERS</span><span>REFRESH: 120s</span></div>`,
+    `    <div class="term-body">`,
+    `      <div class="cur-nav" aria-label="Currencies">${jumpLinks}</div>`,
+    offersBody,
+    `    </div>`,
+    `  </section>`,
+    ``,
+    `  <section id="get-cli" class="term-win" aria-labelledby="hdr-cli">`,
+    `    <div class="term-bar"><span id="hdr-cli">02 // DOWNLOAD &amp; VERIFY MONEROSOUK CLI</span><span>RUST / TOR SOCKS5</span></div>`,
+    `    <div class="term-body">`,
+    `      <p><code>monerosouk</code> is a standalone compiled Rust binary (~1.8 MB) with built-in Tor SOCKS5 remote DNS routing, threshold 2-of-3 Monero signing, local payment-account aging, and an interactive step-by-step terminal wizard.</p>`,
+    `      <div class="grid-2">`,
+    `        <div>`,
+    `          <h3>Option A: Prebuilt Linux Binary + GPG Check</h3>`,
+    `          <p class="muted">Fetch from <a href="https://github.com/expatri0tic/MoneroSouk/releases" rel="noopener">GitHub Releases</a> or <code>http://${safeHost}/releases/</code> and verify against signing key <code>4A72 3993 EA02 5855 E799 A0C1 CF39 A7C1 D2E1 C8EC</code>:</p>`,
+    `          <pre><code>curl -fsSL "https://keys.openpgp.org/vks/v1/by-fingerprint/4A723993EA025855E799A0C1CF39A7C1D2E1C8EC" -o KEY.asc
+gpg --import KEY.asc
+gpg --verify SHA256SUMS-RELEASE.txt.asc SHA256SUMS-RELEASE.txt
+sha256sum -c --ignore-missing SHA256SUMS-RELEASE.txt
+sudo install -m 0755 monerosouk-*-linux-x86_64 /usr/local/bin/monerosouk</code></pre>`,
+    `        </div>`,
+    `        <div>`,
+    `          <h3>Option B: Compile From Signed Git Tag</h3>`,
+    `          <p class="muted">Build locally with Cargo against the embedded Rust threshold signer:</p>`,
+    `          <pre><code>git clone https://github.com/expatri0tic/MoneroSouk.git
+cd MoneroSouk
+git tag -v v0.3.0-beta.1
+cargo build --manifest-path rust-cli/Cargo.toml --release
+./rust-cli/target/release/monerosouk wizard</code></pre>`,
+    `        </div>`,
+    `      </div>`,
+    `    </div>`,
+    `  </section>`,
+    ``,
+    `  <section id="how-it-works" class="term-win" aria-labelledby="hdr-flow">`,
+    `    <div class="term-bar"><span id="hdr-flow">03 // STEP-BY-STEP TERMINAL TRADE FLOW</span><span>ONE TASK PER STEP</span></div>`,
+    `    <div class="term-body">`,
+    `      <p><strong>Step 1 - Launch Guided Wizard or Pick an Offer:</strong> Run <code>monerosouk --tor 127.0.0.1:9050 wizard</code> to walk through one prompt at a time, or copy any <code>monerosouk take --order &lt;ID&gt;</code> command from the table above. First trades cap around $50-$80 USD equivalent, followed by a 7-day account aging period before the 1 XMR beta limit unlocks.</p>`,
+    `      <p><strong>Step 2 - Save Named Payment Accounts Ahead of Time:</strong> Anonymous rails (Cash in Person, Cardless ATM) need zero personal details. Reversible bank and fintech rails (SEPA, SEPA Instant, Wise, Revolut, ACH, Bank Transfer) require a saved account holder name via <code>monerosouk pay-account add</code>. If a counterparty sends money from a bank account under a mismatching name, do not release Monero; open a dispute.</p>`,
+    `      <p><strong>Step 3 - Derive 2-of-3 Escrow &amp; Paste Deposit TXID:</strong> Buyer, Seller, and the neutral Arbiter slot derive a per-trade 2-of-3 Monero address via <code>monerosouk dkg</code>. Both traders lock their refundable security deposits (Seller sends Trade XMR + Deposit in one transfer) and wait 10 Monero blocks (~20 minutes).</p>`,
+    `      <p><strong>Step 4 - Two-Timer Reversible Hold &amp; 2-of-3 Release:</strong> Standard bank rails give 5 days for funds to arrive (1 hour for SEPA Instant). Once the seller marks funds received, a separate 4-day hold timer starts to guard against bank clawbacks. Buyer and Seller co-sign final release directly via <code>monerosouk escrow-sign</code> (0% maker fee, 0.50% taker fee on principal).</p>`,
+    `    </div>`,
+    `  </section>`,
+    ``,
+    `  <section id="manpage" class="term-win" aria-labelledby="hdr-man">`,
+    `    <div class="term-bar"><span id="hdr-man">04 // MONEROSOUK(1) MANUAL PAGE</span><span>monerosouk man</span></div>`,
+    `    <div class="term-body">`,
+    `      <dl class="man-grid">`,
+    `        <dt>NAME</dt>`,
+    `        <dd><code>monerosouk</code> - non-custodial 2-of-3 Monero peer-to-peer terminal client</dd>`,
+    `        <dt>SYNOPSIS</dt>`,
+    `        <dd><code>monerosouk [--tor HOST:PORT] [--vault PATH] [--relay URL_CSV] [--json] &lt;COMMAND&gt; [ARGS]</code></dd>`,
+    `        <dt>COMMANDS</dt>`,
+    `        <dd><code>wizard</code> - Interactive step-by-step guided flow to browse offers, take an offer, post an offer, or save a payment account.</dd>`,
+    `        <dd><code>book [--currency CODE]</code> - Query signature-verified live offers across the relay pool.</dd>`,
+    `        <dd><code>take --order ID [--amount FIAT] [--rail METHOD] [--address XMR_ADDR] [--window MINS]</code> - Validate non-round fiat privacy rules, payment account readiness, and prepare a trade session for an active offer.</dd>`,
+    `        <dd><code>post --side sell|buy --currency CODE --rails CSV --min NUM --max NUM [--margin BPS] [--deposit BPS]</code> - Publish an offer with 0 XMR locked upfront. First-time 0%-deposit buyers are disabled unless <code>--tier0</code> is explicitly passed.</dd>`,
+    `        <dd><code>pay-account list | add --rail NAME --currency CODE --holder "LEGAL NAME" --details "IBAN/ACCT" --ack-warning</code> - Manage 0600 local payment buckets with salted SHA-256 account-age commitments.</dd>`,
+    `        <dd><code>tui</code> - Interactive full-terminal live order book viewer (<code>c &lt;CUR&gt;</code> filter, <code>r</code> refresh, <code>q</code> quit).</dd>`,
+    `        <dd><code>nym</code> - Display your deterministic trader name and public key stored in <code>~/.monerosouk/vault.seed</code>.</dd>`,
+    `        <dd><code>dkg</code> - Execute 3-party threshold key generation over encrypted relays to derive the 2-of-3 Monero escrow address.</dd>`,
+    `        <dd><code>escrow-sign</code> - Co-sign 2-of-3 RingCT release, mutual refund, or arbiter dispute settlement.</dd>`,
+    `        <dd><code>man</code> - Print this manual page in your terminal.</dd>`,
+    `        <dt>FILES</dt>`,
+    `        <dd><code>~/.monerosouk/vault.seed</code> (mode 0600) - 32-byte local identity seed.</dd>`,
+    `        <dd><code>~/.monerosouk/payment_accounts.json</code> (mode 0600) - Local payment buckets and salted name commitments.</dd>`,
+    `      </dl>`,
+    `    </div>`,
+    `  </section>`,
+    ``,
     `  <footer>`,
-    `    MoneroSouk · Zero JavaScript · Zero Cookies · Onion: <code>http://${safeHost}/plain/</code>`,
+    `    <span>MoneroSouk // Zero JavaScript // Zero Cookies // MIT License</span>`,
+    `    <span>Onion: <code>http://${safeHost}/plain/</code></span>`,
     `  </footer>`,
     `</div>`,
     `</body>`,
@@ -162,7 +377,7 @@ export async function buildPlainDirectory({
   live = false,
   relays = TOR_RELAYS,
   outDir = path.join(ROOT, "site", "plain"),
-  generatedAtIso = "2026-12-23T00:00:00Z",
+  generatedAtIso = "2026-12-26T00:00:00Z",
   onionHost = DEFAULT_ONION
 } = {}) {
   const wasmBytes = fs.readFileSync(path.join(ROOT, "client", "monero_2of3.wasm"));
@@ -175,12 +390,12 @@ export async function buildPlainDirectory({
   if (!events && live) {
     rawEvents = await fetchOffersOnceLowData({
       relays,
-      filter: buildGlobalOrderBookFilter({ limit: 50 }),
+      filter: buildGlobalOrderBookFilter({ limit: 80 }),
       timeoutMs: 4000,
       verifyEvent: verifyEv
     });
   }
-  const offers = await mergeVerifiedOfferBook(rawEvents, { verifyEvent: verifyEv, limit: 50 });
+  const offers = await mergeVerifiedOfferBook(rawEvents, { verifyEvent: verifyEv, limit: 80 });
   fs.mkdirSync(outDir, { recursive: true });
   const html = renderPlainDirectoryHtml({ offers, generatedAtIso, onionHost });
   fs.writeFileSync(path.join(outDir, "plain.css"), PLAIN_DIRECTORY_CSS, "utf8");
@@ -190,7 +405,7 @@ export async function buildPlainDirectory({
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   const live = process.argv.includes("--live");
-  const stamp = live ? new Date().toISOString().slice(0, 19) + "Z" : "2026-12-23T00:00:00Z";
+  const stamp = live ? new Date().toISOString().slice(0, 19) + "Z" : "2026-12-26T00:00:00Z";
   const res = await buildPlainDirectory({ live, generatedAtIso: stamp });
   console.log(`Built ${res.outFile} (${res.offersCount} verified orders; live=${live}).`);
 }

@@ -15,6 +15,8 @@ pub const BOOTSTRAP_OWNER_PUBKEY: &str =
     "89ccea93718c9cfd21fc56f3037f6892b30467030ba7f1e085651f1bdf4e00b7";
 pub const PROTOCOL_FEE_ADDRESS: &str =
     "85EV6M5kTmkBpaSctZuGVcZ429VcJvgvAYsMaVchp4PLZTSxPF8VXir1QjcuwPWp8Y74vVtQH9h4bLQUWef2dQJsCXxLM4f";
+pub const BLOCKED_EXAMPLE_ADDRESS: &str =
+    "44AFFq5kSiGBoZ4NMDwYtN18obc8AemS33DBLWs3H7otXft3XjrpDtQGv7SqSsaBYBb98uNbr2VBBEt7f2wfn3RVGQBEP3A";
 pub const DEFAULT_RELAYS: [&str; 5] = [
     "wss://transport.monerosouk.com",
     "wss://relay.monostr.com",
@@ -24,6 +26,7 @@ pub const DEFAULT_RELAYS: [&str; 5] = [
 ];
 pub const DEFAULT_SENTINEL_PUBKEY: &str = "34deb7c4b668d2864c9e22e69939cb4e94d03f0949d83d26417f4b87bb96bfc2";
 const MAX_NIP44_B64: usize = 131_072;
+const MONERO_B58_ALPHABET: &str = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct NostrEvent {
@@ -43,6 +46,8 @@ pub struct OrderSummary {
     pub kind: u32,
     pub pubkey: String,
     pub maker_nym: String,
+    #[serde(default)]
+    pub maker_human_name: String,
     pub created_at: u64,
     pub side: String,
     pub currency: String,
@@ -52,7 +57,110 @@ pub struct OrderSummary {
     pub margin_bps: i64,
     pub deposit_bps: u32,
     pub allow_tier0: bool,
+    #[serde(default)]
+    pub operating_hours: String,
     pub arbiter_pub_hex: String,
+}
+
+pub fn format_margin_sentence(margin_bps: i64) -> String {
+    if margin_bps == 0 {
+        return "market".to_string();
+    }
+    let abs_pct = (margin_bps.unsigned_abs() as f64) / 100.0;
+    let s = format!("{abs_pct:.2}");
+    let trimmed = s.trim_end_matches('0').trim_end_matches('.');
+    if margin_bps < 0 {
+        format!("-{trimmed}% discount")
+    } else {
+        format!("{trimmed}% markup")
+    }
+}
+
+pub fn requires_named_payment_bucket(rail: &str) -> bool {
+    let up = rail.trim().to_ascii_uppercase();
+    if up.is_empty() {
+        return false;
+    }
+    for anon in ["CASH_IN_PERSON", "CASH IN PERSON", "CARDLESS", "ATM", "USDT", "USDC", "BTC", "LTC", "ETH", "BCH"] {
+        if up.contains(anon) {
+            return false;
+        }
+    }
+    for named in ["WISE", "SEPA", "REVOLUT", "ACH", "BANK", "FPS", "FASTER PAYMENTS", "INTERAC", "PAYID", "OSKO", "FURIKOMI", "IMPS", "SPEI", "ZELLE", "EFT", "PAYSHAP"] {
+        if up.contains(named) {
+            return true;
+        }
+    }
+    false
+}
+
+pub fn rail_timing_summary(rail: &str) -> (&'static str, u64, u64) {
+    let up = rail.trim().to_ascii_uppercase();
+    if up.contains("SEPA_INSTANT") || up.contains("SEPA INSTANT") {
+        ("SEPA Instant (1h arrival + 4d hold)", 3600, 4 * 86400)
+    } else if requires_named_payment_bucket(rail) {
+        ("Reversible bank/fintech (5d arrival + 4d hold)", 5 * 86400, 4 * 86400)
+    } else if up.contains("MAIL") {
+        ("Tracked mail (10d arrival, 0d hold)", 10 * 86400, 0)
+    } else {
+        ("Direct settlement (90m arrival, 0d hold)", 5400, 0)
+    }
+}
+
+pub fn normalize_holder_name(raw: &str) -> Result<String, String> {
+    let mut out = String::new();
+    let mut prev_space = true;
+    for ch in raw.chars() {
+        let up = ch.to_ascii_uppercase();
+        if up.is_ascii_alphanumeric() {
+            out.push(up);
+            prev_space = false;
+        } else if !prev_space {
+            out.push(' ');
+            prev_space = true;
+        }
+    }
+    let clean = out.trim().to_string();
+    if clean.len() < 3 || clean.len() > 120 {
+        return Err("BANK_HOLDER_NAME_INVALID".into());
+    }
+    Ok(clean)
+}
+
+pub fn compute_bank_name_commitment(holder: &str, salt_hex: &str) -> Result<(String, String), String> {
+    let norm = normalize_holder_name(holder)?;
+    let salt = salt_hex.trim().to_ascii_lowercase();
+    if salt.len() < 32 || salt.len() > 64 || hex::decode(&salt).is_err() {
+        return Err("BANK_COMMIT_BAD_SALT".into());
+    }
+    let mut h = Sha256::new();
+    h.update(format!("MONEROSOUK_BANK_HOLDER_V1|{salt}|{norm}").as_bytes());
+    Ok((norm, hex::encode(h.finalize())))
+}
+
+pub fn validate_mainnet_xmr_address(addr: &str) -> Result<(), String> {
+    let clean = addr.trim();
+    if clean == BLOCKED_EXAMPLE_ADDRESS {
+        return Err("ENTER_YOUR_OWN_MONERO_ADDRESS".into());
+    }
+    if !(clean.starts_with('4') || clean.starts_with('8')) {
+        return Err("MONERO_ADDRESS_MUST_START_WITH_4_OR_8".into());
+    }
+    if clean.len() != 95 && clean.len() != 106 {
+        return Err("MONERO_ADDRESS_BAD_LENGTH".into());
+    }
+    if !clean.chars().all(|c| MONERO_B58_ALPHABET.contains(c)) {
+        return Err("MONERO_ADDRESS_BAD_BASE58".into());
+    }
+    Ok(())
+}
+
+pub fn is_whole_round_fiat(amount: f64) -> bool {
+    if !(amount > 0.0) || !amount.is_finite() {
+        return false;
+    }
+    let rounded = amount.round();
+    (amount - rounded).abs() < 1e-9 && ((rounded as i64) % 10 == 0)
 }
 
 pub fn now_unix_sec() -> u64 {
@@ -188,7 +296,8 @@ pub fn build_nip69_order_event(
         "offerId": offer_id, "side": full_side, "currency": cur,
         "rails": rails, "rail": rails[0], "amountMin": amount_min, "amountMax": amount_max,
         "marginBps": margin_bps, "pricingMode": "FLOATING_SPOT", "depositBps": deposit_bps,
-        "allowFirstBuyZeroDeposit": allow_tier0, "arbiterPubHex": DEFAULT_SENTINEL_PUBKEY,
+        "allowFirstBuyZeroDeposit": allow_tier0, "operatingHours": "Always available",
+        "arbiterPubHex": DEFAULT_SENTINEL_PUBKEY,
         "status": "pending", "fee": "0.50% taker / 0% maker"
     }).to_string();
     sign_event(sk_hex, KIND_P2P_ORDER, tags, content, None)
@@ -230,11 +339,14 @@ pub fn parse_order_event(ev: &NostrEvent) -> Option<OrderSummary> {
     let margin_bps = body.get("marginBps").and_then(Value::as_i64).unwrap_or(0);
     let allow_tier0 = body.get("allowFirstBuyZeroDeposit").and_then(Value::as_bool)
         .unwrap_or_else(|| tag_val(&ev.tags, "tier0").and_then(|t| t.get(1)).map(String::as_str) == Some("1"));
+    let operating_hours = body.get("operatingHours").and_then(Value::as_str)
+        .unwrap_or("Always available").to_string();
+    let nym = format_anon_nym(&ev.pubkey);
     Some(OrderSummary {
         id: ev.id.clone(), offer_id, kind: ev.kind, pubkey: ev.pubkey.clone(),
-        maker_nym: format_anon_nym(&ev.pubkey).display, created_at: ev.created_at,
+        maker_nym: nym.display, maker_human_name: nym.human_name, created_at: ev.created_at,
         side, currency, rails, amount_min, amount_max, margin_bps,
-        deposit_bps: deposit_bps.clamp(1500, 3000), allow_tier0,
+        deposit_bps: deposit_bps.clamp(1500, 3000), allow_tier0, operating_hours,
         arbiter_pub_hex: DEFAULT_SENTINEL_PUBKEY.into(),
     })
 }
