@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <rect width="512" height="512" fill="#0D1117"/>
+  <g stroke="#0D1117" stroke-width="6" stroke-linejoin="round" stroke-linecap="round">
+    <!-- Hanging ring and finial -->
+    <circle cx="256" cy="110" r="22" fill="none" stroke="#FF7A00" stroke-width="11"/>
+    <ellipse cx="256" cy="136" rx="16" ry="9" fill="#FF7A00"/>
+
+    <!-- Faceted dome -->
+    <polygon points="256,142 204,174 228,174" fill="#E05300"/>
+    <polygon points="256,142 228,174 284,174" fill="#FFA800"/>
+    <polygon points="256,142 284,174 308,174" fill="#FF7A00"/>
+    <polygon points="204,174 188,186 228,186 228,174" fill="#E05300"/>
+    <polygon points="228,174 228,186 284,186 284,174" fill="#FFB700"/>
+    <polygon points="284,174 284,186 324,186 308,174" fill="#FF7A00"/>
+
+    <!-- Upper eaves -->
+    <polygon points="178,186 334,186 348,196 164,196" fill="#FFA800"/>
+    <polygon points="164,196 348,196 334,212 178,212" fill="#FF7A00"/>
+
+    <!-- Left glass panel -->
+    <polygon points="184,212 216,212 216,364 184,364" fill="#FF7A00"/>
+    <polygon points="184,212 216,212 184,250" fill="#E05300"/>
+    <polygon points="184,326 216,364 184,364" fill="#E05300"/>
+    <polygon points="184,250 216,288 184,326" fill="#FFA800"/>
+    <line x1="184" y1="212" x2="216" y2="250"/>
+    <line x1="216" y1="212" x2="184" y2="250"/>
+    <line x1="184" y1="326" x2="216" y2="364"/>
+    <line x1="216" y1="326" x2="184" y2="364"/>
+
+    <!-- Right glass panel -->
+    <polygon points="296,212 328,212 328,364 296,364" fill="#FF7A00"/>
+    <polygon points="296,212 328,212 328,250" fill="#E05300"/>
+    <polygon points="328,326 328,364 296,364" fill="#E05300"/>
+    <polygon points="328,250 296,288 328,326" fill="#FFA800"/>
+    <line x1="296" y1="212" x2="328" y2="250"/>
+    <line x1="328" y1="212" x2="296" y2="250"/>
+    <line x1="296" y1="326" x2="328" y2="364"/>
+    <line x1="328" y1="326" x2="296" y2="364"/>
+
+    <!-- Symmetrical center window and golden diamond glow -->
+    <rect x="216" y="212" width="80" height="152" fill="#FF8C00"/>
+    <polygon points="256,218 294,288 256,358 218,288" fill="#FFB700"/>
+    <polygon points="256,227 287,288 256,349 225,288" fill="#FFD24D" stroke="none"/>
+    <polygon points="256,218 294,288 256,358 218,288" fill="none"/>
+
+    <!-- Symmetrical lit candle silhouette (solid #0D1117, zero arcs) -->
+    <path d="M256,247 C261.8,255.5 266,263.5 266,270.5 C266,276.8 261.6,281 256,281 C250.4,281 246,276.8 246,270.5 C246,263.5 250.2,255.5 256,247 Z" fill="#0D1117" stroke="none"/>
+    <path d="M249,286 L263,286 Q266,286 266,289 L266,325 L246,325 L246,289 Q246,286 249,286 Z" fill="#0D1117" stroke="none"/>
+
+    <!-- Lower eaves -->
+    <polygon points="172,364 340,364 326,382 186,382" fill="#FF7A00"/>
+    <polygon points="186,382 326,382 316,394 196,394" fill="#FFA800"/>
+
+    <!-- Pedestal base -->
+    <polygon points="198,394 226,394 218,416 188,416" fill="#E05300"/>
+    <polygon points="226,394 286,394 294,416 218,416" fill="#FFB700"/>
+    <polygon points="286,394 314,394 324,416 294,416" fill="#FF7A00"/>
+  </g>
+</svg>
