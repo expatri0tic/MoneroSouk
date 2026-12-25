@@ -44,7 +44,7 @@ jobs:
         run: ./build_wasm.sh
         working-directory: rust-signer
       - name: Enforce committed WASM matches Rust source
-        run: git diff --stat client/monero_2of3.wasm SHA256SUMS.json || true
+        run: git diff --exit-code client/monero_2of3.wasm SHA256SUMS.json
 
   verify-android-apk:
     runs-on: ubuntu-latest

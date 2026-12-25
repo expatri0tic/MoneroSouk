@@ -60,7 +60,29 @@ import { ensureSignerAbi } from "./lib/wasm_signer_runtime.mjs";
 import { applyDocumentDirection } from "./lib/rtl.mjs";
 
 try {
-  if ("serviceWorker" in navigator) navigator.serviceWorker.register("./sw.js").catch(() => {});
+  if ("serviceWorker" in navigator) {
+    let swReloading = false;
+    navigator.serviceWorker.addEventListener("controllerchange", () => {
+      if (swReloading) return;
+      swReloading = true;
+      location.reload();
+    });
+    navigator.serviceWorker.register("./sw.js").then((reg) => {
+      const activateWaiting = (w) => {
+        try { if (w) w.postMessage("SKIP_WAITING"); } catch (_) {}
+      };
+      if (reg.waiting) activateWaiting(reg.waiting);
+      reg.addEventListener("updatefound", () => {
+        const inst = reg.installing;
+        if (!inst) return;
+        inst.addEventListener("statechange", () => {
+          if (inst.state === "installed" && navigator.serviceWorker.controller) {
+            activateWaiting(inst);
+          }
+        });
+      });
+    }).catch(() => {});
+  }
 } catch (_) {}
 
 const worker = new Worker("./vault-worker.js", { type: "module" });
@@ -1721,7 +1743,11 @@ function renderRoom(rec) {
       holdNote.classList.add("hidden");
     }
 
-    $("btn-release").classList.toggle("hidden", !(isSeller && gate.fundsReceived));
+    const hasWinningRuling = Boolean(
+      rec.disputed && rec.arbiterRuling && Array.isArray(rec.arbiterRuling.coalition)
+      && rec.arbiterRuling.coalition.includes(rec.ceremony?.roleIndex)
+    );
+    $("btn-release").classList.toggle("hidden", !((isSeller && gate.fundsReceived) || hasWinningRuling));
     const canDispute = !rec.disputed && (isSeller ? (rec.state === "FIAT_MARKED_SENT" || gate.fundsReceived) : gate.buyerCanOpenNonReleaseDispute);
     $("btn-dispute").classList.toggle("hidden", !canDispute);
   }
@@ -2002,6 +2028,27 @@ $("btn-dispute").onclick = async () => {
     await desk.sendDisputeTicket({ activeTrade, signer: ceremonySigner, relays: relayList(), signDigest: signWorkerDigest });
     const chat = await ensureTradeChatSession(activeTrade);
     if (chat) await chat.escalateToDispute({ reason: "Dispute opened" });
+    if (activeTrade.localRoomSeedHex && activeTrade.localRoomPubHex && activeTrade.contract) {
+      const rClient = new NostrRelayClient({ relays: relayList() });
+      if (activeTrade._unsubRuling) { try { activeTrade._unsubRuling(); } catch (_) {} }
+      activeTrade._unsubRuling = desk.subscribeArbiterRuling({
+        client: rClient,
+        tradeId: activeTrade.tradeId,
+        localRoomSeedHex: activeTrade.localRoomSeedHex,
+        localRoomPubHex: activeTrade.localRoomPubHex,
+        contract: activeTrade.contract,
+        contractDigestHex: activeTrade.contractDigestHex,
+        groupPubHex: activeTrade.ceremony?.groupPubHex || null,
+        depositAddress: activeTrade.ceremony?.depositAddress || null,
+        depositInputsHex: activeTrade.depositInputsHex || null,
+        signer: ceremonySigner,
+        onRuling: async (ruling) => {
+          activeTrade.arbiterRuling = ruling;
+          await journal.saveCheckpoint(activeTrade.tradeId, activeTrade.state, activeTrade);
+          renderRoom(activeTrade);
+        }
+      });
+    }
     renderRoom(activeTrade);
   } catch (err) {
     alert(err.message);

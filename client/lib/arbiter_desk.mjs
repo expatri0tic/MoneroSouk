@@ -200,6 +200,14 @@ export async function signArbiterRuling({
     rulingSignature = await authSigner.signDigest(rulingDigestHex);
   } else if (/^[0-9a-f]{64}$/i.test(String(skHex || ""))) {
     rulingSignature = (await signer("BIP340_SIGN", { skHex, msgHex: rulingDigestHex, auxHex: randomHex(32) })).sigHex;
+  } else if (authSigner && typeof authSigner.signEvent === "function") {
+    const rulingEvent = await authSigner.signEvent({
+      kind: 38386,
+      created_at: body.issuedAt,
+      tags: [["t", "monerosouk-v1"], ["d", `monerosouk-v1:ruling:${body.tradeId}:${rulingDigestHex}`]],
+      content: rulingDigestHex
+    });
+    return { ...body, rulingDigestHex, rulingSignature: String(rulingEvent.sig || "").toLowerCase(), rulingEvent };
   } else {
     throw new Error("RULING_SIGNER_REQUIRED");
   }
@@ -254,6 +262,15 @@ export async function verifyArbiterRuling({
   }
   const expectedDigest = bytesToHex(await sha256(utf8Bytes(JSON.stringify(body))));
   if (String(ruling.rulingDigestHex || "").toLowerCase() !== expectedDigest) throw new Error("BAD_RULING_DIGEST");
+  if (ruling.rulingEvent && typeof ruling.rulingEvent === "object") {
+    const ev = ruling.rulingEvent;
+    if (String(ev.pubkey || "").toLowerCase() !== body.arbiterNostrPub) throw new Error("BAD_RULING_SIGNATURE");
+    if (Number(ev.kind) !== 38386 || String(ev.content || "").toLowerCase() !== expectedDigest) {
+      throw new Error("BAD_RULING_DIGEST");
+    }
+    if (!(await verifyNostrEvent(ev, signer))) throw new Error("BAD_RULING_SIGNATURE");
+    return { ...body, rulingDigestHex: expectedDigest };
+  }
   if (!/^[0-9a-f]{128}$/i.test(String(ruling.rulingSignature || ""))) throw new Error("BAD_RULING_SIGNATURE");
   const ok = await signer("BIP340_VERIFY", {
     pubHex: body.arbiterNostrPub,
@@ -270,6 +287,91 @@ function canonicalDisputeBody(ticket) {
     if (k in ticket) out[k] = ticket[k];
   }
   return out;
+}
+
+
+export async function publishArbiterRuling({
+  ruling,
+  contract,
+  authSigner = null,
+  arbiterSkHex = null,
+  signer = null,
+  relayClient
+}) {
+  if (!ruling || ruling.format !== RULING_FORMAT) throw new Error("ARBITER_RULING_REQUIRED");
+  if (!contract || !relayClient) throw new Error("RULING_DELIVERY_ARGS_REQUIRED");
+  const targets = [...new Set([contract.buyerRoomPubHex, contract.sellerRoomPubHex]
+    .map((p) => String(p || "").toLowerCase())
+    .filter((p) => /^[0-9a-f]{64}$/.test(p)))];
+  let relaysSent = 0;
+  for (const peerPub of targets) {
+    let ev;
+    if (authSigner && typeof authSigner.nip44Encrypt === "function" && typeof authSigner.signEvent === "function") {
+      const content = await authSigner.nip44Encrypt(peerPub, JSON.stringify(ruling));
+      ev = await authSigner.signEvent({
+        kind: 1059,
+        created_at: Math.floor(Date.now() / 1000),
+        tags: [["p", peerPub]],
+        content
+      });
+    } else if (arbiterSkHex && signer) {
+      const ck = await conversationKeyFromSigner({ skHex: arbiterSkHex, peerPubHex: peerPub, signer });
+      ev = await signNostrEvent({
+        event: { kind: 1059, tags: [["p", peerPub]], content: await nip44Encrypt(JSON.stringify(ruling), ck) },
+        skHex: arbiterSkHex,
+        signer
+      });
+    } else {
+      throw new Error("RULING_SIGNER_REQUIRED");
+    }
+    const pub = await relayClient.publish(ev);
+    relaysSent += Number(pub?.relaysSent || 0);
+  }
+  return { ruling, targets, relaysSent };
+}
+
+export function subscribeArbiterRuling({
+  client,
+  tradeId,
+  localRoomSeedHex,
+  localRoomPubHex,
+  contract,
+  contractDigestHex,
+  groupPubHex = null,
+  depositAddress = null,
+  ovkHex = null,
+  depositInputsHex = null,
+  signer,
+  onRuling
+}) {
+  const expectedArbiter = String(contract?.arbiterNostrPub || "").toLowerCase();
+  return client.subscribe(localRoomPubHex, async (ev) => {
+    if (!ev || ev.kind !== 1059 || String(ev.pubkey || "").toLowerCase() !== expectedArbiter) return false;
+    try {
+      if (!(await verifyNostrEvent(ev, signer))) return false;
+      const ck = await conversationKeyFromSigner({ skHex: localRoomSeedHex, peerPubHex: expectedArbiter, signer });
+      const msg = JSON.parse(await nip44Decrypt(ev.content, ck));
+      if (!msg || msg.format !== RULING_FORMAT || String(msg.tradeId) !== String(tradeId)) return false;
+      await verifyArbiterRuling({
+        ruling: msg,
+        contract,
+        contractDigestHex,
+        groupPubHex,
+        depositAddress,
+        ovkHex,
+        depositInputsHex,
+        signer
+      });
+      if (typeof onRuling === "function") onRuling(msg);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }, {
+    filter: { kinds: [1059], "#p": [localRoomPubHex], limit: 20 },
+    subId: `ruling-${String(tradeId).slice(0, 12)}`,
+    verifyEvent: (ev) => verifyNostrEvent(ev, signer)
+  });
 }
 
 export function buildTradeInvite({ tradeId, contract, contractSignatures, arbiterSlot = 3 }) {
@@ -725,13 +827,16 @@ export async function runRelease({ activeTrade, signer, relays = [], onPayoutRev
     }
     const contract = verified.contract;
     if (isDualDepositContract(contract)) {
+      const feeAddrForPlan = (activeTrade.disputed || activeTrade.feeRouting === "ARBITER")
+        ? (contract.arbiterFeeAddress || PROTOCOL_FEE_ADDRESS)
+        : PROTOCOL_FEE_ADDRESS;
       const escrow = computeDualDepositEscrow({
         principalPiconero: BigInt(contract.amountAtomic),
         depositBps: contract.depositBps,
         isTier0: contract.isTier0,
         buyerPayoutAddress: contract.buyerPayoutAddress,
         sellerRefundAddress: contract.sellerRefundAddress,
-        feeAddress: PROTOCOL_FEE_ADDRESS
+        feeAddress: feeAddrForPlan
       });
       const resolvedOvkHex = activeTrade.ovkHex || (ceremony.viewScalarHex
         ? await deriveDeterministicEscrowOvkHex({ contractDigestHex: verified.digestHex, viewScalarHex: ceremony.viewScalarHex })
@@ -1082,26 +1187,56 @@ export async function mountArbiterDesk({
       } else if (typeof globalThis.confirm === "function" && !globalThis.confirm(reviewSummary)) {
         throw new Error("ARBITER_PAYOUT_REVIEW_REJECTED");
       }
-      const res = isDualDepositContract(c)
-        ? await trade.ceremony.runEscrowTxCeremony({
-            coalition: side === "buyer" ? [1, 3] : [2, 3],
-            primaryRecipient: recipient,
-            secondaryRecipient: "",
-            secondaryAmount: "0",
-            feeAddress: PROTOCOL_FEE_ADDRESS,
-            feeBps: PROTOCOL_FEE_BPS_NUM,
-            feeBaseAmount: String(c.amountAtomic),
-            inputsHex,
-            ovkHex: trade.ovkHex || (trade.ceremony.viewScalarHex ? await deriveDeterministicEscrowOvkHex({ contractDigestHex: verified.digestHex, viewScalarHex: trade.ceremony.viewScalarHex }) : randomHex(32))
-          })
-        : await trade.ceremony.runTxCeremony({
+      let res;
+      if (isDualDepositContract(c)) {
+        const escrow = computeDualDepositEscrow({
+          principalPiconero: BigInt(c.amountAtomic),
+          depositBps: c.depositBps,
+          isTier0: c.isTier0,
+          buyerPayoutAddress: c.buyerPayoutAddress,
+          sellerRefundAddress: c.sellerRefundAddress,
+          feeAddress
+        });
+        const plan = side === "buyer" ? escrow.plans.disputeBuyerWins : escrow.plans.disputeSellerWins;
+        const resolvedOvkHex = trade.ovkHex || (trade.ceremony.viewScalarHex
+          ? await deriveDeterministicEscrowOvkHex({ contractDigestHex: verified.digestHex, viewScalarHex: trade.ceremony.viewScalarHex })
+          : randomHex(32));
+        const ruling = await signArbiterRuling({
+          tradeId: c.tradeId,
+          contractDigestHex: verified.digestHex,
+          winnerRole: side === "buyer" ? 1 : 2,
+          plan,
+          groupPubHex: trade.ceremony.groupPubHex,
+          depositAddress: trade.ceremony.depositAddress,
+          ovkHex: resolvedOvkHex,
+          depositInputsHex: inputsHex,
+          arbiterNostrPub: authSigner.pubkey,
+          authSigner,
+          signer: signerCall
+        });
+        trade.arbiterRuling = ruling;
+        await publishArbiterRuling({ ruling, contract: c, authSigner, relayClient: client });
+        res = await trade.ceremony.runEscrowTxCeremony({
+          coalition: plan.coalition,
+          primaryRecipient: plan.primaryRecipient,
+          secondaryRecipient: plan.secondaryRecipient,
+          secondaryAmount: plan.secondaryAmount.toString(),
+          feeAddress: plan.feeAddress,
+          feeBps: plan.feeBps,
+          feeBaseAmount: plan.feeBaseAmount.toString(),
+          inputsHex,
+          ovkHex: resolvedOvkHex
+        });
+      } else {
+        res = await trade.ceremony.runTxCeremony({
             coalition: side === "buyer" ? [1, 3] : [2, 3],
             recipient,
             tip: feeAddress,
             tipBps: PROTOCOL_FEE_BPS_NUM,
             inputsHex,
             ovkHex: trade.ovkHex || randomHex(32)
-          });
+        });
+      }
       let bcNote = "";
       if (typeof broadcastTx === "function") {
         const bc = await broadcastTx({ txHex: res.txHex, txid: res.txidHex });
@@ -1278,6 +1413,7 @@ export async function mountArbiterDesk({
     try { unsub(); } catch (_) {}
     client.close();
   };
+  desk.resolveTicket = resolveTicket;
   desk.close = close;
   desk.destroy = close;
   render();

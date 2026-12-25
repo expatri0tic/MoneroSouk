@@ -207,6 +207,14 @@ export async function createKeyfileSigner({ keyfile, passphrase, signer, deriveP
     async signEvent(event) {
       return signNostrEvent({ event: { ...event }, skHex: secretHex, signer });
     },
+    async signDigest(msgHex) {
+      const aux = new Uint8Array(32);
+      crypto.getRandomValues(aux);
+      const auxHex = Array.from(aux, (b) => b.toString(16).padStart(2, "0")).join("");
+      const res = await signer("BIP340_SIGN", { skHex: secretHex, msgHex: String(msgHex || "").toLowerCase(), auxHex });
+      if (!res || !res.sigHex) throw new Error("KEYFILE_SIGN_DIGEST_FAILED");
+      return res.sigHex;
+    },
     async nip44Encrypt(peerPubHex, plaintext) {
       const ck = await conversationKeyFromSigner({ skHex: secretHex, peerPubHex, signer });
       return nip44Encrypt(plaintext, ck);

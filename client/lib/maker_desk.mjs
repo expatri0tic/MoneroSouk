@@ -289,13 +289,18 @@ export function buildSignedTradeReceiptTemplate({
   };
 }
 
+const MIN_RECEIPT_EPOCH_SEC = 1_700_000_000;
+const MAX_RECEIPT_FUTURE_SKEW_SEC = 300;
+const MAX_RECEIPT_PREBLOCK_SKEW_SEC = 3600;
+
 export async function evaluateFeeAnchoredReputation({
   pubkey,
   receiptEvents = [],
   verifyEvent = null,
   signer = null,
   confirmedFeeProofs = new Map(),
-  nowSec = Math.floor(Date.now() / 1000)
+  nowSec = Math.floor(Date.now() / 1000),
+  dedupState = null
 } = {}) {
   const target = String(pubkey || "").toLowerCase();
   if (!/^[0-9a-f]{64}$/.test(target)) throw new Error("BAD_REP_PUBKEY");
@@ -307,8 +312,8 @@ export async function evaluateFeeAnchoredReputation({
     .filter((ev) => ev && ev.kind === KIND_TRADE_RECEIPT)
     .sort((a, b) => (Number(a.created_at || 0) - Number(b.created_at || 0)) || String(a.id || "").localeCompare(String(b.id || "")));
 
-  const settledByTxid = new Map();
-  const globalSeenContracts = new Map();
+  const settledByTxid = dedupState?.settledByTxid instanceof Map ? dedupState.settledByTxid : new Map();
+  const globalSeenContracts = dedupState?.globalSeenContracts instanceof Map ? dedupState.globalSeenContracts : new Map();
   const reviewsByTxAndAuthor = new Set();
   const endorsements = [];
   const replySamples = [];
@@ -338,8 +343,17 @@ export async function evaluateFeeAnchoredReputation({
     if (globalSeenContracts.has(digestHex) && globalSeenContracts.get(digestHex) !== txid) continue;
     if (settledByTxid.has(txid) && settledByTxid.get(txid).digestHex !== digestHex) continue;
 
+    const evTs = Number(ev.created_at || 0);
+    if (!Number.isFinite(evTs) || evTs < MIN_RECEIPT_EPOCH_SEC || evTs > Number(nowSec) + MAX_RECEIPT_FUTURE_SKEW_SEC) {
+      continue;
+    }
+
     const proof = confirmedFeeProofs instanceof Map ? confirmedFeeProofs.get(txid) : confirmedFeeProofs[txid];
     if (!proof || proof.feeAddress !== MAINNET_FEE_ADDRESS || Number(proof.confirmations || 0) < 10) continue;
+    const blockTs = Number(proof.blockTimestamp || 0);
+    if (blockTs > 0 && evTs < blockTs - MAX_RECEIPT_PREBLOCK_SKEW_SEC) {
+      continue;
+    }
     let principal;
     try { principal = BigInt(body.principalAtomic || "0"); } catch { continue; }
     const minFee = (principal * PROTOCOL_FEE_BPS) / 10_000n;

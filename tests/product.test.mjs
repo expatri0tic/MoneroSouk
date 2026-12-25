@@ -1500,7 +1500,7 @@ test("21: all 29 currencies, 26 locale files, RTL helper and warning-gate onion 
 
 test("22: service worker v2.0.20 lazy-loads non-English locales and fails closed on verification errors", () => {
   const sw = fs.readFileSync(path.join(ROOT, "client/sw.js"), "utf8");
-  assert.ok(sw.includes('const CACHE = "monerosouk-v2.0.20";'));
+  assert.ok(sw.includes('const CACHE = "monerosouk-v0.3.0-beta.1";'));
   assert.ok(sw.includes("SW_UNLISTED_ASSET"));
   assert.equal(sw.includes("return fetch(e.request);"), false, "sw.js must never fail open");
   assert.ok(sw.includes("ASSET_HASHES"));
@@ -3961,14 +3961,16 @@ test("50: beta.9 wash-resistant dual-signed reputation, local bank-name commitme
     receiptEvents: [copycatEv, honestEv, forgedSingleEv],
     verifyEvent: (ev) => verifyNostrEvent(ev, signer),
     signer,
-    confirmedFeeProofs: proofs
+    confirmedFeeProofs: proofs,
+    nowSec: 1_800_000_500
   });
   const repC = await evaluateFeeAnchoredReputation({
     pubkey: cPub,
     receiptEvents: [copycatEv, honestEv, forgedSingleEv],
     verifyEvent: (ev) => verifyNostrEvent(ev, signer),
     signer,
-    confirmedFeeProofs: proofs
+    confirmedFeeProofs: proofs,
+    nowSec: 1_800_000_500
   });
   assert.equal(repA.settledTrades, 1, "honest dual-signed trade counted");
   assert.equal(repC.settledTrades, 0, "copycat txid reuse and single-party forgery both rejected");
@@ -4253,6 +4255,344 @@ test("53: v0.3.0-beta.1 cypherpunk /plain/ portal (zero NIP jargon, CLI download
     assert.equal(taken.clawbackHoldSec, 4 * 86400);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("54: Issue #27 fixes (end-to-end ArbiterRuling producer->delivery->release, SW SKIP_WAITING, pre-block receipt dedup & CI --exit-code)", async () => {
+  const {
+    buildTradeInvite,
+    waitForArbiterAccept,
+    sendDisputeTicket,
+    subscribeArbiterRuling,
+    runRelease,
+    mountArbiterDesk
+  } = await import("../client/lib/arbiter_desk.mjs");
+  const { createKeyfileSigner, generateArbiterKeyfile } = await import("../client/lib/arbiter_auth.mjs");
+  const { evaluateFeeAnchoredReputation, buildSignedTradeReceiptTemplate } = await import("../client/lib/maker_desk.mjs");
+
+  // 1) CI & release WASM diff gates enforce --exit-code (not advisory --stat || true)
+  for (const wf of [".github/workflows/ci.yml", ".github/workflows/release.yml"]) {
+    const yml = fs.readFileSync(path.join(ROOT, wf), "utf8");
+    assert.ok(yml.includes("git diff --exit-code client/monero_2of3.wasm SHA256SUMS.json"), `${wf} enforces WASM diff`);
+    assert.equal(yml.includes("|| true"), false, `${wf} has no advisory || true bypass`);
+  }
+
+  // 2) SW SKIP_WAITING handoff & controllerchange reload wired in client/app.js
+  const appJs = fs.readFileSync(path.join(ROOT, "client/app.js"), "utf8");
+  assert.ok(appJs.includes('postMessage("SKIP_WAITING")'), "app.js sends SKIP_WAITING to waiting SW");
+  assert.ok(appJs.includes('addEventListener("controllerchange"'), "app.js reloads on SW controllerchange");
+  assert.ok(appJs.includes("subscribeArbiterRuling"), "app.js subscribes to arbiter rulings");
+
+  // 3) Backdated pre-block copycat receipt rejected & shared dedupState blocks cross-pubkey double count
+  const wasmBytes = fs.readFileSync(path.join(ROOT, "client", "monero_2of3.wasm"));
+  const fx = JSON.parse(fs.readFileSync(path.join(ROOT, "tests", "fixtures", "live_deposit_fixture.json"), "utf8"));
+  const { instance } = await WebAssembly.instantiate(wasmBytes, {});
+  const abi = createSignerAbi(instance.exports);
+  const signer = async (op, payload) => abi.call(op, payload);
+  const pubOf = async (sk) => (await signer("SECP_XONLY_PUB", { skHex: sk })).pubHex;
+  const signMsg = async (sk, msgHex) => (await signer("BIP340_SIGN", { skHex: sk, msgHex, auxHex: "33".repeat(32) })).sigHex;
+
+  const aSk = "51".repeat(32), bSk = "52".repeat(32), cSk = "53".repeat(32), dSk = "54".repeat(32);
+  const [aPub, bPub, cPub, dPub] = await Promise.all([pubOf(aSk), pubOf(bSk), pubOf(cSk), pubOf(dSk)]);
+  const txid = "88".repeat(32), digHonest = "1a".repeat(32), digBack = "2b".repeat(32);
+  const blockTs = 1_800_050_000;
+  const backdatedCopycat = await signNostrEvent({
+    event: {
+      ...buildSignedTradeReceiptTemplate({
+        contractDigestHex: digBack,
+        contractSignatures: { buyer: await signMsg(cSk, digBack), seller: await signMsg(dSk, digBack) },
+        buyerNostrPub: cPub, sellerNostrPub: dPub, principalAtomic: "500000000000", settlementTxid: txid
+      }),
+      created_at: blockTs - 7200
+    },
+    skHex: cSk, signer
+  });
+  const honestReceipt = await signNostrEvent({
+    event: {
+      ...buildSignedTradeReceiptTemplate({
+        contractDigestHex: digHonest,
+        contractSignatures: { buyer: await signMsg(aSk, digHonest), seller: await signMsg(bSk, digHonest) },
+        buyerNostrPub: aPub, sellerNostrPub: bPub, principalAtomic: "500000000000", settlementTxid: txid
+      }),
+      created_at: blockTs + 60
+    },
+    skHex: aSk, signer
+  });
+  const proofs = new Map([[txid, { feeAddress: MAINNET_FEE_ADDRESS, feeAmountAtomic: "2500000000", confirmations: 15, blockTimestamp: blockTs }]]);
+  const sharedState = { settledByTxid: new Map(), globalSeenContracts: new Map() };
+  const repA = await evaluateFeeAnchoredReputation({
+    pubkey: aPub, receiptEvents: [backdatedCopycat, honestReceipt], verifyEvent: (ev) => verifyNostrEvent(ev, signer),
+    signer, confirmedFeeProofs: proofs, nowSec: blockTs + 300, dedupState: sharedState
+  });
+  const repC = await evaluateFeeAnchoredReputation({
+    pubkey: cPub, receiptEvents: [backdatedCopycat, honestReceipt], verifyEvent: (ev) => verifyNostrEvent(ev, signer),
+    signer, confirmedFeeProofs: proofs, nowSec: blockTs + 300, dedupState: sharedState
+  });
+  assert.equal(repA.settledTrades, 1, "honest post-block receipt wins over backdated copycat");
+  assert.equal(repC.settledTrades, 0, "pre-block backdated copycat rejected");
+
+  // 4) Full live money-path test: invite -> DKG -> dispute -> desk.resolveTicket produces & delivers ruling -> stale digest rejected -> Buyer+Arbiter co-sign release
+  const prevDoc = globalThis.document;
+  const fakeNode = () => ({
+    children: [], textContent: "", className: "",
+    setAttribute() {}, addEventListener() {}, remove() {},
+    append(...xs) { this.children.push(...xs); }
+  });
+  globalThis.document = {
+    createElement: () => fakeNode(),
+    createTextNode: (s) => ({ textContent: s }),
+    body: fakeNode()
+  };
+  const prevNode = globalThis.Node;
+  globalThis.Node = class {};
+
+  const arbSk = "7a".repeat(32), buyerSk = "7b".repeat(32), sellerSk = "7c".repeat(32);
+  const buyerRoomSk = "7d".repeat(32), sellerRoomSk = "7e".repeat(32);
+  const [arbPub, buyerPub, sellerPub, buyerRoomPub, sellerRoomPub] = await Promise.all([
+    pubOf(arbSk), pubOf(buyerSk), pubOf(sellerSk), pubOf(buyerRoomSk), pubOf(sellerRoomSk)
+  ]);
+  const keyfile = await generateArbiterKeyfile({ passphrase: "test-ruling-pass", secretHex: arbSk, derivePubkey: pubOf, handle: "arb54", iterations: 10000 });
+  const authSigner = await createKeyfileSigner({ keyfile, passphrase: "test-ruling-pass", signer, derivePubkey: pubOf });
+
+  const relay = await startNostrRelayStub();
+  let escrowInputsHex = fx.inputsHex;
+  const desk = await mountArbiterDesk({
+    root: fakeNode(),
+    authSigner,
+    signerCall: signer,
+    relays: [relay.url],
+    getArbiterFeeAddress: () => PROTOCOL_FEE_ADDRESS,
+    verifyDeposit: async ({ trade }) => ({ inputsHex: escrowInputsHex, contractDigestHex: trade.contractDigestHex }),
+    onPayoutReview: async () => true
+  });
+  const buyerClient = new NostrRelayClient({ relays: [relay.url], reconnectBaseMs: 25, reconnectMaxMs: 150 });
+  const sellerClient = new NostrRelayClient({ relays: [relay.url], reconnectBaseMs: 25, reconnectMaxMs: 150 });
+  try {
+    await new Promise((r) => setTimeout(r, 60));
+    // Split fixture output into an exact 1.20 XMR spendable UTXO (P = 0.80 XMR <= 1 XMR cap, depositBps = 2500)
+    const targetInputAtomic = 1_200_000_000_000n;
+    const splitBus = new LocalRelayBus();
+    const sParties = [];
+    for (const r of [1, 3]) {
+      const { instance: si } = await WebAssembly.instantiate(wasmBytes, {});
+      const sAbi = createSignerAbi(si.exports);
+      const c = new TradeRoomCeremony({ tradeId: "TRD-SPLIT-54", role: r, signer: (op, pl) => sAbi.call(op, pl), transport: splitBus, feeRouting: "ARBITER" });
+      await c.initRoomKey();
+      c.keysHex = fx.keys[r - 1];
+      c.groupPubHex = fx.groupPubHex;
+      c.viewScalarHex = fx.viewScalarHex;
+      c.depositAddress = fx.depositAddress;
+      c.depositReady = true;
+      c.state = "DKG_FINALIZED";
+      sParties.push(c);
+    }
+    const sPeers = [
+      { role: 1, roomPubHex: sParties[0].roomPubHex },
+      { role: 2, roomPubHex: sellerRoomPub },
+      { role: 3, roomPubHex: sParties[1].roomPubHex }
+    ];
+    for (const c of sParties) c.setPeers(sPeers);
+    const [splitTx] = await Promise.all(sParties.map((c) => c.runEscrowTxCeremony({
+      coalition: [1, 3],
+      primaryRecipient: MAINNET_RECIPIENT,
+      secondaryRecipient: fx.depositAddress,
+      secondaryAmount: targetInputAtomic.toString(),
+      feeAddress: "",
+      feeBps: 0,
+      feeBaseAmount: "0",
+      inputsHex: fx.inputsHex,
+      ovkHex: "cd".repeat(32)
+    })));
+    for (const c of sParties) c.detach();
+
+    const txBytes = Buffer.from(splitTx.txHex, "hex");
+    let off = 0;
+    const readVarint = () => {
+      let v = 0, shift = 0;
+      while (true) {
+        const b = txBytes[off++];
+        v += (b & 0x7f) * (2 ** shift);
+        if ((b & 0x80) === 0) return v;
+        shift += 7;
+      }
+    };
+    readVarint(); // version
+    readVarint(); // unlock_time
+    const nIn = readVarint();
+    for (let i = 0; i < nIn; i++) {
+      off += 1; // txin tag
+      readVarint(); // amount
+      const nOff = readVarint();
+      for (let j = 0; j < nOff; j++) readVarint();
+      off += 32; // key_image
+    }
+    const nOut = readVarint();
+    const outKeys = [];
+    for (let i = 0; i < nOut; i++) {
+      readVarint(); // amount
+      const tag = txBytes[off++];
+      outKeys.push(txBytes.subarray(off, off + 32));
+      off += 32 + (tag === 3 ? 1 : 0);
+    }
+    const extraLen = readVarint();
+    off += extraLen;
+    off += 1; // rct_type (6 = BulletproofPlus)
+    readVarint(); // txnFee
+    off += nOut * 8; // ecdhInfo
+    const outComs = [];
+    for (let i = 0; i < nOut; i++) {
+      outComs.push(txBytes.subarray(off, off + 32));
+      off += 32;
+    }
+
+    escrowInputsHex = null;
+    for (let i = 0; i < nOut; i++) {
+      const ringBuf = Buffer.from(fx.ringHex, "hex");
+      const slotOff = 4 + 3 * 72;
+      outKeys[i].copy(ringBuf, slotOff + 8);
+      outComs[i].copy(ringBuf, slotOff + 40);
+      try {
+        const cand = await signer("BUILD_LIVE_INPUT", {
+          txHex: splitTx.txHex,
+          viewScalarHex: fx.viewScalarHex,
+          spendPubHex: fx.groupPubHex,
+          ringHex: ringBuf.toString("hex")
+        });
+        if (combineLiveInputsHex([cand.inputsHex]).totalAtomic === targetInputAtomic) {
+          escrowInputsHex = cand.inputsHex;
+          break;
+        }
+      } catch (_) {}
+    }
+    assert.ok(escrowInputsHex, "minted 1.20 XMR spendable escrow input");
+    const P = 800_000_000_000n;
+    const contract = {
+      tradeId: "TRD-RULING-54",
+      offerEventId: "off-54",
+      buyerNostrPub: buyerPub,
+      sellerNostrPub: sellerPub,
+      arbiterNostrPub: arbPub,
+      buyerRoomPubHex: buyerRoomPub,
+      sellerRoomPubHex: sellerRoomPub,
+      buyerPayoutAddress: MAINNET_RECIPIENT,
+      sellerRefundAddress: MAINNET_FEE_ADDRESS,
+      amountAtomic: P.toString(),
+      feeBps: 50,
+      protocolFeeAddress: PROTOCOL_FEE_ADDRESS,
+      arbiterFeeAddress: PROTOCOL_FEE_ADDRESS,
+      paymentWindowSec: 5400,
+      depositBps: 2500,
+      isTier0: false
+    };
+    const sb = await signDualDepositContract({ contract, role: "buyer", skHex: buyerSk, signer });
+    const ss = await signDualDepositContract({ contract: sb.contract, role: "seller", skHex: sellerSk, signer });
+    const sigs = { buyer: sb.sigHex, seller: ss.sigHex };
+
+    const invite = buildTradeInvite({ tradeId: contract.tradeId, contract: sb.contract, contractSignatures: sigs });
+    const invCk = await conversationKeyFromSigner({ skHex: buyerRoomSk, peerPubHex: arbPub, signer });
+    await buyerClient.publish(await signNostrEvent({
+      event: { kind: 1059, tags: [["p", arbPub]], content: await nip44Encrypt(JSON.stringify(invite), invCk) },
+      skHex: buyerRoomSk, signer
+    }));
+
+    const arbRoomPub = await waitForArbiterAccept({
+      client: buyerClient, tradeId: contract.tradeId, localRoomSeedHex: buyerRoomSk,
+      localRoomPubHex: buyerRoomPub, expectedArbiterPubHex: arbPub, contractDigestHex: sb.digestHex,
+      signer, attempts: 12, timeoutMs: 300
+    });
+    const peers = [
+      { role: 1, roomPubHex: buyerRoomPub },
+      { role: 2, roomPubHex: sellerRoomPub },
+      { role: 3, roomPubHex: arbRoomPub }
+    ];
+    const buyerC = new TradeRoomCeremony({ tradeId: contract.tradeId, role: 1, signer, transport: buyerClient, contractDigestHex: sb.digestHex });
+    buyerC.roomSeedHex = buyerRoomSk; buyerC.roomPubHex = buyerRoomPub; buyerC.setPeers(peers);
+    const sellerC = new TradeRoomCeremony({ tradeId: contract.tradeId, role: 2, signer, transport: sellerClient, contractDigestHex: sb.digestHex });
+    sellerC.roomSeedHex = sellerRoomSk; sellerC.roomPubHex = sellerRoomPub; sellerC.setPeers(peers);
+    await Promise.all([buyerC.runDkg(), sellerC.runDkg()]);
+    sellerC.detach();
+    await new Promise((r) => setTimeout(r, 80));
+
+    // Hydrate matching funded fixture keys onto both buyer & desk Slot #3 to co-sign real spendable RingCT inputs
+    const deskTrade = desk.trades.get(contract.tradeId);
+    assert.ok(deskTrade && deskTrade.ceremony, "desk completed Slot #3 DKG");
+    for (const [cer, keyIdx] of [[buyerC, 0], [deskTrade.ceremony, 2]]) {
+      cer.keysHex = fx.keys[keyIdx];
+      cer.groupPubHex = fx.groupPubHex;
+      cer.viewScalarHex = fx.viewScalarHex;
+      cer.depositAddress = fx.depositAddress;
+      cer.depositReady = true;
+    }
+
+    const activeTrade = {
+      tradeId: contract.tradeId,
+      contract: sb.contract,
+      contractSignatures: sigs,
+      contractDigestHex: sb.digestHex,
+      localRoomSeedHex: buyerRoomSk,
+      localRoomPubHex: buyerRoomPub,
+      depositTxid: "aa".repeat(32),
+      buyerDepositTxid: "bb".repeat(32),
+      depositInputsHex: escrowInputsHex,
+      disputed: true,
+      feeRouting: "ARBITER",
+      ceremony: buyerC
+    };
+
+    // Before ruling arrives, runRelease must refuse with ARBITER_RULING_REQUIRED
+    await assert.rejects(
+      () => runRelease({ activeTrade, signer, transport: buyerClient }),
+      /ARBITER_RULING_REQUIRED/
+    );
+
+    // Send signed dispute ticket -> desk stores it
+    const sentDispute = await sendDisputeTicket({ activeTrade, signer, nostrIdentitySkHex: buyerSk, transport: buyerClient });
+    await new Promise((r) => setTimeout(r, 120));
+    const receivedTicket = desk.tickets.get(contract.tradeId);
+    assert.ok(receivedTicket, "desk received and verified dispute ticket");
+
+    // Buyer subscribes for the ruling on the live relay
+    let gotRuling = null;
+    const rulingArrived = new Promise((resolve) => {
+      subscribeArbiterRuling({
+        client: buyerClient, tradeId: contract.tradeId, localRoomSeedHex: buyerRoomSk,
+        localRoomPubHex: buyerRoomPub, contract: sb.contract, contractDigestHex: sb.digestHex,
+        groupPubHex: fx.groupPubHex, depositAddress: fx.depositAddress, depositInputsHex: escrowInputsHex,
+        signer,
+        onRuling: (r) => { gotRuling = r; resolve(r); }
+      });
+    });
+
+    // Desk resolves in favor of Buyer (signs ruling, delivers over Nostr, joins [1,3] CLSAG ceremony)
+    const deskResolvePromise = desk.resolveTicket(receivedTicket, "buyer");
+    await rulingArrived;
+    assert.ok(gotRuling && gotRuling.winnerRole === 1, "buyer received verified ArbiterRuling over Nostr");
+
+    // Stale/tampered contract digest in ruling must be rejected by runRelease
+    await assert.rejects(
+      () => runRelease({
+        activeTrade: { ...activeTrade, arbiterRuling: { ...gotRuling, contractDigestHex: "ff".repeat(32) } },
+        signer, transport: buyerClient
+      }),
+      /RULING_CONTRACT_MISMATCH/
+    );
+
+    // Valid delivered ruling unlocks live [1,3] CLSAG settlement between Buyer and Arbiter Desk
+    activeTrade.arbiterRuling = gotRuling;
+    const [buyerRes] = await Promise.all([
+      runRelease({ activeTrade, signer, transport: buyerClient }),
+      deskResolvePromise
+    ]);
+    assert.match(buyerRes.txidHex, /^[0-9a-f]{64}$/, "disputed trade settled with valid CLSAG txid");
+    assert.ok(buyerRes.txBytes > 200);
+    buyerC.detach();
+  } finally {
+    desk.close();
+    buyerClient.close();
+    sellerClient.close();
+    await relay.close();
+    globalThis.document = prevDoc;
+    globalThis.Node = prevNode;
   }
 });
 
