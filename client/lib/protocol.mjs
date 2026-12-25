@@ -590,3 +590,271 @@ export async function verifyAnyTradeContract({ contract, signatures, signer }) {
     ? verifyDualDepositContract({ contract, signatures, signer })
     : verifyTradeContract({ contract, signatures, signer });
 }
+
+export const BISQ_FIRST_TRADE_MIN_USD = 50;
+export const BISQ_FIRST_TRADE_MAX_USD = 80;
+export const BISQ_FULL_LIMIT_WAIT_SEC = 7 * 86400;
+export const STANDARD_BANK_ARRIVAL_SEC = 5 * 86400;
+export const INSTANT_BANK_ARRIVAL_SEC = 3600;
+export const REVERSIBLE_CLAWBACK_HOLD_SEC = 4 * 86400;
+export const ALLOWED_TAKER_COMMIT_WINDOWS_MIN = Object.freeze([30, 60, 240, 720, 1440]);
+
+export function normalizeCustomRailName(rawName) {
+  const cleaned = String(rawName || "")
+    .replace(/[\u0000-\u001f<>]/g, " ")
+    .toUpperCase()
+    .replace(/\s+/g, " ")
+    .trim();
+  if (cleaned.length < 2 || cleaned.length > 40) {
+    throw new Error("CUSTOM_RAIL_NAME_INVALID");
+  }
+  return cleaned;
+}
+
+export function formatMarginSentence(marginBps, templates = {}) {
+  const bps = Number(marginBps || 0);
+  if (!Number.isFinite(bps)) throw new Error("INVALID_MARGIN_BPS");
+  if (bps === 0) return String(templates.market || "market");
+  const absPct = (Math.abs(bps) / 100).toFixed(1).replace(/\.0$/, "");
+  if (bps < 0) {
+    const tpl = String(templates.discount || "-{pct}% discount");
+    return tpl.replace("{pct}", absPct);
+  }
+  const tpl = String(templates.markup || "{pct}% markup");
+  return tpl.replace("{pct}", absPct);
+}
+
+export function isWholeRoundFiatAmount(amount, decimals = 2) {
+  const val = Number(amount);
+  if (!Number.isFinite(val) || val <= 0) return false;
+  if (decimals > 0) {
+    const isInt = Math.abs(val - Math.round(val)) < 1e-9;
+    return isInt && Math.round(val) % 10 === 0;
+  }
+  return Math.round(val) % 100 === 0;
+}
+
+export function validateTradeXmrInput(rawXmr, {
+  spotFiatRate = null,
+  fiatDecimals = 2,
+  maxXmr = MAX_BETA_TRADE_XMR,
+  rejectWholeFiat = false
+} = {}) {
+  const str = String(rawXmr ?? "").trim();
+  if (!/^\d+(?:\.\d{1,8})?$/.test(str)) {
+    throw new Error("XMR_PRECISION_OR_FORMAT_INVALID");
+  }
+  const xmr = Number(str);
+  if (!(xmr > 0) || xmr > maxXmr) {
+    throw new Error("XMR_AMOUNT_OUT_OF_RANGE");
+  }
+  let estimatedFiat = null;
+  if (spotFiatRate != null && Number(spotFiatRate) > 0) {
+    estimatedFiat = Number((xmr * Number(spotFiatRate)).toFixed(fiatDecimals));
+    if (rejectWholeFiat && isWholeRoundFiatAmount(estimatedFiat, fiatDecimals)) {
+      throw new Error("WHOLE_FIAT_AMOUNT_BAD_FOR_PRIVACY");
+    }
+  }
+  return { xmr, atomic: BigInt(Math.round(xmr * 1e8)) * 10_000n, estimatedFiat };
+}
+
+export function evaluateBisqTradeLimit({
+  amountXmr,
+  xmrUsdRate,
+  settledTradesCount = 0,
+  firstTradeSettledAtUnix = null,
+  nowUnixSec = Math.floor(Date.now() / 1000)
+}) {
+  const xmr = Number(amountXmr);
+  const usdRate = Number(xmrUsdRate);
+  if (!(xmr > 0) || xmr > MAX_BETA_TRADE_XMR) {
+    return { allowed: false, reason: "EXCEEDS_BETA_1_XMR_CAP", maxAllowedXmr: MAX_BETA_TRADE_XMR };
+  }
+  const firstCapXmr = usdRate > 0
+    ? Math.min(MAX_BETA_TRADE_XMR, Number((BISQ_FIRST_TRADE_MAX_USD / usdRate).toFixed(6)))
+    : 0.3;
+  if (Number(settledTradesCount) === 0) {
+    if (xmr > firstCapXmr + 1e-9) {
+      return {
+        allowed: false,
+        reason: "FIRST_TRADE_CAP_EXCEEDED",
+        maxAllowedXmr: firstCapXmr,
+        targetUsdRange: [BISQ_FIRST_TRADE_MIN_USD, BISQ_FIRST_TRADE_MAX_USD]
+      };
+    }
+    return { allowed: true, tier: "FIRST_TRADE", maxAllowedXmr: firstCapXmr };
+  }
+  const firstTs = Number(firstTradeSettledAtUnix || 0);
+  const elapsed = firstTs > 0 ? Math.max(0, Number(nowUnixSec) - firstTs) : 0;
+  if (elapsed < BISQ_FULL_LIMIT_WAIT_SEC) {
+    const remainingSec = BISQ_FULL_LIMIT_WAIT_SEC - elapsed;
+    if (xmr > firstCapXmr + 1e-9) {
+      return {
+        allowed: false,
+        reason: "SEVEN_DAY_AGING_ACTIVE",
+        maxAllowedXmr: firstCapXmr,
+        remainingWaitSec: remainingSec
+      };
+    }
+    return { allowed: true, tier: "AGING_7D", maxAllowedXmr: firstCapXmr, remainingWaitSec: remainingSec };
+  }
+  return { allowed: true, tier: "FULL_BETA_1_XMR", maxAllowedXmr: MAX_BETA_TRADE_XMR };
+}
+
+export function getRailTimingPolicy(railIdOrName) {
+  const token = String(railIdOrName || "").toUpperCase().trim();
+  if (token.includes("SEPA_INSTANT") || token.includes("SEPA INSTANT")) {
+    return {
+      isReversible: true,
+      requiresNameMatch: true,
+      arrivalWindowSec: INSTANT_BANK_ARRIVAL_SEC,
+      clawbackHoldSec: REVERSIBLE_CLAWBACK_HOLD_SEC,
+      totalMaxWindowSec: INSTANT_BANK_ARRIVAL_SEC + REVERSIBLE_CLAWBACK_HOLD_SEC
+    };
+  }
+  const reversibleKeywords = [
+    "SEPA", "ACH", "WISE", "REVOLUT", "BANK", "FPS", "FASTER PAYMENTS",
+    "INTERAC", "PAYID", "OSKO", "FURIKOMI", "IMPS", "SPEI", "ZELLE", "EFT", "PAYSHAP"
+  ];
+  const nonReversible = ["CASH_IN_PERSON", "CASH IN PERSON", "CASH_BY_MAIL", "CASH BY MAIL", "CARDLESS", "USDT", "USDC", "BTC", "LTC", "ETH", "BCH"];
+  if (!nonReversible.some((p) => token.includes(p)) && reversibleKeywords.some((p) => token.includes(p))) {
+    return {
+      isReversible: true,
+      requiresNameMatch: true,
+      arrivalWindowSec: STANDARD_BANK_ARRIVAL_SEC,
+      clawbackHoldSec: REVERSIBLE_CLAWBACK_HOLD_SEC,
+      totalMaxWindowSec: STANDARD_BANK_ARRIVAL_SEC + REVERSIBLE_CLAWBACK_HOLD_SEC
+    };
+  }
+  const arrival = token.includes("MAIL") ? 10 * 86400 : 90 * 60;
+  return {
+    isReversible: false,
+    requiresNameMatch: false,
+    arrivalWindowSec: arrival,
+    clawbackHoldSec: 0,
+    totalMaxWindowSec: arrival
+  };
+}
+
+export function activateTwoStagePaymentWindow(tradeRecord, nowUnixSec, railIdOrName) {
+  const policy = getRailTimingPolicy(railIdOrName);
+  const rec = activatePaymentWindow(tradeRecord, nowUnixSec, policy.arrivalWindowSec / 60);
+  rec.railTimingPolicy = policy;
+  rec.arrivalDeadlineUnix = rec.paymentDeadlineUnix;
+  rec.holdReleaseUnix = null;
+  return rec;
+}
+
+export function flagPrePaymentNameMismatch(tradeRecord, nowUnixSec, actorRole, note = "") {
+  if (tradeRecord.state !== "DEPOSIT_LOCKED_10_CONFS") {
+    throw new Error("MISMATCH_FLAG_ONLY_BEFORE_FIAT_SENT");
+  }
+  tradeRecord.state = "PRE_PAYMENT_NAME_MISMATCH";
+  tradeRecord.mismatchFlaggedAtUnix = Number(nowUnixSec);
+  tradeRecord.mismatchFlaggedBy = String(actorRole || "UNKNOWN");
+  tradeRecord.mismatchNote = String(note || "").slice(0, 200);
+  tradeRecord.cancelLocked = true;
+  return tradeRecord;
+}
+
+export function resolvePrePaymentNameMismatch(tradeRecord, nowUnixSec, sellerDecision) {
+  if (tradeRecord.state !== "PRE_PAYMENT_NAME_MISMATCH") {
+    throw new Error("NO_PRE_PAYMENT_MISMATCH_ACTIVE");
+  }
+  const decision = String(sellerDecision || "").toUpperCase();
+  if (decision === "RETURN_DEPOSIT") {
+    tradeRecord.state = "MUTUAL_REFUND_READY";
+    tradeRecord.mismatchResolution = "RETURN_DEPOSIT";
+  } else if (decision === "CLAIM_DEPOSIT") {
+    tradeRecord.state = "SELLER_DEPOSIT_CLAIM_READY";
+    tradeRecord.mismatchResolution = "CLAIM_DEPOSIT";
+  } else {
+    throw new Error("INVALID_MISMATCH_DECISION");
+  }
+  tradeRecord.mismatchResolvedAtUnix = Number(nowUnixSec);
+  return tradeRecord;
+}
+
+export function markFiatReceivedStartHold(tradeRecord, nowUnixSec, actorRole = null, { nameMatchConfirmed = false } = {}) {
+  if (tradeRecord.state !== "DEPOSIT_LOCKED_10_CONFS" && tradeRecord.state !== "FIAT_MARKED_SENT") {
+    throw new Error(`INVALID_TRANSITION: Cannot mark funds received from [${tradeRecord.state}].`);
+  }
+  const role = actorRole ?? tradeRecord.ceremony?.roleIndex ?? tradeRecord.roleIndex ?? null;
+  if (role == null || (Number(role) !== 2 && String(role).toUpperCase() !== "SELLER")) {
+    throw new Error("ONLY_SELLER_CAN_CONFIRM_FUNDS_RECEIVED");
+  }
+  const now = Number(nowUnixSec);
+  const arrivalDeadline = Number(tradeRecord.arrivalDeadlineUnix ?? tradeRecord.paymentDeadlineUnix);
+  if (Number.isFinite(arrivalDeadline) && now > arrivalDeadline) {
+    throw new Error("FUNDS_ARRIVAL_WINDOW_EXPIRED");
+  }
+  const policy = tradeRecord.railTimingPolicy || getRailTimingPolicy(tradeRecord.rail || "");
+  if (policy.requiresNameMatch && nameMatchConfirmed !== true) {
+    throw new Error("SELLER_NAME_MATCH_CONFIRMATION_REQUIRED");
+  }
+  tradeRecord.fiatReceivedAtUnix = now;
+  tradeRecord.nameMatchConfirmed = Boolean(nameMatchConfirmed);
+  tradeRecord.cancelLocked = true;
+  if (policy.clawbackHoldSec > 0) {
+    tradeRecord.state = "FIAT_RECEIVED_HOLD_ACTIVE";
+    tradeRecord.holdReleaseUnix = now + policy.clawbackHoldSec;
+  } else {
+    tradeRecord.state = "FIAT_RECEIVED_READY_TO_RELEASE";
+    tradeRecord.holdReleaseUnix = now;
+  }
+  return tradeRecord;
+}
+
+export function evaluateHoldAndDisputeGate(tradeRecord, nowUnixSec = Math.floor(Date.now() / 1000)) {
+  const now = Number(nowUnixSec);
+  const arrivalDeadline = Number(tradeRecord.arrivalDeadlineUnix ?? tradeRecord.paymentDeadlineUnix ?? 0);
+  const holdRelease = tradeRecord.holdReleaseUnix != null ? Number(tradeRecord.holdReleaseUnix) : null;
+  const timer1RemainingSec = arrivalDeadline > 0 && tradeRecord.fiatReceivedAtUnix == null
+    ? Math.max(0, arrivalDeadline - now)
+    : 0;
+  const timer2RemainingSec = holdRelease != null ? Math.max(0, holdRelease - now) : null;
+  const holdActive = timer2RemainingSec != null && timer2RemainingSec > 0;
+  const fundsReceived = tradeRecord.fiatReceivedAtUnix != null;
+  return {
+    fundsReceived,
+    timer1RemainingSec,
+    timer2RemainingSec,
+    holdActive,
+    sellerCanRelease: fundsReceived || tradeRecord.state === "FIAT_MARKED_SENT",
+    sellerEarlyTrustWarning: holdActive,
+    buyerInformedSellerAdvisedToHold: holdActive,
+    buyerCanOpenNonReleaseDispute: fundsReceived ? !holdActive : false
+  };
+}
+
+export function sortCurrenciesByOfferCount(currencyCodes = [], activeOffers = []) {
+  const counts = new Map();
+  for (const c of currencyCodes) counts.set(String(c).toUpperCase(), 0);
+  for (const o of activeOffers || []) {
+    if (!o || !o.currency) continue;
+    const cur = String(o.currency).toUpperCase();
+    counts.set(cur, (counts.get(cur) || 0) + 1);
+  }
+  return [...counts.entries()]
+    .sort((a, b) => (b[1] - a[1]) || a[0].localeCompare(b[0], "en"))
+    .map(([code, count]) => ({ code, count }));
+}
+
+export function sortRailsByOfferCount(baseRails = [], activeOffers = []) {
+  const counts = new Map();
+  for (const r of baseRails) {
+    const label = String(r || "").trim();
+    if (label) counts.set(label, 0);
+  }
+  for (const o of activeOffers || []) {
+    const list = Array.isArray(o?.rails) && o.rails.length ? o.rails : (o?.rail ? [o.rail] : []);
+    for (const raw of list) {
+      const key = o?.isCustomRail ? normalizeCustomRailName(raw) : String(raw || "").trim();
+      if (!key) continue;
+      counts.set(key, (counts.get(key) || 0) + 1);
+    }
+  }
+  return [...counts.entries()]
+    .sort((a, b) => (b[1] - a[1]) || a[0].localeCompare(b[0], "en"))
+    .map(([rail, count]) => ({ rail, count }));
+}

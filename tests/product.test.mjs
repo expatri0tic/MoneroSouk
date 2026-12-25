@@ -3995,3 +3995,165 @@ test("50: beta.9 wash-resistant dual-signed reputation, local bank-name commitme
   assert.ok(mainJava.includes("isLoopback"), "MainActivity restricts proxy override to loopback hosts");
   assert.ok(fs.existsSync(path.join(ROOT, "docs/CLI.md")), "docs/CLI.md exists");
 });
+
+test("51: v0.3.0-beta.1 lit-candle icon, payment buckets, two-timer bank holds, Bisq ramp, offerGroupId collapse & 200-char endorsements", async () => {
+  const svgTxt = fs.readFileSync(path.join(ROOT, "site/assets/lantern-icon.svg"), "utf8");
+  assert.equal(svgTxt.includes("A13,13"), false, "crescent keyhole arc removed from lantern-icon.svg");
+  assert.ok(svgTxt.includes("M256,247 C261.8,255.5"), "symmetrical candle flame present");
+
+  const { deriveAvatarSpec } = await import("../client/lib/identity.mjs");
+  const samplePub = "67c2f3b49e79665756fce13986025e0f4a35506b2a63e29e5159d0879b26069b";
+  const nym = formatAnonNym(samplePub);
+  assert.equal(nym.humanName.includes("#"), false, "humanName omits hex salt");
+  assert.match(nym.humanName, /^[A-Z][a-z]+ [A-Z][a-z]+ \d{2}$/);
+  const av1 = deriveAvatarSpec(samplePub);
+  const av2 = deriveAvatarSpec(samplePub);
+  assert.deepEqual(av1, av2, "cryptographic avatar spec is deterministic");
+  assert.equal(av1.cells.length, 5);
+
+  const railsDoc = JSON.parse(fs.readFileSync(path.join(ROOT, "client/data/rails.json"), "utf8"));
+  const eurIds = railsDoc.currencies.EUR.rails.map((r) => r.id);
+  assert.ok(eurIds.includes("SEPA") && eurIds.includes("SEPA_INSTANT"), "EUR includes pan-EU SEPA and SEPA Instant");
+
+  const {
+    requiresNamedPaymentBucket,
+    createPaymentBucket,
+    buildProtocolPaymentPayload
+  } = await import("../client/lib/receipt.mjs");
+  assert.equal(requiresNamedPaymentBucket("SEPA"), true);
+  assert.equal(requiresNamedPaymentBucket("Wise"), true);
+  assert.equal(requiresNamedPaymentBucket("Cash in Person"), false);
+  await assert.rejects(
+    () => createPaymentBucket({
+      railId: "SEPA",
+      currency: "EUR",
+      holderName: "Jane M Doe",
+      accountDetails: "IBAN DE89370400440532013000",
+      acknowledgeNameMatchWarning: false,
+      saltHex: "aa".repeat(16),
+      nowSec: 1_700_000_000
+    }),
+    /PAYMENT_BUCKET_NAME_WARNING_ACK_REQUIRED/
+  );
+  const bkt = await createPaymentBucket({
+    railId: "SEPA",
+    currency: "EUR",
+    holderName: "Jane M Doe",
+    accountDetails: "IBAN DE89370400440532013000",
+    acknowledgeNameMatchWarning: true,
+    saltHex: "aa".repeat(16),
+    nowSec: 1_700_000_000
+  });
+  const payload = buildProtocolPaymentPayload({ bucket: bkt, nowSec: 1_700_000_000 + 10 * 86400 });
+  assert.equal(payload.committedHolderName, "JANE M DOE");
+  assert.equal(payload.accountAgeDays, 10);
+  assert.ok(payload.counterpartyWarning.includes("committedHolderName"));
+
+  const {
+    normalizeCustomRailName,
+    formatMarginSentence,
+    validateTradeXmrInput,
+    evaluateBisqTradeLimit,
+    activateTwoStagePaymentWindow,
+    flagPrePaymentNameMismatch,
+    resolvePrePaymentNameMismatch,
+    markFiatReceivedStartHold,
+    evaluateHoldAndDisputeGate,
+    sortCurrenciesByOfferCount,
+    sortRailsByOfferCount
+  } = await import("../client/lib/protocol.mjs");
+
+  assert.equal(normalizeCustomRailName("  gold   bullion "), "GOLD BULLION");
+  assert.equal(formatMarginSentence(-200), "-2% discount");
+  assert.equal(formatMarginSentence(0), "market");
+  assert.equal(formatMarginSentence(150), "1.5% markup");
+  assert.throws(
+    () => validateTradeXmrInput("0.5", { spotFiatRate: 200, fiatDecimals: 2, rejectWholeFiat: true }),
+    /WHOLE_FIAT_AMOUNT_BAD_FOR_PRIVACY/
+  );
+
+  const t0Check = evaluateBisqTradeLimit({ amountXmr: 0.8, xmrUsdRate: 250, settledTradesCount: 0 });
+  assert.equal(t0Check.allowed, false);
+  assert.equal(t0Check.reason, "FIRST_TRADE_CAP_EXCEEDED");
+  const t0Ok = evaluateBisqTradeLimit({ amountXmr: 0.25, xmrUsdRate: 250, settledTradesCount: 0 });
+  assert.equal(t0Ok.allowed, true);
+  const agingBlocked = evaluateBisqTradeLimit({
+    amountXmr: 0.9,
+    xmrUsdRate: 250,
+    settledTradesCount: 1,
+    firstTradeSettledAtUnix: 1_700_000_000,
+    nowUnixSec: 1_700_000_000 + 3 * 86400
+  });
+  assert.equal(agingBlocked.allowed, false);
+  assert.equal(agingBlocked.reason, "SEVEN_DAY_AGING_ACTIVE");
+  const agingDone = evaluateBisqTradeLimit({
+    amountXmr: 0.9,
+    xmrUsdRate: 250,
+    settledTradesCount: 1,
+    firstTradeSettledAtUnix: 1_700_000_000,
+    nowUnixSec: 1_700_000_000 + 8 * 86400
+  });
+  assert.equal(agingDone.allowed, true);
+
+  const sepaTrade = activateTwoStagePaymentWindow({ state: "AWAITING_ONCHAIN_DEPOSIT" }, 1_000_000, "SEPA");
+  assert.equal(sepaTrade.arrivalDeadlineUnix, 1_000_000 + 5 * 86400);
+  assert.throws(
+    () => markFiatReceivedStartHold(sepaTrade, 1_000_600, "SELLER", { nameMatchConfirmed: false }),
+    /SELLER_NAME_MATCH_CONFIRMATION_REQUIRED/
+  );
+  markFiatReceivedStartHold(sepaTrade, 1_000_600, "SELLER", { nameMatchConfirmed: true });
+  assert.equal(sepaTrade.holdReleaseUnix, 1_000_600 + 4 * 86400);
+  const midHold = evaluateHoldAndDisputeGate(sepaTrade, 1_000_600 + 86400);
+  assert.equal(midHold.sellerCanRelease, true);
+  assert.equal(midHold.sellerEarlyTrustWarning, true);
+  assert.equal(midHold.buyerCanOpenNonReleaseDispute, false);
+  const afterHold = evaluateHoldAndDisputeGate(sepaTrade, 1_000_600 + 4 * 86400 + 1);
+  assert.equal(afterHold.buyerCanOpenNonReleaseDispute, true);
+
+  const instantTrade = activateTwoStagePaymentWindow({ state: "AWAITING_ONCHAIN_DEPOSIT" }, 2_000_000, "SEPA_INSTANT");
+  assert.equal(instantTrade.arrivalDeadlineUnix, 2_003_600);
+
+  const mmTrade = activateTwoStagePaymentWindow({ state: "AWAITING_ONCHAIN_DEPOSIT" }, 3_000_000, "WISE");
+  flagPrePaymentNameMismatch(mmTrade, 3_000_100, "BUYER", "Typo on saved Wise account");
+  resolvePrePaymentNameMismatch(mmTrade, 3_000_200, "RETURN_DEPOSIT");
+  assert.equal(mmTrade.state, "MUTUAL_REFUND_READY");
+
+  const curSorted = sortCurrenciesByOfferCount(["USD", "AED", "EUR", "ARS"], [
+    { currency: "EUR" }, { currency: "EUR" }, { currency: "USD" }
+  ]);
+  assert.deepEqual(curSorted.map((x) => x.code), ["EUR", "USD", "AED", "ARS"]);
+  const railSorted = sortRailsByOfferCount(["ACH", "Wise", "Zelle"], [
+    { rails: ["Zelle"] }, { rails: ["Zelle"] }, { rails: ["Wise"] }, { rails: ["gold bullion"], isCustomRail: true }
+  ]);
+  assert.equal(railSorted[0].rail, "Zelle");
+  assert.ok(railSorted.some((r) => r.rail === "GOLD BULLION" && r.count === 1));
+
+  const { collapseOfferGroupFromBook, buildSignedTradeReceiptTemplate } = await import("../client/lib/maker_desk.mjs");
+  const desk = new MakerLiquidityDesk({ maxOpenXmr: 1 });
+  assert.equal(desk.allowFirstBuyZeroDeposit, false);
+  desk.addRow({ id: "USD-MULTI", side: "MAKER_SELLS_XMR", currency: "USD", rails: ["Wise", "Zelle"], marginBps: 200, amountMin: 60, amountMax: 400 });
+  assert.throws(
+    () => desk.addRow({ id: "USD-DUP", side: "MAKER_SELLS_XMR", currency: "USD", rails: ["Wise"], marginBps: 250, amountMin: 60, amountMax: 400 }),
+    /DUPLICATE_OFFER_CORRIDOR/
+  );
+  const split = desk.buildOrderTemplates({ splitByRail: true }).templates;
+  assert.equal(split.length, 2);
+  const parsedSplit = split.map((t, i) => ({ offerId: `O-${i}`, offerGroupId: "GRP-USD-MULTI", pubkey: samplePub, rails: t.tags.find((x) => x[0] === "pm").slice(1) }));
+  const afterTake = collapseOfferGroupFromBook(parsedSplit, parsedSplit[0]);
+  assert.equal(afterTake.length, 0, "sibling multi-rail offers collapse atomically once one is taken");
+
+  assert.throws(
+    () => buildSignedTradeReceiptTemplate({
+      contractDigestHex: "11".repeat(32),
+      contractSignatures: { buyer: "22".repeat(64), seller: "33".repeat(64) },
+      buyerNostrPub: "44".repeat(32),
+      sellerNostrPub: "55".repeat(32),
+      principalAtomic: "500000000000",
+      settlementTxid: "66".repeat(32),
+      ratingStars: 5,
+      testimonial: "x".repeat(201)
+    }),
+    /TESTIMONIAL_TOO_LONG/
+  );
+});
+

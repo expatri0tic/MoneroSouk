@@ -100,3 +100,95 @@ export async function verifyBankSenderAgainstCommitment({
     warning: match ? null : "THIRD_PARTY_SENDER_MISMATCH"
   };
 }
+
+export const PAYMENT_BUCKET_FORMAT = "monerosouk-payment-bucket-v1";
+export const PAYMENT_NAME_MATCH_WARNING =
+  "The account holder name saved here must match the bank or payment account used in the trade. Sending from an account under a different name blocks Monero release and can forfeit your security deposit at the seller's discretion.";
+
+const NAMED_REVERSIBLE_PATTERNS = [
+  "WISE", "SEPA", "REVOLUT", "ACH", "BANK", "FPS", "FASTER PAYMENTS",
+  "INTERAC", "PAYID", "OSKO", "FURIKOMI", "IMPS", "SPEI", "EFT", "PAYSHAP",
+  "INSTAPAY", "CONNECTIPS", "ZELLE"
+];
+const ANON_RAIL_PATTERNS = [
+  "CASH_IN_PERSON", "CASH IN PERSON", "CARDLESS", "ATM",
+  "USDT", "USDC", "BTC", "LTC", "ETH", "BCH", "LIGHTNING", "ON-CHAIN", "ONCHAIN"
+];
+
+export function requiresNamedPaymentBucket(railIdOrName) {
+  const token = String(railIdOrName || "").toUpperCase().trim();
+  if (!token) return false;
+  if (ANON_RAIL_PATTERNS.some((p) => token.includes(p))) return false;
+  return NAMED_REVERSIBLE_PATTERNS.some((p) => token.includes(p));
+}
+
+export async function createPaymentBucket({
+  id = "",
+  railId,
+  currency = "",
+  label = "",
+  holderName = "",
+  accountDetails = "",
+  addressNote = "",
+  acknowledgeNameMatchWarning = false,
+  saltHex,
+  nowSec = Math.floor(Date.now() / 1000)
+}) {
+  const rail = String(railId || "").trim();
+  if (!rail) throw new Error("PAYMENT_BUCKET_RAIL_REQUIRED");
+  const named = requiresNamedPaymentBucket(rail);
+  let commitment = null;
+  let cleanHolder = "";
+  if (named) {
+    if (acknowledgeNameMatchWarning !== true) {
+      throw new Error("PAYMENT_BUCKET_NAME_WARNING_ACK_REQUIRED");
+    }
+    cleanHolder = normalizeAccountHolderName(holderName);
+    commitment = await createBankNameCommitment({ holderName: cleanHolder, saltHex, nowSec });
+  } else if (String(holderName || "").trim()) {
+    cleanHolder = normalizeAccountHolderName(holderName);
+    commitment = await createBankNameCommitment({ holderName: cleanHolder, saltHex, nowSec });
+  }
+  const details = String(accountDetails || "").trim();
+  if (named && details.length < 3) {
+    throw new Error("PAYMENT_BUCKET_DETAILS_REQUIRED");
+  }
+  const bucketId = String(id || `bkt-${rail.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${nowSec}`);
+  return {
+    format: PAYMENT_BUCKET_FORMAT,
+    id: bucketId,
+    railId: rail,
+    currency: String(currency || "").toUpperCase().trim(),
+    label: String(label || rail).trim().slice(0, 60),
+    requiresNameMatch: named,
+    holderName: cleanHolder,
+    accountDetails: details.slice(0, 600),
+    addressNote: String(addressNote || "").trim().slice(0, 240),
+    nameCommitment: commitment,
+    createdAt: Number(nowSec)
+  };
+}
+
+export function buildProtocolPaymentPayload({
+  bucket,
+  nowSec = Math.floor(Date.now() / 1000)
+}) {
+  if (!bucket || bucket.format !== PAYMENT_BUCKET_FORMAT) {
+    throw new Error("PAYMENT_BUCKET_INVALID");
+  }
+  const age = bucket.nameCommitment ? evaluateBankCommitmentAge(bucket.nameCommitment, nowSec) : null;
+  return {
+    railId: bucket.railId,
+    currency: bucket.currency,
+    requiresNameMatch: Boolean(bucket.requiresNameMatch),
+    committedHolderName: bucket.holderName || null,
+    accountDetails: bucket.accountDetails,
+    addressNote: bucket.addressNote || null,
+    commitmentHex: age ? age.commitmentHex : null,
+    accountAgeDays: age ? age.ageDays : 0,
+    accountAgeTier: age ? age.ageTier : "UNCOMMITTED",
+    counterpartyWarning: bucket.requiresNameMatch
+      ? "Verify that the sender name on your bank or payment app matches committedHolderName. If it does not match, do not complete the trade; open a dispute."
+      : null
+  };
+}

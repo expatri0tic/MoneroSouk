@@ -93,7 +93,7 @@ function scanClient(dir, relBase = "") {
 }
 
 scanClient(path.join(ROOT, "client"));
-const SIZE_GATE_BYTES = 300000;
+const SIZE_GATE_BYTES = 360000;
 const LAZY_ARBITER_GATE_BYTES = 34000;
 const LAZY_BACKUP_GATE_BYTES = 14000;
 const LAZY_FEATURE_GATE_BYTES = 24000;

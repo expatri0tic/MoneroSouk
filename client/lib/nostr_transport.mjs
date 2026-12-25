@@ -114,6 +114,14 @@ export function buildNip69OrderTemplate({
   ceilingPriceFiat = null,
   depositBps = 1500,
   allowFirstBuyZeroDeposit = false,
+  offerGroupId = null,
+  isCustomRail = false,
+  customDetails = "",
+  minSettledTrades = 0,
+  minAccountAgeDays = 0,
+  operatingHours = "Always available",
+  timezone = "UTC",
+  offerLifespanSec = 604800,
   arbiterPubHex,
   status = "pending",
   fee = "0.50% taker / 0% maker"
@@ -143,6 +151,7 @@ export function buildNip69OrderTemplate({
     ["asset", "XMR"],
     ["bond", String(dep)],
     ["tier0", allowFirstBuyZeroDeposit ? "1" : "0"],
+    ...(offerGroupId ? [["og", String(offerGroupId)]] : []),
     ["arbiter", String(arbiterPubHex || "")],
     ["fee", fee]
   ];
@@ -163,6 +172,14 @@ export function buildNip69OrderTemplate({
       ceilingPriceFiat: ceilingPriceFiat != null && ceilingPriceFiat !== "" ? Number(ceilingPriceFiat) : null,
       depositBps: dep,
       allowFirstBuyZeroDeposit: Boolean(allowFirstBuyZeroDeposit),
+      offerGroupId: offerGroupId ? String(offerGroupId) : null,
+      isCustomRail: Boolean(isCustomRail),
+      customDetails: String(customDetails || "").slice(0, 500),
+      minSettledTrades: Math.max(0, Number(minSettledTrades || 0)),
+      minAccountAgeDays: Math.max(0, Number(minAccountAgeDays || 0)),
+      operatingHours: String(operatingHours || "Always available").slice(0, 80),
+      timezone: String(timezone || "UTC").slice(0, 40),
+      offerLifespanSec: Math.max(300, Number(offerLifespanSec || 604800)),
       arbiterPubHex: String(arbiterPubHex || "").toLowerCase(),
       status: String(status || "pending"),
       fee
