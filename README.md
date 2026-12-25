@@ -10,7 +10,7 @@
 
 ---
 
-> **MAINNET BETA (`v0.2.0-beta.9`):** MoneroSouk is early open-source software under active development and has not received an independent security audit. Trades are capped at **1 XMR** during beta. Use small amounts at your own risk and verify GPG signatures ([`VERIFYING.md`](VERIFYING.md)) before running any binary or local bundle.
+> **MAINNET BETA (`v0.3.0-beta.1`):** MoneroSouk is early open-source software under active development and has not received an independent security audit. Trades are capped at **1 XMR** during beta. Use small amounts at your own risk and verify GPG signatures ([`VERIFYING.md`](VERIFYING.md)) before running any binary or local bundle.
 
 ### Overview
 

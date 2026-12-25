@@ -984,7 +984,7 @@ dependencies = [
 
 [[package]]
 name = "monerosouk-cli"
-version = "0.2.0-beta.9"
+version = "0.3.0-beta.1"
 dependencies = [
  "base64",
  "getrandom",

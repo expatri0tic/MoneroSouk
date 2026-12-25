@@ -1,0 +1,7 @@
+MoneroSouk v0.3.0-beta.1 (Mainnet Beta, 1 XMR cap):
+- New lit-candle lantern launcher icon (adaptive + monochrome)
+- Guided single-task UDL trade flow and 4-shelf Settings
+- Payment buckets with salted account-name aging and pre-payment mismatch exit
+- Two-timer reversible bank holds (SEPA, SEPA Instant, Wise, ACH, Revolut)
+- Staged first-trade ramp ($50-$80 cap + 7d wait), 1-5 star ratings, and 200-char endorsements
+- Full 26-locale RTL cleanup and custom clearnet/.onion Monero node support

@@ -5,10 +5,11 @@ name: MoneroSouk
 summary: Private 2-of-3 Monero P2P trading over Nostr and Tor
 description: |
   MoneroSouk is a non-custodial peer-to-peer Monero (XMR) marketplace with zero accounts,
-  zero central order-book servers, and 2-of-3 threshold FROST + CLSAG escrow running locally
-  in an airgapped WebAssembly worker. Includes dual security deposits (15%-30%), Tier-0 0%
-  first-buy offers up to 0.15 XMR, multi-currency NIP-69 order books with zero upfront maker
-  lock, and private E2E NIP-44 trade chat with EXIF/GPS-stripped receipts.
+  zero central databases, and 2-of-3 threshold FROST + CLSAG escrow running locally in an
+  isolated WebAssembly worker. Features a guided single-task trading flow in 26 languages,
+  dual security deposits (15%-30%), salted payment-account aging with two-timer reversible
+  bank holds, custom clearnet/.onion Monero node support, and E2E encrypted trade chat with
+  EXIF/GPS-stripped receipts.
 homepage: https://monerosouk.com
 license: MIT
 tags:

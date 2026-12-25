@@ -5,7 +5,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-export const RELEASE_VERSION = "0.2.0-beta.9";
+export const RELEASE_VERSION = "0.3.0-beta.1";
 export const SIGNING_FINGERPRINT = "4A723993EA025855E799A0C1CF39A7C1D2E1C8EC";
 
 function sha256File(p) {
