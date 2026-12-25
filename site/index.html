@@ -3,168 +3,167 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>MoneroSouk: buy and sell Monero with people, not a company</title>
-<meta name="description" content="MoneroSouk is a peer-to-peer marketplace for buying and selling Monero with local payment methods. No account, no middleman holding your coins. Free beta preview.">
+<title>MoneroSouk: buy and sell Monero directly with people</title>
+<meta name="description" content="MoneroSouk is a non-custodial peer-to-peer marketplace for buying and selling Monero with local payment methods. No account, no KYC, no company holding your coins.">
 <meta name="color-scheme" content="dark">
 <meta http-equiv="onion-location" content="http://kkfytyloksrf77iewwwyiwhcnbybvo5uezu5r3wdxtxk5wnnd2cpofad.onion/" />
 <meta property="og:type" content="website">
 <meta property="og:title" content="MoneroSouk">
-<meta property="og:description" content="Buy and sell Monero with real people. No account, no middleman holding your coins.">
+<meta property="og:description" content="Buy and sell Monero directly with people. No account, no KYC, no middleman holding your coins.">
 <meta property="og:image" content="https://monerosouk.com/assets/og-card.jpg">
 <meta property="og:url" content="https://monerosouk.com/">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="canonical" href="https://monerosouk.com/">
 <link rel="icon" type="image/png" sizes="32x32" href="assets/favicon.png">
 <link rel="icon" type="image/png" sizes="192x192" href="assets/emblem-192.png">
-<link rel="apple-touch-icon" href="assets/emblem.png">
+<link rel="apple-touch-icon" href="assets/emblem-192.png">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 
 <div class="banner">
   <div class="wrap">
-    <strong>BETA PREVIEW:</strong> MoneroSouk is early open-source software and has not been independently audited. Trades are capped at 1 XMR during early beta. Use at your own risk.
+    <strong>BETA PREVIEW:</strong> MoneroSouk is early open-source software and has not been independently audited. Trades are capped at 1 XMR during beta. Use small amounts at your own risk.
   </div>
 </div>
 
 <header class="wrap site-header">
-  <a class="brand" href="./">
-    <img src="assets/emblem.png" alt="" width="28" height="28">
+  <a class="brand" href="/">
     <span>Monero<span class="souk">Souk</span></span>
   </a>
   <nav class="site-nav" aria-label="Primary">
-    <a href="/">Home</a>
-    <a href="/app/">Trade App</a>
-    <a href="/plain/">No-JS</a>
-    <a href="/arbiter/">Arbiter Login</a>
-    <a href="/arbitrate.html">Arbiter Sign Up</a>
-    <a href="/verify.html">Verify</a>
-    <a href="https://github.com/expatri0tic/MoneroSouk" rel="noopener">GitHub</a>
+    <a href="/app/">APP</a>
+    <a href="https://github.com/expatri0tic/MoneroSouk/releases" rel="noopener">DOWNLOAD</a>
+    <a href="/verify.html">VERIFY</a>
+    <a href="http://kkfytyloksrf77iewwwyiwhcnbybvo5uezu5r3wdxtxk5wnnd2cpofad.onion/" rel="noopener">&#129477;</a>
+    <a href="http://kkfytyloksrf77iewwwyiwhcnbybvo5uezu5r3wdxtxk5wnnd2cpofad.onion/plain/" rel="noopener">&#129477;ORDERS</a>
   </nav>
 </header>
 
 <main class="wrap">
 
-  <section class="hero" aria-labelledby="hero-title" style="padding-top:0">
+  <section class="hero" aria-labelledby="hero-title">
     <h1 id="hero-title">Monero<span class="souk">Souk</span></h1>
     <h2>Buy and sell Monero directly. No account, no KYC.</h2>
-    <p>MoneroSouk is a simple peer-to-peer marketplace for trading Monero (XMR) against your local currency. You agree on a price, pay each other directly, and the app helps both sides complete the trade safely. No sign-up, no email, and no company holding your coins.</p>
+    <p>MoneroSouk is a peer-to-peer marketplace for trading Monero (XMR) against local currencies, bank transfers, payment apps, or cash. You agree on terms, pay each other directly, and settle without signing up or handing custody of your coins to a company.</p>
     <div class="cta-row">
       <a class="btn btn-primary" href="/app/">Open the beta app</a>
+      <a class="btn" href="/plain/">No-JS terminal portal</a>
     </div>
   </section>
 
   <section id="what">
-    <h2 class="section-title">A marketplace for Monero</h2>
+    <h2 class="section-title">A marketplace built for direct trades</h2>
     <div class="grid-3">
       <div class="card">
-        <h3>Your coins stay yours</h3>
-        <p>Every trade gets a new three-way holding account. The buyer, the seller, and an independent arbiter each hold one piece of the key. Any two of them can release the money, but no one can do it alone.</p>
+        <h3>Shared 2-of-3 holding account</h3>
+        <p>Every trade creates a fresh three-way escrow address where the buyer, seller, and a neutral arbiter each hold one key share. Any two can settle the trade, and no single party can take the coins alone.</p>
       </div>
       <div class="card">
-        <h3>No server full of your data.</h3>
-        <p>There is nothing to sign up for: no email, no password, no uploaded ID. Trades are arranged through public message servers, and private trade details are encrypted.</p>
+        <h3>Zero accounts, zero central database</h3>
+        <p>There is no email registration, no password, and no uploaded ID. Offers and encrypted trade rooms travel over public relays, while your payment details stay private between counterparties.</p>
       </div>
       <div class="card">
-        <h3>Made for phones with low RAM &amp; 3G</h3>
-        <p>The app is small and works in a regular browser on a phone or computer.</p>
+        <h3>Built for phones, Tor, and terminals</h3>
+        <p>Trade from a lightweight browser app in 26 languages, install the zero-tracker Android APK, or run the native Linux terminal client with zero JavaScript.</p>
       </div>
     </div>
   </section>
 
   <section id="how">
     <h2 class="section-title">How a trade works</h2>
-    <p class="lead">Five simple steps.</p>
+    <p class="lead">One clear task per step, from offer to final release.</p>
     <ol class="steps">
-      <li><strong>Pick an offer to take, or make your own.</strong> Taker picks an arbiter when accepting an offer.</li>
-      <li><strong>Start a private trade.</strong> MoneroSouk opens a private chat and creates a fresh holding account just for that trade.</li>
-      <li><strong>Lock the XMR.</strong> The seller puts the Monero into the holding account. It stays locked until the trade is completed or a dispute is resolved.</li>
-      <li><strong>Pay each other directly.</strong> The buyer pays the seller using their agreed method. Payment details never go through MoneroSouk.</li>
-      <li><strong>Release the XMR and finish.</strong> Once payment is confirmed, buyer and seller release the Monero to the buyer. The arbiter only gets involved if something goes wrong.</li>
+      <li><strong>Browse offers or post your own.</strong> Filter by currency and payment method, or post an offer with zero Monero locked upfront.</li>
+      <li><strong>Match and lock deposits.</strong> Both sides lock refundable security deposits (15% to 30%) into a dedicated 2-of-3 Monero address created for that trade.</li>
+      <li><strong>Pay directly on your chosen rail.</strong> Send fiat or cash directly to the seller. Reversible bank rails enforce matching account holder names and a two-stage arrival plus 4-day hold timer to guard against chargebacks.</li>
+      <li><strong>Release Monero and finish.</strong> Once funds settle, buyer and seller release the Monero together. The arbiter stays offline unless a dispute is opened.</li>
     </ol>
   </section>
 
   <section id="fees">
-    <h2 class="section-title">A simple fee, no surprises</h2>
-    <p class="lead">No account fees. No monthly fees. One small fee when a trade completes.</p>
+    <h2 class="section-title">Simple fees, no surprises</h2>
+    <p class="lead">No account fees, no monthly fees, and zero upfront lock required to post offers.</p>
     <div class="grid-2">
       <div class="card">
         <h3>Maker fee: 0%</h3>
-        <p>If you post an offer, you pay nothing when it completes.</p>
+        <p>Post offers across multiple currencies and payment methods without locking Monero ahead of time, and pay 0% when trades settle.</p>
       </div>
       <div class="card">
         <h3>Taker fee: 0.50%</h3>
-        <p>This fee goes to protocol maintenance on normal trades. If a trade is disputed, the 0.50% is paid to the arbiter who resolves it.</p>
+        <p>A flat 0.50% fee on the trade principal plus the Monero network mining fee is deducted on settlement. On disputed trades, that 0.50% routes to the arbiter resolving the case.</p>
       </div>
     </div>
   </section>
 
   <section id="security">
-    <h2 class="section-title">Is it safe?</h2>
-    <p class="lead">No software can make trading risk-free. Here is the honest version in plain English.</p>
+    <h2 class="section-title">Honest security trade-offs</h2>
+    <p class="lead">No software can make peer-to-peer trading risk-free. Know how escrow and bank rails behave before trading.</p>
     <div class="card">
-      <h3>Three keys instead of one company</h3>
-      <p>Each trade has three key pieces: one for the buyer, one for the seller, and one for the arbiter. Any two can release the money. That protects you from one person running off with the XMR. But it also means two of the three can decide together.</p>
+      <h3>Three key shares instead of one custodian</h3>
+      <p>The buyer, seller, and arbiter each hold one piece of the trade key. Any two shares can release funds, which stops a single dishonest party from running off with the escrow while also meaning you should only trade with an arbiter you trust.</p>
     </div>
     <div class="card warn">
-      <h3>Choose an arbiter you trust</h3>
-      <p>The arbiter is not needed to release a normal trade. If something goes wrong, they help decide what happens. Any two people in the trade can release the funds, so only trade with an arbiter you trust.</p>
+      <h3>Protect yourself on reversible bank transfers</h3>
+      <p>First-time accounts start with small trades ($50 to $80 equivalent) and wait 7 days before unlocking the full 1 XMR beta limit. On reversible bank rails, always verify that the sender name matches the committed account name before releasing Monero.</p>
     </div>
   </section>
 
   <section id="arbiters">
     <h2 class="section-title">Volunteer to arbitrate disputes</h2>
-    <p class="lead">During early beta, Expatriotic will serve as sole arbiter as the temporary default arbiter so trades can begin right away.</p>
+    <p class="lead">During early beta, expatriotic serves as the temporary default arbiter so live trades can begin immediately.</p>
     <div class="card warn">
-      <p><strong>What an arbiter does:</strong> Acts as the neutral tie-breaker if a buyer and seller cannot sort out a problem on their own. Normal trades finish without the arbiter ever stepping in.</p>
-      <p><strong>What it takes:</strong> Independent volunteers with an established public profile, hands-on time testing the beta, and a vouch from an active arbiter. No server or special hardware required.</p>
-      <p><strong>Before leaving beta:</strong> At least 3 independent volunteer arbiters will be active, and expatri0tic leaves the default arbiter list within 90 days of beta launch.</p>
-      <p><strong>Want to help?</strong> <a href="/arbitrate.html">Click here to fill out form to volunteer to be an arbiter</a>. You may also open an issue on GitHub (<a href="https://github.com/expatri0tic/MoneroSouk" rel="noopener">https://github.com/expatri0tic/MoneroSouk</a>), use <a href="https://expatriotic.me/contact" rel="noopener">https://expatriotic.me/contact</a>, message @expatriotic:matrix.org, or send a public Nostr message (no DMs) to <code style="overflow-wrap:anywhere">npub138xw4ym33jw06g0u2mesxlmgj2esgecrpwnlrcy9v503hh6wqzmscakdee</code>.</p>
-      <p><a href="/arbiter/">Click here for arbiter login</a> to manage your arbiter profile and resolve disputes on the dedicated arbiter desk.</p>
+      <p><strong>What an arbiter does:</strong> Acts as the neutral tie-breaker if a buyer and seller cannot resolve a dispute on their own. Normal trades complete directly without the arbiter stepping in.</p>
+      <p><strong>Before leaving beta:</strong> At least three independent volunteer arbiters will be active, and expatriotic will step down from the default arbiter list within 90 days of beta launch.</p>
+      <p><strong>Want to help?</strong> Submit an application on the <a href="/arbitrate.html">arbiter sign-up page</a>, or open the dedicated <a href="/arbiter/">arbiter desk</a> if you are already vetted.</p>
     </div>
   </section>
 
   <section id="download">
-    <h2 class="section-title">Try MoneroSouk</h2>
-    <p class="lead">Try the beta in a regular browser or over Tor.</p>
+    <h2 class="section-title">Get MoneroSouk</h2>
+    <p class="lead">Run the app in your browser, over Tor, on Android, or from a Linux terminal.</p>
     <div class="grid-2">
       <div class="card">
         <h3>Web app <span class="tag now">available now</span></h3>
-        <p>Open monerosouk.com/app in a normal browser on your phone or computer. No install, no account.</p>
-        <p><a href="/app/">Open the beta app →</a></p>
+        <p>Open the guided trading app directly in a mobile or desktop browser with no install and no sign-up.</p>
+        <p><a href="/app/">Open the beta app &rarr;</a></p>
       </div>
       <div class="card">
         <h3>Tor mirror <span class="tag now">available now</span></h3>
-        <p>For additional privacy open this .onion url in the Tor Browser: <code style="overflow-wrap:anywhere">http://kkfytyloksrf77iewwwyiwhcnbybvo5uezu5r3wdxtxk5wnnd2cpofad.onion/app/</code></p>
-        <p><a href="http://kkfytyloksrf77iewwwyiwhcnbybvo5uezu5r3wdxtxk5wnnd2cpofad.onion/app/" rel="noopener">Open the beta app →</a></p>
+        <p>Open the v3 onion address in Tor Browser for stronger IP privacy: <code>http://kkfytyloksrf77iewwwyiwhcnbybvo5uezu5r3wdxtxk5wnnd2cpofad.onion/app/</code></p>
+        <p><a href="http://kkfytyloksrf77iewwwyiwhcnbybvo5uezu5r3wdxtxk5wnnd2cpofad.onion/app/" rel="noopener">Open the Tor app &rarr;</a></p>
       </div>
       <div class="card">
-        <h3>Tor Safest (No-JS) &amp; CLI <span class="tag now">available now</span></h3>
-        <p>Browse verified live orders with JavaScript disabled at <a href="/plain/">/plain/</a> and settle 2-of-3 escrows natively from the Linux terminal with <code>monerosouk</code>.</p>
+        <h3>No-JS portal &amp; Linux CLI <span class="tag now">available now</span></h3>
+        <p>Browse signature-verified offers with JavaScript turned off at <a href="/plain/">/plain/</a> and run the native Rust terminal client over Tor SOCKS5.</p>
       </div>
       <div class="card">
-        <h3>Android app <span class="tag now">available now</span></h3>
-        <p>Zero-tracker APK with Amber/Orbot support on <a href="https://github.com/expatri0tic/MoneroSouk/releases" rel="noopener">GitHub Releases</a> (Obtainium, Zapstore, and F-Droid recipe included).</p>
+        <h3>Android APK <span class="tag now">available now</span></h3>
+        <p>Zero-tracker APK with Orbot/InviZible Tor proxy support on <a href="https://github.com/expatri0tic/MoneroSouk/releases" rel="noopener">GitHub Releases</a>, Obtainium, and Zapstore.</p>
       </div>
     </div>
   </section>
 
   <section id="verify">
-    <h2 class="section-title">Verifying MoneroSouk releases</h2>
-    <p class="lead">Every release is signed. Use the verification guide to check the files yourself before you trust them.</p>
-    <p><a class="btn" href="/verify.html">Open the verification guide →</a></p>
+    <h2 class="section-title">Verify before you trust</h2>
+    <p class="lead">Every release tag, manifest, Android APK, and Linux binary is signed with GPG. Check the signatures locally before trading.</p>
+    <p><a class="btn" href="/verify.html">Open the verification guide &rarr;</a></p>
   </section>
 
 </main>
 
 <footer>
   <div class="wrap">
-    <div class="row">
-      <span>MoneroSouk · MIT License · Zero Trackers · Zero Cookies</span>
-      <span>Contact: <a href="https://github.com/expatri0tic/MoneroSouk/issues" rel="noopener">GitHub Issues</a> · Stasher News <code>@expatriotic</code> · Matrix <code>@expatriotic:matrix.org</code> · <a href="https://expatriotic.me/contact" rel="noopener">Signal &amp; Telegram</a></span>
-    </div>
-    <div class="row" style="margin-top:0.4rem">
-      <span>Public Nostr (no DMs): <code style="overflow-wrap:anywhere">npub138xw4ym33jw06g0u2mesxlmgj2esgecrpwnlrcy9v503hh6wqzmscakdee</code></span>
+    <nav class="footer-nav" aria-label="Community and links">
+      <a href="https://github.com/expatri0tic/MoneroSouk" rel="noopener">GITHUB</a>
+      <a href="https://matrix.to/#/#monerosouk:matrix.org" rel="noopener">MATRIX</a>
+      <a href="https://expatriotic.me/contact" rel="noopener">TELEGRAM</a>
+      <a href="https://expatriotic.me/contact" rel="noopener">SIGNAL</a>
+      <a href="https://expatriotic.me" rel="noopener">BLOG</a>
+      <a href="https://expatriotic.me/contact" rel="noopener">CONTACT</a>
+    </nav>
+    <div class="row" style="margin-top:0.8rem">
+      <span>MoneroSouk &middot; MIT License &middot; Zero Trackers &middot; Zero Cookies</span>
     </div>
   </div>
 </footer>

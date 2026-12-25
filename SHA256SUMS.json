@@ -73,7 +73,7 @@
     "arbiter/index.html": "3f7fdd66263b1fa2c222aee300cf0bc6a843c4e3ccf4a79172df8fd9018d2056",
     "arbiter/portal.css": "59cdf804fb6aa985787d46fb362613b83d38787e92a7e6497f40885491013ecb",
     "arbiter/portal.js": "204793b9e8c356e56a00ecb590f76353e8dfa923a175b543bf1921f6f9e63bc2",
-    "arbitrate.html": "063e34cc22333ef65abff85559e411b2dec6f4fce594e53ae646da6b8f8f7e80",
+    "arbitrate.html": "9b0cd245f24c7ac8e3f344538751153fc034e0b079602d77173f065dc3f5dd3b",
     "assets/emblem-192.png": "8142359c9b7b8c4085e594d217c75f1c6a7229dd21419bc7c37f1daf8bcd5cf2",
     "assets/emblem-512.png": "37616fcdb4188ffb0c8e9d704b072c1d701cc65e10742590043b98df07f306b0",
     "assets/emblem.png": "37616fcdb4188ffb0c8e9d704b072c1d701cc65e10742590043b98df07f306b0",
@@ -82,10 +82,10 @@
     "assets/lantern-icon.svg": "2a92631196d49d7ad3e7b26b8f808c85859e632a1ce5f640d00e39d5dd2a2846",
     "assets/lockup.png": "e91664b3f04894df856e16dae38ad902e3bf5879dbfed4d7b7ef787298ce78d4",
     "assets/og-card.jpg": "eab3816c5011540514f4cadc3e83d087f7cdf2dd65c61da752a1a8d21fd93398",
-    "index.html": "2a8237da88f34a60f1311989e175a6746c47d0e4f226e5fa9c198617592f41a9",
+    "index.html": "720adf879f5a9da9d0756ef2c7ce4f17fe504646a92244057b8098b5c5b5cd54",
     "plain/index.html": "f3231e403bcd9957419a34df17ccefeac048f2080126a85d2047d3a3d606d08b",
     "plain/plain.css": "79d0ebf4cebb60d0b15e1dd85323a6464c04ffcc24b9cae321553bf351806fd8",
-    "style.css": "b540952168ced133e9752fc156adedf36c262bc5ebefc96857ad96ceea0005b3",
-    "verify.html": "22846aff97f41d44feba17d98a1549526a4129c0ab2d72d05beaf5e263ecfd9e"
+    "style.css": "c94ffaf64f582ce574a323cefbc67a672f0bcc3bf7ae186864fe45312e674992",
+    "verify.html": "b325de827ea03c2831b5ae0c85e5afd87d2d23f38bf55d6a2c38190376d7c636"
   }
 }
