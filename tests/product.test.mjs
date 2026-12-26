@@ -1810,8 +1810,9 @@ test("27: release pages and docs carry Mainnet Beta, onion-location and zero das
   assert.ok(index.includes('href="/arbiter/"'));
   assert.ok(index.includes('href="/verify.html"'));
   assert.ok(index.includes('href="/app/"'));
-  assert.ok(index.includes("Maker fee: 0%"));
-  assert.ok(index.includes("Taker fee: 1.00%"));
+  assert.ok(index.includes("No-JS terminal client"));
+  assert.ok(index.includes("&#129477; URL"));
+  assert.equal(index.includes("$50"), false);
   assert.ok(index.includes("Tor mirror"));
   assert.ok(index.includes("available now"));
   assert.ok(index.includes(`${onion}app/`));
