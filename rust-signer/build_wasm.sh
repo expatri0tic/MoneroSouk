@@ -6,9 +6,9 @@ cd "$(dirname "$0")"
 REPO_ROOT="$(cd .. && pwd)"
 SYSROOT="$(rustc --print sysroot)"
 CARGO_DIR="${CARGO_HOME:-$HOME/.cargo}"
-export RUSTFLAGS="--remap-path-prefix=${REPO_ROOT}=/workspace --remap-path-prefix=${CARGO_DIR}=/cargo --remap-path-prefix=${SYSROOT}=/rustlib --remap-path-prefix=${HOME}=/src"
+export RUSTFLAGS="--remap-path-prefix=${HOME}=/src --remap-path-prefix=${SYSROOT}=/rustlib --remap-path-prefix=${CARGO_DIR}=/cargo --remap-path-prefix=${REPO_ROOT}=/workspace"
 
-cargo build --release --target wasm32-unknown-unknown
+cargo build --locked --release --target wasm32-unknown-unknown
 
 WASM_OUT="target/wasm32-unknown-unknown/release/xmr_counter_wasm_signer.wasm"
 
@@ -17,7 +17,7 @@ if [ "${MONEROSOUK_WASM_OPT:-0}" = "1" ] && command -v wasm-opt >/dev/null 2>&1;
   mv "$WASM_OUT.opt" "$WASM_OUT"
 fi
 
-if strings "$WASM_OUT" | grep -iE "home/|users/|hermes|ct102|runner" >/dev/null; then
+if strings "$WASM_OUT" | grep -iE "home/|users/|hermes|ct102|runner|/src/(Documents|Projects|work|\.cargo|\.rustup)" >/dev/null; then
   echo "ERROR: Local path leak detected in compiled WASM binary!" >&2
   exit 1
 fi

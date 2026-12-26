@@ -56,12 +56,12 @@
     "lib/storage_idb.mjs": "bde5a03b87b9b394091ede8b7d45f593ffee99ff8d8099f85a2170fbfd0ad654",
     "lib/trade_chat.mjs": "4a3bf89777a94ffca89f0e916fa424ef7760c7f1c2e20e9b7160a9fc8db2a891",
     "lib/trade_room.mjs": "cbaa44523531c26cd80f646e2c465a57c35639a14e6af0020848e7b5f6cc7499",
-    "lib/wasm_signer_runtime.mjs": "5c953571897fdad20376af0cc12cae66becb9be486f8bbf9ab9b112c361a3406",
+    "lib/wasm_signer_runtime.mjs": "78e3ba18bbb39cccba97ed3f245f9a698567b6c90768f2d786a3cacff7d050a9",
     "lib/watermark.mjs": "e978dd7835934c59ef9dede6932eab1e9a44080980e1209c9f415a3cb22de896",
     "manifest.webmanifest": "9d8b7babcaed03dc5b0b01fad6da7b4d844448e13de81a1a21c014c964a4fc85",
-    "monero_2of3.wasm": "7ecee3389bc177eaced11be3cd770fc4735127576a29bf0c2f1c4114f3992b61",
+    "monero_2of3.wasm": "d845fce75fd6175fdbb5c4b8c9fbd4dc4d7d8509752d3482fda5faa5b852024b",
     "styles.css": "84d38453566933cf4db385fb418d25be727d2f5d5fc3fd13fe30622685467297",
-    "sw.js": "b9fbdb178da9eb58d33a7a753e7ae8c2f9e0e87b033622be024f93d96fa1c9a3",
+    "sw.js": "a73e5cbd83a45c5bb5f55810c6e1f1e1b1afd7569c58dbc816a9f0c5e7dbafc6",
     "vault-worker.js": "e819f12b193771caa23a99f0851fe567e85611a17a9eb066994dee3b64652a65"
   },
   "siteFiles": {
