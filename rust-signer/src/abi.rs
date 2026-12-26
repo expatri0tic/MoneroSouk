@@ -972,7 +972,7 @@ fn verify_txblob_against_expectations(
 }
 
 /// Build a sweep transaction paying `recipient` the escrow balance minus the
-/// Builds a transaction with a protocol fee output (50 bps in MoneroSouk; the
+/// Builds a transaction with a protocol fee output (100 bps in MoneroSouk; the
 /// ABI enforces a 250 bps hard cap fail-closed).
 ///
 /// `change` is the escrow deposit address; the builder needs a second output
@@ -1377,8 +1377,8 @@ fn verify_escrow_txblob_against_expectations(
 }
 
 /// Build a dual-deposit escrow transaction:
-/// - Happy-path release (3 outputs + change): primary=Buyer, secondary=Seller(Ds), fee=0.50%*P
-/// - Slashed dispute (2 outputs + change): primary=Winner, secondary=empty, fee=0.50%*P
+/// - Happy-path release (3 outputs + change): primary=Buyer, secondary=Seller(Ds), fee=1.00%*P
+/// - Slashed dispute (2 outputs + change): primary=Winner, secondary=empty, fee=1.00%*P
 /// - Pre-fiat cancel / timeout refund (1-2 outputs + change): fee_bps=0 (requires Slot #3 to sign)
 ///
 /// Returns `u8 2 | u64 miner_fee | u64 input_total | u64 fee_amt | u64 secondary_amount

@@ -214,8 +214,8 @@ test("01: RFC 8032 Ed25519 bit-for-bit vector & pinned Slot #3 Arbiter authentic
   );
 });
 
-test("02: mandatory 0.50% taker-pays protocol fee split (0% maker, no opt-in, fixed mainnet fee address, 1 XMR beta cap) + 2-of-3 settlement", () => {
-  assert.equal(PROTOCOL_FEE_BPS_NUM, 50);
+test("02: mandatory 1.00% taker-pays protocol fee split (0% maker, no opt-in, fixed mainnet fee address, 1 XMR beta cap) + 2-of-3 settlement", () => {
+  assert.equal(PROTOCOL_FEE_BPS_NUM, 100);
   assert.equal(PROTOCOL_FEE_ADDRESS, MAINNET_FEE_ADDRESS);
   assert.equal(MAX_BETA_TRADE_XMR, 1);
   assert.equal(MAX_BETA_TRADE_PICONERO, PICONERO);
@@ -228,14 +228,14 @@ test("02: mandatory 0.50% taker-pays protocol fee split (0% maker, no opt-in, fi
     principalPiconero: PICONERO,
     recipientAddr: MAINNET_RECIPIENT
   });
-  assert.equal(sell.protocolFeePiconero, 5_000_000_000n);
+  assert.equal(sell.protocolFeePiconero, 10_000_000_000n);
   assert.equal(sell.feePayer, "TAKER");
   assert.equal(sell.outputs.length, 2);
   assert.equal(sell.outputs[0].role, "BUYER_RECIPIENT");
-  assert.equal(sell.outputs[0].amount, 994_969_640_000n);
+  assert.equal(sell.outputs[0].amount, 989_969_640_000n);
   assert.equal(sell.outputs[1].role, "PROTOCOL_FEE");
   assert.equal(sell.outputs[1].address, MAINNET_FEE_ADDRESS);
-  assert.equal(sell.outputs[1].amount, 5_000_000_000n);
+  assert.equal(sell.outputs[1].amount, 10_000_000_000n);
   assert.equal(sell.depositRequiredPiconero, PICONERO);
 
   const buy = computeProtocolSplit({
@@ -243,12 +243,12 @@ test("02: mandatory 0.50% taker-pays protocol fee split (0% maker, no opt-in, fi
     principalPiconero: 500_000_000_000n,
     recipientAddr: MAINNET_RECIPIENT
   });
-  assert.equal(buy.protocolFeePiconero, 2_500_000_000n);
+  assert.equal(buy.protocolFeePiconero, 5_000_000_000n);
   assert.equal(buy.feePayer, "TAKER");
   assert.equal(buy.outputs[0].amount, 500_000_000_000n);
   assert.equal(buy.outputs[1].address, MAINNET_FEE_ADDRESS);
-  assert.equal(buy.outputs[1].amount, 2_500_000_000n);
-  assert.equal(buy.depositRequiredPiconero, 502_530_360_000n);
+  assert.equal(buy.outputs[1].amount, 5_000_000_000n);
+  assert.equal(buy.depositRequiredPiconero, 505_030_360_000n);
 
   assert.throws(
     () => computeProtocolSplit({
@@ -408,7 +408,7 @@ test("07: wasm signer artifact loads and runs real 2-of-3 monero-oxide self-test
   const e = instance.exports;
   assert.equal(e.xmr_threshold_t(), 2);
   assert.equal(e.xmr_participants_n(), 3);
-  assert.equal(e.xmr_protocol_fee_bps(), 50);
+  assert.equal(e.xmr_protocol_fee_bps(), 100);
   assert.equal(e.probe_2of3_sign_path(12345n), 1);
   assert.equal(e.probe_decoy_batch(7n, 500n), 75);
   assert.equal(e.xmr_abi_version(), 7);
@@ -648,36 +648,36 @@ test("11: fixture deposit tx + BUILD_LIVE_INPUT builds real inputs for 2-of-3 tx
   }
 
   const reviews = [];
-  const happy = await makeSignedRoom("TRD-TX-11", [1, 2], "PROTOCOL", MAINNET_RECIPIENT, PROTOCOL_FEE_ADDRESS, 50, (p) => reviews.push(p));
+  const happy = await makeSignedRoom("TRD-TX-11", [1, 2], "PROTOCOL", MAINNET_RECIPIENT, PROTOCOL_FEE_ADDRESS, 100, (p) => reviews.push(p));
   const first = happy.signed[0];
   assert.equal(happy.signed.every((s) => s.txidHex === first.txidHex), true);
   assert.equal(BigInt(first.principal), 2395867860000n);
-  assert.equal(first.tip, "11979339300");
+  assert.equal(first.tip, "23958678600");
   assert.match(first.txLockDigestHex, /^[0-9a-f]{64}$/);
   assert.ok(first.txHex.length > 2000);
   assert.equal(reviews.length, 2);
-  assert.ok(reviews.every((p) => p.feeBps === 50 && p.feeAddress === PROTOCOL_FEE_ADDRESS && p.feeRouting === "PROTOCOL"));
+  assert.ok(reviews.every((p) => p.feeBps === 100 && p.feeAddress === PROTOCOL_FEE_ADDRESS && p.feeRouting === "PROTOCOL"));
 
   const ovk = "ab".repeat(32);
-  const dispute = await makeSignedRoom("TRD-TX-11B", [2, 3], "PROTOCOL", MAINNET_RECIPIENT, PROTOCOL_FEE_ADDRESS, 50, null);
+  const dispute = await makeSignedRoom("TRD-TX-11B", [2, 3], "PROTOCOL", MAINNET_RECIPIENT, PROTOCOL_FEE_ADDRESS, 100, null);
   assert.equal(dispute.signed.every((s) => s.txidHex === dispute.signed[0].txidHex), true);
 
-  const tipped = await makeSignedRoom("TRD-TX-11C", [1, 3], "ARBITER", MAINNET_RECIPIENT, MAINNET_RECIPIENT, 100, null);
-  assert.equal(tipped.signed[0].tip, "23958678600");
+  const tipped = await makeSignedRoom("TRD-TX-11C", [1, 3], "ARBITER", MAINNET_RECIPIENT, MAINNET_RECIPIENT, 150, null);
+  assert.equal(tipped.signed[0].tip, "35938017900");
   assert.notEqual(tipped.signed[0].txidHex, first.txidHex);
   assert.notEqual(tipped.signed[0].txidHex, dispute.signed[0].txidHex);
   await assert.rejects(
-    () => makeSignedRoom("TRD-TX-11-BYPASS", [1, 2], "ARBITER", MAINNET_RECIPIENT, MAINNET_RECIPIENT, 50, null),
+    () => makeSignedRoom("TRD-TX-11-BYPASS", [1, 2], "ARBITER", MAINNET_RECIPIENT, MAINNET_RECIPIENT, 100, null),
     /PROTOCOL_FEE_ADDRESS_MISMATCH/
   );
 
   const feeDestA = await signer("BUILD_TX", {
     hf: 16, net: 0, ovkHex: ovk, inputsHex: fixture.inputsHex, recipient: MAINNET_RECIPIENT,
-    tip: MAINNET_FEE_ADDRESS, tipBps: 50, change: fixture.depositAddress, feePerWeight: 20000, feeMask: 10000
+    tip: MAINNET_FEE_ADDRESS, tipBps: 100, change: fixture.depositAddress, feePerWeight: 20000, feeMask: 10000
   });
   const feeDestB = await signer("BUILD_TX", {
     hf: 16, net: 0, ovkHex: ovk, inputsHex: fixture.inputsHex, recipient: MAINNET_RECIPIENT,
-    tip: MAINNET_RECIPIENT, tipBps: 50, change: fixture.depositAddress, feePerWeight: 20000, feeMask: 10000
+    tip: MAINNET_RECIPIENT, tipBps: 100, change: fixture.depositAddress, feePerWeight: 20000, feeMask: 10000
   });
   assert.equal(feeDestA.tip, feeDestB.tip);
   assert.notEqual(feeDestA.txLockDigestHex, feeDestB.txLockDigestHex);
@@ -909,7 +909,7 @@ test("14: kind 30078 order book + arbiter profile templates and namespace filter
   assert.equal(offer.kind, 30078);
   assert.ok(offer.tags.some(([t, v]) => t === "t" && v === OFFER_NAMESPACE));
   assert.ok(offer.tags.some(([t, v]) => t === "d" && v === `${OFFER_NAMESPACE}:offer:offer-123`));
-  assert.ok(offer.tags.some(([t, v]) => t === "fee" && v === "0.50% taker / 0% maker"));
+  assert.ok(offer.tags.some(([t, v]) => t === "fee" && v === "1.00% taker / 0% maker"));
   const offerFilter = buildLowDataOfferFilter({ currency: "thb", limit: 500 });
   assert.deepEqual(offerFilter.kinds, [30078]);
   assert.deepEqual(offerFilter["#t"], [OFFER_NAMESPACE]);
@@ -1203,7 +1203,7 @@ test("19: Milestone 3 arbitration, persistent identity, offer book, NIP-58 badge
   });
   assert.equal(dispute.feeRouting, "ARBITER");
   assert.equal(dispute.feeRole, "ARBITER_FEE");
-  assert.equal(dispute.protocolFeePiconero, 5_000_000_000n);
+  assert.equal(dispute.protocolFeePiconero, 10_000_000_000n);
   assert.equal(dispute.outputs.find((o) => o.role === "ARBITER_FEE").address, arbiterFee);
   assert.throws(
     () => computeArbiterDisputeSplit({
@@ -1246,11 +1246,11 @@ test("19: Milestone 3 arbitration, persistent identity, offer book, NIP-58 badge
   const pp = parties.map((c) => ({ role: c.roleIndex, roomPubHex: c.roomPubHex }));
   for (const c of parties) c.setPeers(pp);
   const disputeSigned = await Promise.all([parties[0], parties[2]].map((c) => c.runTxCeremony({
-    coalition: [1, 3], recipient, tip: arbiterFee, tipBps: 50, inputsHex: fx.inputsHex, ovkHex: "ab".repeat(32)
+    coalition: [1, 3], recipient, tip: arbiterFee, tipBps: 100, inputsHex: fx.inputsHex, ovkHex: "ab".repeat(32)
   })));
   assert.equal(disputeSigned[0].txidHex, disputeSigned[1].txidHex);
   assert.equal(reviews.length, 2);
-  assert.ok(reviews.every((p) => p.feeRouting === "ARBITER" && p.feeAddress === arbiterFee && p.feeBps === 50));
+  assert.ok(reviews.every((p) => p.feeRouting === "ARBITER" && p.feeAddress === arbiterFee && p.feeBps === 100));
 
   const seedHex = "11".repeat(32);
   const nostrSkA = await deriveNostrSecretHex(seedHex);
@@ -1759,14 +1759,14 @@ test("26: three independent clients settle happy path and remote arbiter dispute
         coalition: [1, 2],
         recipient: MAINNET_RECIPIENT,
         tip: PROTOCOL_FEE_ADDRESS,
-        tipBps: 50,
+        tipBps: 100,
         inputsHex,
         ovkHex
       }))
     );
     assert.equal(happySigned[0].txidHex, happySigned[1].txidHex);
     assert.equal(happySigned[0].tip, happySigned[1].tip);
-    assert.equal(BigInt(happySigned[0].tip), (BigInt(happySigned[0].principal) * 50n) / 10000n);
+    assert.equal(BigInt(happySigned[0].tip), (BigInt(happySigned[0].principal) * 100n) / 10000n);
 
     const disputeReviews = [];
     const { parties: dispute } = await makeRoom("TRD-3B-DISPUTE", "ARBITER", (p) => disputeReviews.push(p));
@@ -1779,7 +1779,7 @@ test("26: three independent clients settle happy path and remote arbiter dispute
         coalition: [1, 3],
         recipient: MAINNET_RECIPIENT,
         tip: arbiterFeeAddress,
-        tipBps: 50,
+        tipBps: 100,
         inputsHex: disputeInputs,
         ovkHex
       }))
@@ -1788,7 +1788,7 @@ test("26: three independent clients settle happy path and remote arbiter dispute
     assert.equal(disputeSigned[0].tip, disputeSigned[1].tip);
     assert.ok(disputeSigned[0].txHex.length > 2000);
     assert.equal(disputeReviews.length, 2);
-    assert.ok(disputeReviews.every((p) => p.feeRouting === "ARBITER" && p.feeAddress === arbiterFeeAddress && p.feeBps === 50));
+    assert.ok(disputeReviews.every((p) => p.feeRouting === "ARBITER" && p.feeAddress === arbiterFeeAddress && p.feeBps === 100));
   } finally {
     for (const close of closers) close();
     await relay.close();
@@ -1811,7 +1811,7 @@ test("27: release pages and docs carry Mainnet Beta, onion-location and zero das
   assert.ok(index.includes('href="/verify.html"'));
   assert.ok(index.includes('href="/app/"'));
   assert.ok(index.includes("Maker fee: 0%"));
-  assert.ok(index.includes("Taker fee: 0.50%"));
+  assert.ok(index.includes("Taker fee: 1.00%"));
   assert.ok(index.includes("Tor mirror"));
   assert.ok(index.includes("available now"));
   assert.ok(index.includes(`${onion}app/`));
@@ -2083,7 +2083,7 @@ test("32: BIP-39 24-word backup, dual-signed TradeContract, and live deposit ver
     buyerPayoutAddress: MAINNET_RECIPIENT,
     sellerRefundAddress: MAINNET_FEE_ADDRESS,
     amountAtomic: "500000000000",
-    feeBps: 50,
+    feeBps: 100,
     protocolFeeAddress: PROTOCOL_FEE_ADDRESS,
     arbiterFeeAddress: MAINNET_FEE_ADDRESS,
     paymentWindowSec: 5400
@@ -2155,7 +2155,7 @@ test("33: real output_indices, gamma candidates, authenticated dispute intake, a
     buyerPayoutAddress: MAINNET_RECIPIENT,
     sellerRefundAddress: MAINNET_FEE_ADDRESS,
     amountAtomic: "500000000000",
-    feeBps: 50,
+    feeBps: 100,
     protocolFeeAddress: PROTOCOL_FEE_ADDRESS,
     arbiterFeeAddress: MAINNET_FEE_ADDRESS,
     paymentWindowSec: 5400
@@ -2222,7 +2222,7 @@ test("35: f1_repro co-signer rejects swapped txHex outputs, zero-fee tx, and WAS
   assert.equal((await signer("VALIDATE_ADDRESS", { net: 0, address: MAINNET_FEE_ADDRESS })).valid, true);
   assert.equal((await signer("VALIDATE_ADDRESS", { net: 0, address: MAINNET_FEE_ADDRESS.slice(0, -1) + "e" })).valid, false);
 
-  // Mainnet zero-fee or <50 bps fails closed inside Rust WASM BUILD_TX
+  // Mainnet zero-fee or <100 bps fails closed inside Rust WASM BUILD_TX
   await assert.rejects(() => signer("BUILD_TX", {
     hf: 16, net: 0, ovkHex: "ab".repeat(32), inputsHex: fx.inputsHex,
     recipient: MAINNET_RECIPIENT, tip: "", tipBps: 0, change: fx.depositAddress,
@@ -2232,7 +2232,7 @@ test("35: f1_repro co-signer rejects swapped txHex outputs, zero-fee tx, and WAS
   // f1_repro: malicious proposer builds a real tx paying attackerAddr, then lies in TX_PROPOSAL
   const evilBuilt = await signer("BUILD_TX", {
     hf: 16, net: 0, ovkHex: "ab".repeat(32), inputsHex: fx.inputsHex,
-    recipient: attackerAddr, tip: PROTOCOL_FEE_ADDRESS, tipBps: 50, change: fx.depositAddress,
+    recipient: attackerAddr, tip: PROTOCOL_FEE_ADDRESS, tipBps: 100, change: fx.depositAddress,
     feePerWeight: 20000, feeMask: 10000
   });
   const bus = new LocalRelayBus();
@@ -2259,7 +2259,7 @@ test("35: f1_repro co-signer rejects swapped txHex outputs, zero-fee tx, and WAS
     attempt,
     recipient: MAINNET_RECIPIENT,
     feeAddress: PROTOCOL_FEE_ADDRESS,
-    feeBps: 50
+    feeBps: 100
   }, attempt);
 
   await assert.rejects(
@@ -2267,7 +2267,7 @@ test("35: f1_repro co-signer rejects swapped txHex outputs, zero-fee tx, and WAS
       coalition: [1, 2],
       recipient: MAINNET_RECIPIENT,
       tip: PROTOCOL_FEE_ADDRESS,
-      tipBps: 50,
+      tipBps: 100,
       inputsHex: fx.inputsHex,
       ovkHex: "ab".repeat(32)
     }),
@@ -2277,18 +2277,18 @@ test("35: f1_repro co-signer rejects swapped txHex outputs, zero-fee tx, and WAS
   // Direct WASM coalition check: [1, 2] cannot co-sign a non-protocol fee destination even if JS checks are removed
   const arbTx = await signer("BUILD_TX", {
     hf: 16, net: 0, ovkHex: "ab".repeat(32), inputsHex: fx.inputsHex,
-    recipient: MAINNET_RECIPIENT, tip: MAINNET_RECIPIENT, tipBps: 50, change: fx.depositAddress,
+    recipient: MAINNET_RECIPIENT, tip: MAINNET_RECIPIENT, tipBps: 100, change: fx.depositAddress,
     feePerWeight: 20000, feeMask: 10000
   });
   const pre1 = await signer("TX_PREPROCESS", {
     keysHex: fx.keys[0], txHex: arbTx.txHex, txLockDigestHex: arbTx.txLockDigestHex,
     recipient: MAINNET_RECIPIENT, feeAddress: MAINNET_RECIPIENT, change: fx.depositAddress,
-    feeBps: 50, minPrincipal: arbTx.principal, seedHex: "11".repeat(32)
+    feeBps: 100, minPrincipal: arbTx.principal, seedHex: "11".repeat(32)
   });
   const pre2 = await signer("TX_PREPROCESS", {
     keysHex: fx.keys[1], txHex: arbTx.txHex, txLockDigestHex: arbTx.txLockDigestHex,
     recipient: MAINNET_RECIPIENT, feeAddress: MAINNET_RECIPIENT, change: fx.depositAddress,
-    feeBps: 50, minPrincipal: arbTx.principal, seedHex: "22".repeat(32)
+    feeBps: 100, minPrincipal: arbTx.principal, seedHex: "22".repeat(32)
   });
   await assert.rejects(
     () => signer("TX_SHARE", { handle: pre1.handle, others: [{ participant: 2, bytesHex: pre2.preprocessHex }] }),
@@ -2426,7 +2426,7 @@ test("36: NIP-01 ev.id tamper, kind 30008 rollback, trade-accept MITM, wire disp
     buyerPayoutAddress: MAINNET_RECIPIENT,
     sellerRefundAddress: MAINNET_FEE_ADDRESS,
     amountAtomic: "500000000000",
-    feeBps: 50,
+    feeBps: 100,
     protocolFeeAddress: PROTOCOL_FEE_ADDRESS,
     arbiterFeeAddress: MAINNET_FEE_ADDRESS,
     paymentWindowSec: 5400
@@ -2651,7 +2651,7 @@ test("39: beta.6 Chunk 2A anon nyms, encrypted backup, dual-deposit Tier-0/Tier-
   assert.equal(tier0.buyerDepositAtomic, 0n);
   assert.equal(tier0.sellerDepositAtomic, 22_500_000_000n);
   assert.equal(tier0.paymentWindowMins, 30);
-  assert.equal(tier0.protocolFeeAtomic, 750_000_000n);
+  assert.equal(tier0.protocolFeeAtomic, 1_500_000_000n);
   assert.throws(() => computeDualDepositEscrow({
     principalPiconero: 150_000_000_001n,
     isTier0: true,
@@ -2668,9 +2668,9 @@ test("39: beta.6 Chunk 2A anon nyms, encrypted backup, dual-deposit Tier-0/Tier-
   });
   assert.equal(tier1.sellerDepositAtomic, 200_000_000_000n);
   assert.equal(tier1.buyerDepositAtomic, 200_000_000_000n);
-  assert.equal(tier1.protocolFeeAtomic, 5_000_000_000n, "0.50% strictly on principal P, not deposits");
+  assert.equal(tier1.protocolFeeAtomic, 10_000_000_000n, "1.00% strictly on principal P, not deposits");
   assert.equal(tier1.plans.happyRelease.secondaryAmount, 200_000_000_000n);
-  assert.equal(tier1.plans.disputeBuyerWins.primaryAmount, 1_400_000_000_000n - 5_000_000_000n - tier1.minerFeePiconero);
+  assert.equal(tier1.plans.disputeBuyerWins.primaryAmount, 1_400_000_000_000n - 10_000_000_000n - tier1.minerFeePiconero);
   assert.equal(tier1.plans.preFiatCancel.feeBps, 0);
 
   // Dual-signed v2 contract verification
@@ -2689,7 +2689,7 @@ test("39: beta.6 Chunk 2A anon nyms, encrypted backup, dual-deposit Tier-0/Tier-
     buyerPayoutAddress: MAINNET_RECIPIENT,
     sellerRefundAddress: MAINNET_FEE_ADDRESS,
     amountAtomic: "1000000000000",
-    feeBps: 50,
+    feeBps: 100,
     protocolFeeAddress: PROTOCOL_FEE_ADDRESS,
     arbiterFeeAddress: PROTOCOL_FEE_ADDRESS,
     paymentWindowSec: 5400,
@@ -2764,8 +2764,8 @@ test("39: beta.6 Chunk 2A anon nyms, encrypted backup, dual-deposit Tier-0/Tier-
     verifyEvent: (ev) => verifyNostrEvent(ev, signer),
     signer,
     confirmedFeeProofs: new Map([
-      [txGood, { feeAddress: MAINNET_FEE_ADDRESS, feeAmountAtomic: "5000000000", confirmations: 12 }],
-      [txFake, { feeAddress: MAINNET_RECIPIENT, feeAmountAtomic: "5000000000", confirmations: 12 }]
+      [txGood, { feeAddress: MAINNET_FEE_ADDRESS, feeAmountAtomic: "10000000000", confirmations: 12 }],
+      [txFake, { feeAddress: MAINNET_RECIPIENT, feeAmountAtomic: "10000000000", confirmations: 12 }]
     ])
   });
   assert.equal(rep.settledTrades, 1);
@@ -2787,7 +2787,7 @@ test("40: beta.6 Chunk 2B live 3-party dual-deposit escrow ceremony (3-out relea
   const T = single.totalAtomic;
   const P = ((T * 2n) / 3n / 10000n) * 10000n;
   const Ds = (P * 2500n) / 10000n;
-  const expectedFee = (P * 50n) / 10000n;
+  const expectedFee = (P * 100n) / 10000n;
 
   const relay = await startNostrRelayStub();
   const closers = [];
@@ -2826,16 +2826,16 @@ test("40: beta.6 Chunk 2B live 3-party dual-deposit escrow ceremony (3-out relea
       secondaryRecipient: fx.depositAddress,
       secondaryAmount: Ds.toString(),
       feeAddress: PROTOCOL_FEE_ADDRESS,
-      feeBps: 50,
+      feeBps: 100,
       feeBaseAmount: P.toString(),
       inputsHex: fx.inputsHex,
       ovkHex
     })));
     assert.equal(happyRes[0].txidHex, happyRes[1].txidHex);
-    assert.equal(BigInt(happyRes[0].feeAmount), expectedFee, "0.50% fee strictly on P");
+    assert.equal(BigInt(happyRes[0].feeAmount), expectedFee, "1.00% fee strictly on P");
     assert.equal(BigInt(happyRes[0].secondaryAmount), Ds, "Seller deposit returned intact");
 
-    // 3) Slashed dispute [BUYER=1, ARBITER=3] -> Winner gets slashed deposit, protocol gets 0.50% * P
+    // 3) Slashed dispute [BUYER=1, ARBITER=3] -> Winner gets slashed deposit, protocol gets 1.00% * P
     const disp = await makeEscrowRoom("TRD-ESCROW-40B");
     disp[1].detach();
     const dispRes = await Promise.all([disp[0], disp[2]].map((p) => p.runEscrowTxCeremony({
@@ -2844,7 +2844,7 @@ test("40: beta.6 Chunk 2B live 3-party dual-deposit escrow ceremony (3-out relea
       secondaryRecipient: "",
       secondaryAmount: "0",
       feeAddress: PROTOCOL_FEE_ADDRESS,
-      feeBps: 50,
+      feeBps: 100,
       feeBaseAmount: P.toString(),
       inputsHex: fx.inputsHex,
       ovkHex
@@ -2986,7 +2986,7 @@ test("42: beta.6 Chunk 3 EXIF/GPS byte stripping, <=48 KB receipt enforcement, 2
     buyerPayoutAddress: MAINNET_RECIPIENT,
     sellerRefundAddress: MAINNET_FEE_ADDRESS,
     amountAtomic: "500000000000",
-    feeBps: 50,
+    feeBps: 100,
     protocolFeeAddress: PROTOCOL_FEE_ADDRESS,
     arbiterFeeAddress: PROTOCOL_FEE_ADDRESS,
     paymentWindowSec: 5400,
@@ -3200,7 +3200,7 @@ test("43: beta.6 Chunk 4 standalone /arbiter/ portal, no-JS /plain/ onion direct
       buyerPayoutAddress: MAINNET_RECIPIENT,
       sellerRefundAddress: MAINNET_FEE_ADDRESS,
       amountAtomic: "400000000000",
-      feeBps: 50,
+      feeBps: 100,
       protocolFeeAddress: PROTOCOL_FEE_ADDRESS,
       arbiterFeeAddress: PROTOCOL_FEE_ADDRESS,
       paymentWindowSec: 5400,
@@ -3409,7 +3409,7 @@ test("44: beta.6 Chunk 5B native Rust monerosouk CLI interoperates live over Nos
         "--room-seed", r1Seed, "--peers", peersArg, "--keys", fx.keys[0],
         "--deposit-addr", fx.depositAddress, "--primary", MAINNET_RECIPIENT,
         "--secondary", fx.depositAddress, "--secondary-amt", Ds.toString(),
-        "--fee-addr", PROTOCOL_FEE_ADDRESS, "--fee-bps", "50", "--fee-base", P.toString(),
+        "--fee-addr", PROTOCOL_FEE_ADDRESS, "--fee-bps", "100", "--fee-base", P.toString(),
         "--inputs", fx.inputsHex, "--ovk", ovkHex, "--relay", relay.url
       ]),
       c2.runEscrowTxCeremony({
@@ -3418,7 +3418,7 @@ test("44: beta.6 Chunk 5B native Rust monerosouk CLI interoperates live over Nos
         secondaryRecipient: fx.depositAddress,
         secondaryAmount: Ds.toString(),
         feeAddress: PROTOCOL_FEE_ADDRESS,
-        feeBps: 50,
+        feeBps: 100,
         feeBaseAmount: P.toString(),
         inputsHex: fx.inputsHex,
         ovkHex
@@ -3737,7 +3737,7 @@ test("49: beta.9 security closes (small-order tx_pub, MONERO_TX_HASH, signed rul
     buyerPayoutAddress: MAINNET_RECIPIENT,
     sellerRefundAddress: MAINNET_RECIPIENT,
     amountAtomic: "100000000000",
-    feeBps: 50,
+    feeBps: 100,
     protocolFeeAddress: PROTOCOL_FEE_ADDRESS,
     arbiterFeeAddress: PROTOCOL_FEE_ADDRESS,
     paymentWindowSec: 5400,
@@ -3952,8 +3952,8 @@ test("50: beta.9 wash-resistant dual-signed reputation, local bank-name commitme
   });
 
   const proofs = new Map([
-    [sharedTxid, { feeAddress: MAINNET_FEE_ADDRESS, feeAmountAtomic: "2500000000", confirmations: 15 }],
-    ["90".repeat(32), { feeAddress: MAINNET_FEE_ADDRESS, feeAmountAtomic: "2500000000", confirmations: 15 }]
+    [sharedTxid, { feeAddress: MAINNET_FEE_ADDRESS, feeAmountAtomic: "5000000000", confirmations: 15 }],
+    ["90".repeat(32), { feeAddress: MAINNET_FEE_ADDRESS, feeAmountAtomic: "5000000000", confirmations: 15 }]
   ]);
 
   const repA = await evaluateFeeAnchoredReputation({
@@ -4318,7 +4318,7 @@ test("54: Issue #27 fixes (end-to-end ArbiterRuling producer->delivery->release,
     },
     skHex: aSk, signer
   });
-  const proofs = new Map([[txid, { feeAddress: MAINNET_FEE_ADDRESS, feeAmountAtomic: "2500000000", confirmations: 15, blockTimestamp: blockTs }]]);
+  const proofs = new Map([[txid, { feeAddress: MAINNET_FEE_ADDRESS, feeAmountAtomic: "5000000000", confirmations: 15, blockTimestamp: blockTs }]]);
   const sharedState = { settledByTxid: new Map(), globalSeenContracts: new Map() };
   const repA = await evaluateFeeAnchoredReputation({
     pubkey: aPub, receiptEvents: [backdatedCopycat, honestReceipt], verifyEvent: (ev) => verifyNostrEvent(ev, signer),
@@ -4477,7 +4477,7 @@ test("54: Issue #27 fixes (end-to-end ArbiterRuling producer->delivery->release,
       buyerPayoutAddress: MAINNET_RECIPIENT,
       sellerRefundAddress: MAINNET_FEE_ADDRESS,
       amountAtomic: P.toString(),
-      feeBps: 50,
+      feeBps: 100,
       protocolFeeAddress: PROTOCOL_FEE_ADDRESS,
       arbiterFeeAddress: PROTOCOL_FEE_ADDRESS,
       paymentWindowSec: 5400,

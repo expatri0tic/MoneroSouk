@@ -132,7 +132,7 @@ async function initWasm(rawBytes) {
       wasmState.abiVersion >= 6 &&
       wasmState.threshold === 2 &&
       wasmState.participants === 3 &&
-      wasmState.feeBps === 50;
+      wasmState.feeBps === 100;
     wasmState.ready = paramsOk && wasmState.signSelfTest === 1 && wasmState.decoyBatchLen > 0;
     wasmState.error = wasmState.ready ? null : "WASM_SELFTEST_FAILED";
     return wasmStatus();

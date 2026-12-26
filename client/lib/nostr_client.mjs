@@ -115,7 +115,7 @@ export function parseNip69OrderEvent(ev) {
     makerHumanName: pubkey ? formatAnonNym(pubkey).humanName : "Anon Trader 00",
     arbiterPubHex: DEFAULT_SENTINEL_PUBKEY,
     status,
-    fee: String(body.fee ?? (tag("fee") || "0.50% taker / 0% maker"))
+    fee: String(body.fee ?? (tag("fee") || "1.00% taker / 0% maker"))
   };
 }
 export function parseOfferEvent(ev) {
@@ -161,7 +161,7 @@ export function parseOfferEvent(ev) {
     allowFirstBuyZeroDeposit: false,
     arbiterPubHex: String(body.arbiterPubHex ?? tag("arbiter")),
     status: "pending",
-    fee: String(body.fee ?? (tag("fee") || "0.50% taker / 0% maker"))
+    fee: String(body.fee ?? (tag("fee") || "1.00% taker / 0% maker"))
   };
 }
 

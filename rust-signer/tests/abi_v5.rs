@@ -460,20 +460,20 @@ fn f1_repro_mainnet_cosigner_rejects_output_swap_zero_fee_and_coalition_fee_bypa
   let inputs = abi::test_input(&d.group_pub, 99).unwrap();
   let ovk = seed32(&mut rng);
 
-  // Mainnet zero-fee or <50 bps is rejected at build_tx.
+  // Mainnet zero-fee or <100 bps is rejected at build_tx.
   assert_eq!(
     abi::build_tx(16, 0, &ovk, &inputs, honest_buyer, &[], 0, deposit.as_bytes(), 20_000, 10_000).unwrap_err(),
     abi::E_ARGS
   );
   assert_eq!(
-    abi::build_tx(16, 0, &ovk, &inputs, honest_buyer, proto_fee, 49, deposit.as_bytes(), 20_000, 10_000).unwrap_err(),
+    abi::build_tx(16, 0, &ovk, &inputs, honest_buyer, proto_fee, 99, deposit.as_bytes(), 20_000, 10_000).unwrap_err(),
     abi::E_ARGS
   );
 
   // f1_repro: proposer builds a mainnet tx paying attacker_addr + its own valid lock_digest,
   // then claims to co-signer that recipient is honest_buyer.
   let evil_raw = abi::build_tx(
-    16, 0, &ovk, &inputs, attacker_addr, proto_fee, 50, deposit.as_bytes(), 20_000, 10_000,
+    16, 0, &ovk, &inputs, attacker_addr, proto_fee, 100, deposit.as_bytes(), 20_000, 10_000,
   ).unwrap();
   let evil = parse_build(&evil_raw);
   let err = abi::tx_preprocess(
@@ -484,14 +484,14 @@ fn f1_repro_mainnet_cosigner_rejects_output_swap_zero_fee_and_coalition_fee_bypa
     honest_buyer,
     proto_fee,
     deposit.as_bytes(),
-    50,
+    100,
     evil.principal,
   ).unwrap_err();
   assert_eq!(err, abi::E_CRYPTO, "co-signer must reject redirected recipient even when lock_digest matches blob");
 
   // Redirected change address fails closed.
   let bad_change_raw = abi::build_tx(
-    16, 0, &ovk, &inputs, honest_buyer, proto_fee, 50, honest_buyer, 20_000, 10_000,
+    16, 0, &ovk, &inputs, honest_buyer, proto_fee, 100, honest_buyer, 20_000, 10_000,
   ).unwrap();
   let bad_change = parse_build(&bad_change_raw);
   assert_eq!(
@@ -503,16 +503,16 @@ fn f1_repro_mainnet_cosigner_rejects_output_swap_zero_fee_and_coalition_fee_bypa
       honest_buyer,
       proto_fee,
       deposit.as_bytes(),
-      50,
+      100,
       bad_change.principal,
     ).unwrap_err(),
     abi::E_CRYPTO
   );
 
   // Finding #5: [BUYER=1, SELLER=2] cannot route fee away from MAINNET_FEE_ADDRESS,
-  // whereas [BUYER=1, ARBITER=3] can route 50 bps to the arbiter fee address.
+  // whereas [BUYER=1, ARBITER=3] can route 100 bps to the arbiter fee address.
   let arb_fee_raw = abi::build_tx(
-    16, 0, &ovk, &inputs, honest_buyer, honest_buyer, 50, deposit.as_bytes(), 20_000, 10_000,
+    16, 0, &ovk, &inputs, honest_buyer, honest_buyer, 100, deposit.as_bytes(), 20_000, 10_000,
   ).unwrap();
   let arb_fee_tx = parse_build(&arb_fee_raw);
   assert_eq!(
@@ -523,7 +523,7 @@ fn f1_repro_mainnet_cosigner_rejects_output_swap_zero_fee_and_coalition_fee_bypa
       honest_buyer,
       honest_buyer,
       deposit.as_bytes(),
-      50,
+      100,
       arb_fee_tx.principal,
       &mut rng,
     ).unwrap_err(),
@@ -538,11 +538,11 @@ fn f1_repro_mainnet_cosigner_rejects_output_swap_zero_fee_and_coalition_fee_bypa
       honest_buyer,
       honest_buyer,
       deposit.as_bytes(),
-      50,
+      100,
       arb_fee_tx.principal,
       &mut rng,
     ).is_ok(),
-    "BUYER + ARBITER dispute coalition may route 50 bps to arbiter fee address"
+    "BUYER + ARBITER dispute coalition may route 100 bps to arbiter fee address"
   );
 }
 

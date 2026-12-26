@@ -5,7 +5,7 @@
 <h3 align="center">Direct, non-custodial peer-to-peer Monero trading across web, Tor, Android, and Linux terminals.</h3>
 
 <p align="center">
-  Zero accounts &middot; Zero central databases &middot; 2-of-3 threshold escrow &middot; 0% maker fee &middot; 0.50% taker fee
+  Zero accounts &middot; Zero central databases &middot; 2-of-3 threshold escrow &middot; 0% maker fee &middot; 1.00% taker fee
 </p>
 
 ---
@@ -30,7 +30,7 @@ The **Native Rust Terminal Client** (`monerosouk` in `rust-cli/`) is a standalon
 
 Every trade generates a dedicated **2-of-3 FROST DKG and threshold CLSAG RingCT** escrow address using [`monero-oxide`](https://github.com/monero-oxide/monero-oxide) (`3c0222e`). The buyer, seller, and arbiter each hold one key share, and no full spend key is ever reconstructed on any device. Buyer and seller co-sign normal releases directly while the arbiter stays offline; if a dispute or timeout occurs, the arbiter joins as the second signer. Any 2-of-3 quorum holds spend power by design, so keeping the arbiter dispute-only is a protocol policy rather than cryptographic magic.
 
-Both sides lock refundable security deposits (`15%` to `30%`, with seller funding principal plus deposit in a single transfer). Makers pay `0%` fees, and takers pay a flat `0.50%` service fee on the trade principal plus the Monero network mining fee upon settlement (routed to the arbiter on disputed cases, and `0%` protocol fee on pre-fiat mutual refunds). Makers block zero-deposit newcomers by default unless they opt into small `<= 0.15 XMR` starter trades.
+Both sides lock refundable security deposits (`15%` to `30%`, with seller funding principal plus deposit in a single transfer). Makers pay `0%` fees, and takers pay a flat `1.00%` service fee on the trade principal plus the Monero network mining fee upon settlement (routed to the arbiter on disputed cases, and `0%` protocol fee on pre-fiat mutual refunds). Makers block zero-deposit newcomers by default unless they opt into small `<= 0.15 XMR` starter trades.
 
 To reduce bank chargeback and triangle-fraud risk, new accounts follow a staged trade ramp (`$50` to `$80` USD equivalent on trade one, followed by a 7-day account aging wait before unlocking the full `1 XMR` beta cap). Reversible bank and fintech rails (SEPA, SEPA Instant, Wise, Revolut, ACH, and domestic bank transfers) require saving and aging the legal or business account holder name via salted SHA-256 commitments (`0` plaintext bytes published to relays) and enforce two separate timers: an arrival timer (`5` days on standard bank rails, `1` hour on SEPA Instant) followed by a `4`-day post-receipt hold window before non-release disputes unlock.
 

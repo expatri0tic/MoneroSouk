@@ -43,7 +43,7 @@ fn main() {
   let inputs_blob = abi::test_input(&group_pub, 42).unwrap();
   let ovk = vec![0xabu8; 32];
   let fee_addr = abi::MAINNET_FEE_ADDRESS.as_bytes();
-  let built = abi::build_tx(16, 0, &ovk, &inputs_blob, &address, fee_addr, 50, &address, 20000, 10000).unwrap();
+  let built = abi::build_tx(16, 0, &ovk, &inputs_blob, &address, fee_addr, 100, &address, 20000, 10000).unwrap();
   if built[0] != 1 { panic!("build version"); }
   let tx_len = u32::from_le_bytes(built[25..29].try_into().unwrap()) as usize;
   let mut off = 29usize;
@@ -51,8 +51,8 @@ fn main() {
   off += tx_len;
   let _nkeys = u32::from_le_bytes(built[off..off+4].try_into().unwrap());
   let lock_digest = &built[built.len() - 32 ..];
-  let pre1 = abi::tx_preprocess(&keys_all[0].1, &tx_blob, &vec![0x41u8; 32], lock_digest, &address, fee_addr, &address, 50, 0).unwrap();
-  let pre2 = abi::tx_preprocess(&keys_all[1].1, &tx_blob, &vec![0x42u8; 32], lock_digest, &address, fee_addr, &address, 50, 0).unwrap();
+  let pre1 = abi::tx_preprocess(&keys_all[0].1, &tx_blob, &vec![0x41u8; 32], lock_digest, &address, fee_addr, &address, 100, 0).unwrap();
+  let pre2 = abi::tx_preprocess(&keys_all[1].1, &tx_blob, &vec![0x42u8; 32], lock_digest, &address, fee_addr, &address, 100, 0).unwrap();
   let h1 = u32::from_le_bytes(pre1[0..4].try_into().unwrap());
   let h2 = u32::from_le_bytes(pre2[0..4].try_into().unwrap());
   let p1 = pre1[4..].to_vec();

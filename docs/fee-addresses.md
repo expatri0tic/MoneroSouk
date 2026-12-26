@@ -1,6 +1,6 @@
 # MoneroSouk fee addresses
 
-Protocol fee: **50 bps (0.50%)**, taker pays, 0% maker; mandatory on every matched trade. Disputed trades route that same full 50 bps directly to the arbiter fee address.
+Protocol fee: **100 bps (1.00%)**, taker pays, 0% maker; mandatory on every matched trade. Disputed trades route that same full 100 bps directly to the arbiter fee address.
 
 ## Active Mainnet Beta (v0.2.0-beta.3+, net=0)
 

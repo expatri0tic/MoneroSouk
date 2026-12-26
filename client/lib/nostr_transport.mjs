@@ -80,7 +80,7 @@ export function buildOfferEventTemplate({
   amountMin,
   amountMax,
   arbiterPubHex,
-  fee = "0.50% taker / 0% maker"
+  fee = "1.00% taker / 0% maker"
 }) {
   if (!offerId || !side || !currency) throw new Error("OFFER_MISSING_FIELDS");
   return {
@@ -124,7 +124,7 @@ export function buildNip69OrderTemplate({
   offerLifespanSec = 604800,
   arbiterPubHex,
   status = "pending",
-  fee = "0.50% taker / 0% maker"
+  fee = "1.00% taker / 0% maker"
 }) {
   if (!offerId || !side || !currency) throw new Error("OFFER_MISSING_FIELDS");
   const dep = Number(depositBps);

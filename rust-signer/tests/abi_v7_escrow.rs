@@ -155,17 +155,17 @@ fn dual_deposit_release_dispute_refund_and_fee_bounds() {
   let rel_raw = abi::build_escrow_tx(
     16, 0, &ovk, &two_inputs,
     buyer_addr, seller_addr, ds_amt,
-    proto_fee, 50, p_amt,
+    proto_fee, 100, p_amt,
     escrow.as_bytes(), 20_000, 10_000,
   ).expect("3-output release must build");
   let rel = parse_escrow(&rel_raw);
   assert_eq!(rel.input_total, 2 * xmr_counter_wasm_signer::RING_AMOUNT);
-  assert_eq!(rel.fee_amt, (p_amt * 50) / 10_000, "0.50% fee strictly on principal P, not deposits");
+  assert_eq!(rel.fee_amt, (p_amt * 100) / 10_000, "1.00% fee strictly on principal P, not deposits");
   assert_eq!(rel.secondary_amount, ds_amt);
 
   let signed_rel = sign_escrow(
     &[(&keys[0], 1), (&keys[1], 2)],
-    &rel, buyer_addr, seller_addr, ds_amt, proto_fee, 50, p_amt, escrow.as_bytes(), &mut rng,
+    &rel, buyer_addr, seller_addr, ds_amt, proto_fee, 100, p_amt, escrow.as_bytes(), &mut rng,
   ).expect("BUYER + SELLER must sign 2-input 3-output happy release");
   let tx_rel: Transaction = Transaction::read(&mut &signed_rel[32 ..]).unwrap();
   match tx_rel {
@@ -181,13 +181,13 @@ fn dual_deposit_release_dispute_refund_and_fee_bounds() {
   let disp_raw = abi::build_escrow_tx(
     16, 0, &ovk, &two_inputs,
     buyer_addr, &[], 0,
-    proto_fee, 50, p_amt,
+    proto_fee, 100, p_amt,
     escrow.as_bytes(), 20_000, 10_000,
   ).expect("2-output dispute must build");
   let disp = parse_escrow(&disp_raw);
   let signed_disp = sign_escrow(
     &[(&keys[0], 1), (&keys[2], 3)],
-    &disp, buyer_addr, &[], 0, proto_fee, 50, p_amt, escrow.as_bytes(), &mut rng,
+    &disp, buyer_addr, &[], 0, proto_fee, 100, p_amt, escrow.as_bytes(), &mut rng,
   ).expect("BUYER + ARBITER must sign slashed dispute payout");
   let tx_disp: Transaction = Transaction::read(&mut &signed_disp[32 ..]).unwrap();
   match tx_disp {
@@ -228,7 +228,7 @@ fn dual_deposit_release_dispute_refund_and_fee_bounds() {
     abi::build_escrow_tx(
       16, 0, &ovk, &two_inputs,
       buyer_addr, seller_addr, ds_amt,
-      proto_fee, 50, 1_000_000_000_000,
+      proto_fee, 100, 1_000_000_000_000,
       escrow.as_bytes(), 20_000, 10_000,
     ).unwrap_err(),
     abi::E_CRYPTO
@@ -237,7 +237,7 @@ fn dual_deposit_release_dispute_refund_and_fee_bounds() {
     abi::build_escrow_tx(
       16, 0, &ovk, &two_inputs,
       buyer_addr, seller_addr, p_amt / 2,
-      proto_fee, 50, p_amt,
+      proto_fee, 100, p_amt,
       escrow.as_bytes(), 20_000, 10_000,
     ).unwrap_err(),
     abi::E_CRYPTO

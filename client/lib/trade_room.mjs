@@ -514,7 +514,7 @@ export class TradeRoomCeremony {
         feeAmount: proposal.tip,
         feeRouting: this.feeRouting,
         feeRoutingLabel: this.feeRouting === "ARBITER" ? "Arbiter" : "Protocol",
-        feeDestinationKind: this.feeRouting === "ARBITER" ? "Arbiter 50 bps dispute fee" : "Protocol 50 bps fee",
+        feeDestinationKind: this.feeRouting === "ARBITER" ? "Arbiter 100 bps dispute fee" : "Protocol 100 bps fee",
         principal: proposal.principal,
         minerFee: proposal.minerFee,
         txLockDigestHex: proposal.txLockDigestHex

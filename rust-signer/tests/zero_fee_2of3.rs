@@ -1,4 +1,4 @@
-//! 2-of-3 FROSTLASS + mandatory 50 bps taker-pays protocol fee tests.
+//! 2-of-3 FROSTLASS + mandatory 100 bps taker-pays protocol fee tests.
 use std::collections::HashMap;
 use rand_core::OsRng;
 use dalek_ff_group::EdwardsPoint as DPoint;
@@ -33,16 +33,16 @@ fn sign_with(keys: &Keys, included: &[u16]) -> Result<(), String> {
 
 #[test]
 fn mandatory_protocol_fee_and_sweep() {
-  assert_eq!(PROTOCOL_FEE_BPS, 50);
+  assert_eq!(PROTOCOL_FEE_BPS, 100);
   let s = compute_protocol_split(TradeSide::MakerSellsXmr, 100_000_000_000, 30_000_000).unwrap();
-  assert_eq!(s.protocol_fee_piconero, 500_000_000);
-  assert_eq!(s.recipient_net_piconero, 99_470_000_000);
+  assert_eq!(s.protocol_fee_piconero, 1_000_000_000);
+  assert_eq!(s.recipient_net_piconero, 98_970_000_000);
   assert_eq!(s.deposit_required_piconero, 100_000_000_000);
 
   let b = compute_protocol_split(TradeSide::MakerBuysXmr, 2_000_000_000_000, 30_000_000).unwrap();
-  assert_eq!(b.protocol_fee_piconero, 10_000_000_000);
+  assert_eq!(b.protocol_fee_piconero, 20_000_000_000);
   assert_eq!(b.recipient_net_piconero, 2_000_000_000_000);
-  assert_eq!(b.deposit_required_piconero, 2_010_030_000_000);
+  assert_eq!(b.deposit_required_piconero, 2_020_030_000_000);
 
   assert!(compute_protocol_split(TradeSide::MakerSellsXmr, 100, 100).is_err());
   assert!(compute_protocol_split(TradeSide::MakerSellsXmr, 1_000, 999).is_err());
@@ -143,7 +143,7 @@ fn tx_preprocess_refuses_zero_fee_and_wrong_recipient() {
   let pub1 = abi::dkg_id_pub(&ids[1]).unwrap();
   let pub2 = abi::dkg_id_pub(&ids[2]).unwrap();
 
-  // 1) Legacy tx_preprocess (stagenet zero-fee tx refused when 50 bps, wrong recipient, or wrong digest)
+  // 1) Legacy tx_preprocess (stagenet zero-fee tx refused when 100 bps, wrong recipient, or wrong digest)
   let dep_s = String::from_utf8(abi::encode_address(1, group_pub, view_scalar).unwrap()).unwrap();
   let rec_s = String::from_utf8(abi::encode_address(1, &pub1, view_scalar).unwrap()).unwrap();
   let fee_s = String::from_utf8(abi::encode_address(1, &pub2, view_scalar).unwrap()).unwrap();
@@ -156,9 +156,9 @@ fn tx_preprocess_refuses_zero_fee_and_wrong_recipient() {
 
   let s1 = rand32();
   assert_eq!(
-    abi::tx_preprocess(keys0, txblob_s, &s1, digest_s, rec_s.as_bytes(), fee_s.as_bytes(), dep_s.as_bytes(), 50, 1),
+    abi::tx_preprocess(keys0, txblob_s, &s1, digest_s, rec_s.as_bytes(), fee_s.as_bytes(), dep_s.as_bytes(), 100, 1),
     Err(abi::E_CRYPTO),
-    "tx_preprocess must refuse zero-fee tx when 50 bps expected"
+    "tx_preprocess must refuse zero-fee tx when 100 bps expected"
   );
   let s2 = rand32();
   assert_eq!(
@@ -190,11 +190,11 @@ fn tx_preprocess_refuses_zero_fee_and_wrong_recipient() {
     abi::tx_preprocess_escrow(
       keys0, txblob_m, &s4, digest_m,
       rec_m.as_bytes(), &[], 0,
-      abi::MAINNET_FEE_ADDRESS.as_bytes(), 50, 100_000_000_000,
+      abi::MAINNET_FEE_ADDRESS.as_bytes(), 100, 100_000_000_000,
       dep_m.as_bytes(), 1,
     ),
     Err(abi::E_CRYPTO),
-    "tx_preprocess_escrow must refuse mainnet zero-fee tx when 50 bps protocol fee expected"
+    "tx_preprocess_escrow must refuse mainnet zero-fee tx when 100 bps protocol fee expected"
   );
   let s5 = rand32();
   assert_eq!(

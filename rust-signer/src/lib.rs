@@ -1,5 +1,5 @@
 //! MoneroSouk v2.0.0 wasm32-unknown-unknown signer: 2-of-3 FROSTLASS
-//! (monero-oxide `ClsagMultisig`), authenticated DKG setup, mandatory 50 bps
+//! (monero-oxide `ClsagMultisig`), authenticated DKG setup, mandatory 100 bps
 //! taker-pays protocol fee, fail-closed decoy selector.
 //!
 //! Roles: BUYER=1, SELLER=2, CHOSEN_ARBITER=3 (T=2, N=3).
@@ -34,14 +34,14 @@ pub const PARTICIPANTS_N: u16 = 3;
 pub const BUYER: u16 = 1;
 pub const SELLER: u16 = 2;
 pub const ARBITER: u16 = 3;
-pub const PROTOCOL_FEE_BPS: u64 = 50;
+pub const PROTOCOL_FEE_BPS: u64 = 100;
 
 pub fn p(i: u16) -> Participant {
   Participant::new(i).unwrap()
 }
 
 // ---------------------------------------------------------------------------
-// Mandatory 50 bps taker-pays protocol fee split
+// Mandatory 100 bps taker-pays protocol fee split
 // ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,7 +60,7 @@ pub struct ProtocolFeeSplit {
   pub deposit_required_piconero: u64,
 }
 
-/// Exact piconero outputs with mandatory 50 bps taker-pays protocol fee.
+/// Exact piconero outputs with mandatory 100 bps taker-pays protocol fee.
 /// The protocol fee is always charged; there is no opt-out.
 pub fn compute_protocol_split(
   side: TradeSide,

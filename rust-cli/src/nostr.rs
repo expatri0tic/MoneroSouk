@@ -290,7 +290,7 @@ pub fn build_nip69_order_event(
         vec!["bond".into(), deposit_bps.to_string()],
         vec!["tier0".into(), if allow_tier0 { "1" } else { "0" }.into()],
         vec!["arbiter".into(), DEFAULT_SENTINEL_PUBKEY.into()],
-        vec!["fee".into(), "0.50% taker / 0% maker".into()],
+        vec!["fee".into(), "1.00% taker / 0% maker".into()],
     ];
     let content = json!({
         "offerId": offer_id, "side": full_side, "currency": cur,
@@ -298,7 +298,7 @@ pub fn build_nip69_order_event(
         "marginBps": margin_bps, "pricingMode": "FLOATING_SPOT", "depositBps": deposit_bps,
         "allowFirstBuyZeroDeposit": allow_tier0, "operatingHours": "Always available",
         "arbiterPubHex": DEFAULT_SENTINEL_PUBKEY,
-        "status": "pending", "fee": "0.50% taker / 0% maker"
+        "status": "pending", "fee": "1.00% taker / 0% maker"
     }).to_string();
     sign_event(sk_hex, KIND_P2P_ORDER, tags, content, None)
 }

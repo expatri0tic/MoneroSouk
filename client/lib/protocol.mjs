@@ -1,8 +1,8 @@
 import { sha256, bytesToHex, hexToBytes, utf8Bytes, ed25519Sign, ed25519Verify } from "./ed25519.mjs";
 export const PICONERO = 1_000_000_000_000n;
 export const DEFAULT_MINER_FEE_PICONERO = 30_360_000n; // Matched to live Stagenet 2-of-3 tx 2273101
-export const PROTOCOL_FEE_BPS = 50n;
-export const PROTOCOL_FEE_BPS_NUM = 50;
+export const PROTOCOL_FEE_BPS = 100n;
+export const PROTOCOL_FEE_BPS_NUM = 100;
 export const STAGENET_FEE_ADDRESS = "54SYHiF6rYd6ZxrxBFzobgXRVWeMvwCXvdPREvGNb6X5N5LrYdBM2mSJhzPo9SR2VzXPJPRv1wBsu8AbZFAfc8wQNqC78Et";
 export const MAINNET_FEE_ADDRESS = "85EV6M5kTmkBpaSctZuGVcZ429VcJvgvAYsMaVchp4PLZTSxPF8VXir1QjcuwPWp8Y74vVtQH9h4bLQUWef2dQJsCXxLM4f";
 export const PROTOCOL_FEE_ADDRESS = MAINNET_FEE_ADDRESS;

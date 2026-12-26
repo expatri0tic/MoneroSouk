@@ -154,7 +154,7 @@ fn print_manpage() {
     println!("    with zero browser JavaScript. Every trade derives a dedicated 2-of-3 Monero");
     println!("    escrow address shared between Buyer, Seller, and a neutral Arbiter slot.");
     println!("    Makers lock 0 XMR upfront when posting offers and pay 0% fees. Takers pay");
-    println!("    a 0.50% service fee plus the Monero network mining fee upon release.");
+    println!("    a 1.00% service fee plus the Monero network mining fee upon release.");
     println!();
     println!("TRADE PROTECTIONS & TWO-TIMER REVERSIBLE HOLDS");
     println!("    1. Payment Account Aging: Reversible bank and fintech rails (SEPA, SEPA");
@@ -576,7 +576,7 @@ fn run() -> Result<(), String> {
             let secondary = arg_val(&args, "--secondary").unwrap_or_default();
             let sec_amt: u64 = arg_val(&args, "--secondary-amt").and_then(|s| s.parse().ok()).unwrap_or(0);
             let fee_addr = arg_val(&args, "--fee-addr").unwrap_or_else(|| PROTOCOL_FEE_ADDRESS.into());
-            let fee_bps: u32 = arg_val(&args, "--fee-bps").and_then(|s| s.parse().ok()).unwrap_or(50);
+            let fee_bps: u32 = arg_val(&args, "--fee-bps").and_then(|s| s.parse().ok()).unwrap_or(100);
             let fee_base: u64 = arg_val(&args, "--fee-base").and_then(|s| s.parse().ok()).unwrap_or(0);
             let inputs = arg_val(&args, "--inputs").ok_or("MISSING --inputs")?;
             let ovk = arg_val(&args, "--ovk").unwrap_or_else(|| random_hex(32).unwrap());
