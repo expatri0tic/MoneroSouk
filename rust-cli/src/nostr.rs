@@ -13,7 +13,7 @@ pub const KIND_P2P_ORDER: u32 = 38383;
 pub const KIND_GIFT_WRAP: u32 = 1059;
 pub const KIND_VERSION_POLICY: u32 = 30078;
 pub const VERSION_POLICY_D: &str = "monerosouk-v1:version-policy";
-pub const CLI_VERSION: &str = "0.3.0-beta.5";
+pub const CLI_VERSION: &str = "0.3.0-beta.6";
 pub const MAX_VERSION_POLICY_AGE_SEC: u64 = 90 * 86400;
 pub const BOOTSTRAP_OWNER_PUBKEY: &str =
     "89ccea93718c9cfd21fc56f3037f6892b30467030ba7f1e085651f1bdf4e00b7";
@@ -336,7 +336,7 @@ pub fn build_nip69_order_event(
         vec!["bond".into(), deposit_bps.to_string()],
         vec!["tier0".into(), if allow_tier0 { "1" } else { "0" }.into()],
         vec!["arbiter".into(), DEFAULT_SENTINEL_PUBKEY.into()],
-        vec!["ver".into(), "0.3.0-beta.5".into()],
+        vec!["ver".into(), "0.3.0-beta.6".into()],
         vec!["pv".into(), "2".into()],
         vec!["fee".into(), "1.00% taker / 0% maker".into()],
     ];
@@ -346,7 +346,7 @@ pub fn build_nip69_order_event(
         "marginBps": margin_bps, "pricingMode": "FLOATING_SPOT", "depositBps": deposit_bps,
         "allowFirstBuyZeroDeposit": allow_tier0, "operatingHours": "Always available", "offerLifespanSec": 604800,
         "arbiterPubHex": DEFAULT_SENTINEL_PUBKEY,
-        "status": "pending", "clientVersion": "0.3.0-beta.5", "protocolVersion": 2, "fee": "1.00% taker / 0% maker"
+        "status": "pending", "clientVersion": "0.3.0-beta.6", "protocolVersion": 2, "fee": "1.00% taker / 0% maker"
     }).to_string();
     sign_event(sk_hex, KIND_P2P_ORDER, tags, content, None)
 }

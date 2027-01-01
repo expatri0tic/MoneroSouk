@@ -2,7 +2,7 @@
 
 `monerosouk` is a standalone compiled Rust terminal client for people who prefer trading with zero browser surface and zero JavaScript. It embeds the same 2-of-3 threshold signer (`rust-signer`) used by the Android app and web bundle, routes WebSockets and DNS remotely over Tor SOCKS5, and guides you through one step at a time when you run `monerosouk wizard`.
 
-Mainnet Beta (`v0.3.0-beta.5`) is unaudited and uses the 13-rank trade-limit ladder from 0.20 XMR starter to Sultan unlimited.
+Mainnet Beta (`v0.3.0-beta.6`) is unaudited and starts new traders at 0.20 XMR or less per trade.
 
 ### Download and GPG Verification
 
@@ -20,7 +20,7 @@ Verify `SHA256SUMS-RELEASE.txt.asc` against `SHA256SUMS-RELEASE.txt` from GitHub
 ```bash
 gpg --verify SHA256SUMS-RELEASE.txt.asc SHA256SUMS-RELEASE.txt
 sha256sum -c --ignore-missing SHA256SUMS-RELEASE.txt
-sudo install -m 0755 monerosouk-v0.3.0-beta.5-linux-x86_64 /usr/local/bin/monerosouk
+sudo install -m 0755 monerosouk-v0.3.0-beta.6-linux-x86_64 /usr/local/bin/monerosouk
 
 ```
 
@@ -29,7 +29,7 @@ To compile from source instead, verify the signed Git tag and build with Cargo:
 ```bash
 git clone https://github.com/expatri0tic/MoneroSouk.git
 cd MoneroSouk
-git tag -v v0.3.0-beta.5
+git tag -v v0.3.0-beta.6
 cargo build --manifest-path rust-cli/Cargo.toml --release --bin monerosouk
 
 ```

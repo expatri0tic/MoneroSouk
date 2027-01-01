@@ -102,6 +102,63 @@ export function buildDisputeAlertEmail({
   return { to, from, subject, body, rawMessage };
 }
 
+function stripEnvQuotes(val) {
+  return String(val ?? "").trim().replace(/^["']|["']$/g, "").trim();
+}
+
+export function buildMatrixDisputeNotice({
+  ticket,
+  trade,
+  portalUrl = "https://monerosouk.com/arbiter/",
+  mentionUsers = ["@expatriotic:monerosouk.com"]
+}) {
+  const tradeId = sanitizeMailHeader(ticket.trade_id || trade.tradeId, 64);
+  const c = trade.contract || ticket.contract || {};
+  const principalXmr = c.amountAtomic ? fmtXmr12(BigInt(c.amountAtomic)) : "unknown";
+  const isRefund = String(ticket.requestKind || "") === "REFUND";
+  const roleName = Number(ticket.disputedByRole) === 1 ? "Buyer (Role 1)" : Number(ticket.disputedByRole) === 2 ? "Seller (Role 2)" : `Role ${sanitizeMailHeader(ticket.disputedByRole || "?", 8)}`;
+  const chatCount = Array.isArray(trade.chatMessages) ? trade.chatMessages.length : 0;
+  const receiptCount = Array.isArray(trade.chatMessages) ? trade.chatMessages.filter((m) => m.msgType === "receipt").length : 0;
+  const mentions = [...new Set((mentionUsers || []).map((u) => stripEnvQuotes(u)).filter((u) => /^@[A-Za-z0-9._=-]+:[A-Za-z0-9.-]+$/.test(u)))];
+  const mentionText = mentions.length ? ` ${mentions.join(" ")}` : "";
+  const tag = isRefund ? `[Refund Request]` : `[Dispute Opened]`;
+  const text = `${tag} ${tradeId} (${principalXmr} XMR) by ${roleName}${isRefund && ticket.tradeState ? ` [${sanitizeMailHeader(ticket.tradeState, 40)}]` : ""}. Chat msgs: ${chatCount} (${receiptCount} receipt JPEG). Review at ${sanitizeMailHeader(portalUrl, 120)}${mentionText}`;
+  return { text, mentions };
+}
+
+export async function sendAlertViaMatrix(noticeObj, {
+  homeserverUrl = process.env.MATRIX_HOMESERVER_URL,
+  accessToken = process.env.MATRIX_ACCESS_TOKEN,
+  roomId = process.env.MATRIX_ARBITER_ROOM_ID,
+  fetchImpl = globalThis.fetch
+} = {}) {
+  const hs = stripEnvQuotes(homeserverUrl);
+  const tok = stripEnvQuotes(accessToken);
+  const rid = stripEnvQuotes(roomId);
+  if (!hs || !tok || !rid || typeof fetchImpl !== "function") {
+    return { delivered: false, mode: "matrix-unconfigured" };
+  }
+  const base = hs.replace(/\/+$/, "");
+  const txn = `msouk-${Date.now()}-${crypto.randomBytes(4).toString("hex")}`;
+  const url = `${base}/_matrix/client/v3/rooms/${encodeURIComponent(rid)}/send/m.room.message/${txn}`;
+  const res = await fetchImpl(url, {
+    method: "PUT",
+    headers: {
+      Authorization: `Bearer ${tok}`,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({
+      msgtype: "m.text",
+      body: noticeObj.text,
+      "m.mentions": { user_ids: noticeObj.mentions || [] }
+    })
+  });
+  if (!res.ok) {
+    throw new Error(`MATRIX_ALERT_HTTP_${res.status}`);
+  }
+  return { delivered: true, mode: "matrix" };
+}
+
 export async function sendAlertViaSendmail(emailObj, { sendmailBin = "/usr/sbin/sendmail", fallbackLogPath = null } = {}) {
   if (!fs.existsSync(sendmailBin)) {
     if (fallbackLogPath) {
@@ -143,7 +200,8 @@ export async function startArbiterSentinel({
   maxConcurrentDkgs = 4,
   maxStoredTrades = 512,
   maxGlobalInvitesPerMin = 16,
-  dkgTimeoutMs = 30000
+  dkgTimeoutMs = 120000,
+  matrixConfig = null
 }) {
   if (!/^[0-9a-f]{64}$/i.test(String(secretHex || ""))) throw new Error("SENTINEL_BAD_SECRET_KEY");
   if (!stateDir) throw new Error("SENTINEL_STATE_DIR_REQUIRED");
@@ -284,10 +342,20 @@ export async function startArbiterSentinel({
       }
     } catch (_) {}
   }
+  for (const name of fs.readdirSync(disputesDir)) {
+    if (!name.endsWith(".json")) continue;
+    try {
+      const d = JSON.parse(fs.readFileSync(path.join(disputesDir, name), "utf8"));
+      if (d && d.tradeId) alertedTrades.add(d.tradeId);
+    } catch (_) {}
+  }
 
   function persistTrade(rec) {
-    const file = path.join(tradesDir, `${safeFileSlug(rec.tradeId)}.json`);
-    fs.writeFileSync(file, JSON.stringify(rec, null, 2) + "\n", { mode: 0o600 });
+    const slug = safeFileSlug(rec.tradeId);
+    const file = path.join(tradesDir, `${slug}.json`);
+    const tmp = path.join(tradesDir, `.${slug}.${process.pid}.tmp`);
+    fs.writeFileSync(tmp, JSON.stringify(rec, null, 2) + "\n", { mode: 0o600 });
+    fs.renameSync(tmp, file);
   }
 
   async function deriveDeterministicRoomSeed(tradeId) {
@@ -296,7 +364,37 @@ export async function startArbiterSentinel({
 
   const deliverAlert = typeof sendAlert === "function"
     ? sendAlert
-    : (emailObj) => sendAlertViaSendmail(emailObj, { fallbackLogPath: path.join(stateDir, "alerts.log") });
+    : async (emailObj, meta = null) => {
+      let matrixOk = false;
+      if (meta && meta.ticket && meta.trade) {
+        const mCfg = matrixConfig || {};
+        const hs = stripEnvQuotes(mCfg.homeserverUrl ?? process.env.MATRIX_HOMESERVER_URL);
+        const tok = stripEnvQuotes(mCfg.accessToken ?? process.env.MATRIX_ACCESS_TOKEN);
+        const room = stripEnvQuotes(mCfg.roomId ?? process.env.MATRIX_ARBITER_ROOM_ID);
+        const rawMentions = stripEnvQuotes(mCfg.mentionUsers ?? process.env.MATRIX_MENTION_USERS ?? "@expatriotic:monerosouk.com");
+        if (hs && tok && room) {
+          try {
+            const notice = buildMatrixDisputeNotice({
+              ticket: meta.ticket,
+              trade: meta.trade,
+              portalUrl,
+              mentionUsers: rawMentions.split(/[\s,]+/).filter(Boolean)
+            });
+            const mRes = await sendAlertViaMatrix(notice, {
+              homeserverUrl: hs,
+              accessToken: tok,
+              roomId: room,
+              fetchImpl: mCfg.fetchImpl || globalThis.fetch
+            });
+            matrixOk = Boolean(mRes && mRes.delivered);
+          } catch (err) {
+            console.error("Sentinel Matrix alert error:", err?.message || err);
+          }
+        }
+      }
+      const mailRes = await sendAlertViaSendmail(emailObj, { fallbackLogPath: path.join(stateDir, "alerts.log") });
+      return { delivered: Boolean(matrixOk || mailRes?.delivered), mode: matrixOk ? "matrix" : (mailRes?.mode || "log-only") };
+    };
 
   const client = new NostrRelayClient({
     relays,
@@ -374,13 +472,41 @@ export async function startArbiterSentinel({
       const roomPubHex = String((await signer("SECP_XONLY_PUB", { skHex: roomSeedHex })).pubHex).toLowerCase();
       const idPrivHex = bytesToHex(await sha256(utf8Bytes(`MONEROSOUK_SENTINEL_DKG_ID_V1|${skHex}|${tradeId}`)));
 
+      let earlySaved = false;
+      const saveDerivedShare = () => {
+        if (earlySaved || !ceremony.keysHex || !ceremony.depositAddress) return false;
+        const record = {
+          tradeId,
+          createdAt: Math.floor(Date.now() / 1000),
+          contract,
+          contractSignatures: msg.contractSignatures,
+          contractDigestHex: check.digestHex,
+          roomSeedHex,
+          roomPubHex,
+          groupPubHex: ceremony.groupPubHex,
+          viewScalarHex: ceremony.viewScalarHex,
+          keysHex: ceremony.keysHex,
+          depositAddress: ceremony.depositAddress,
+          chatMessages: trades.get(tradeId)?.chatMessages || []
+        };
+        trades.set(tradeId, record);
+        indexTradeRecord(record);
+        persistTrade(record);
+        earlySaved = true;
+        return true;
+      };
       const ceremony = new TradeRoomCeremony({
         tradeId,
         role: 3,
         signer,
         transport: client,
         feeRouting: "ARBITER",
-        contractDigestHex: check.digestHex
+        contractDigestHex: check.digestHex,
+        journal: {
+          async saveCheckpoint() {
+            saveDerivedShare();
+          }
+        }
       });
       ceremony.roomSeedHex = roomSeedHex;
       ceremony.roomPubHex = roomPubHex;
@@ -419,24 +545,28 @@ export async function startArbiterSentinel({
         if (dkgTimer) clearTimeout(dkgTimer);
         try { ceremony.detach(); } catch (_) {}
       });
-      const record = {
-        tradeId,
-        createdAt: Math.floor(Date.now() / 1000),
-        contract,
-        contractSignatures: msg.contractSignatures,
-        contractDigestHex: check.digestHex,
-        roomSeedHex,
-        roomPubHex,
-        groupPubHex: fin.groupPubHex,
-        viewScalarHex: fin.viewScalarHex,
-        keysHex: fin.keysHex,
-        depositAddress: ceremony.depositAddress,
-        chatMessages: []
-      };
-      trades.set(tradeId, record);
-      indexTradeRecord(record);
-      persistTrade(record);
-    } catch (_) {
+      if (!saveDerivedShare() && fin?.keysHex) {
+        const record = {
+          tradeId,
+          createdAt: Math.floor(Date.now() / 1000),
+          contract,
+          contractSignatures: msg.contractSignatures,
+          contractDigestHex: check.digestHex,
+          roomSeedHex,
+          roomPubHex,
+          groupPubHex: fin.groupPubHex,
+          viewScalarHex: fin.viewScalarHex,
+          keysHex: fin.keysHex,
+          depositAddress: ceremony.depositAddress,
+          chatMessages: []
+        };
+        trades.set(tradeId, record);
+        indexTradeRecord(record);
+        persistTrade(record);
+      }
+    } catch (err) {
+      try { saveDerivedShare(); } catch (_) {}
+      console.error(`Sentinel DKG warning (${tradeId}):`, err?.message || err);
     } finally {
       inflight.delete(tradeId);
       activeDkgs = Math.max(0, activeDkgs - 1);
@@ -539,7 +669,7 @@ export async function startArbiterSentinel({
               alertFrom,
               portalUrl
             });
-            const res = await deliverAlert(emailObj);
+            const res = await deliverAlert(emailObj, { ticket: msg, trade });
             if (!res || res.delivered !== false) {
               alertedTrades.add(tid);
             }

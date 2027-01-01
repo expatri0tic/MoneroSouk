@@ -31,3 +31,5 @@ android/app/build/
 android/.gradle/
 *.jks
 *.keystore
+!docs/RELEASE_SIGNING_KEY.asc
+!site/RELEASE_SIGNING_KEY.asc

@@ -281,7 +281,7 @@ export function renderPlainDirectoryHtml({
     `    <div class="status-strip">`,
     `      <span>[JS: 0 BYTES]</span>`,
     `      <span>[COOKIES: 0]</span>`,
-    `      <span>[TRADE LIMITS: 0.20 XMR STARTER TO SULTAN UNLIMITED]</span>`,
+    `      <span>[NEW TRADERS START AT 0.20 XMR OR LESS]</span>`,
     `      <span>[SNAPSHOT: ${safeStamp}]</span>`,
     `      <span>[VERIFIED OFFERS: ${offers.length}]</span>`,
     `    </div>`,
@@ -321,7 +321,7 @@ sudo install -m 0755 monerosouk-*-linux-x86_64 /usr/local/bin/monerosouk</code><
     `          <p class="muted">Build locally with Cargo against the embedded Rust threshold signer:</p>`,
     `          <pre><code>git clone https://github.com/expatri0tic/MoneroSouk.git
 cd MoneroSouk
-git tag -v v0.3.0-beta.5
+git tag -v v0.3.0-beta.6
 cargo build --manifest-path rust-cli/Cargo.toml --release
 ./rust-cli/target/release/monerosouk wizard</code></pre>`,
     `        </div>`,
@@ -332,7 +332,7 @@ cargo build --manifest-path rust-cli/Cargo.toml --release
     `  <section id="how-it-works" class="term-win" aria-labelledby="hdr-flow">`,
     `    <div class="term-bar"><span id="hdr-flow">03 // STEP-BY-STEP TERMINAL TRADE FLOW</span><span>ONE TASK PER STEP</span></div>`,
     `    <div class="term-body">`,
-    `      <p><strong>Step 1 - Launch Guided Wizard or Pick an Offer:</strong> Run <code>monerosouk --tor 127.0.0.1:9050 wizard</code> to walk through one prompt at a time, or copy any <code>monerosouk take --order &lt;ID&gt;</code> command from the table above. Each trade is bounded by the offer maximum and both traders' unlocked rank limits across the 13-rank ladder: Starter 0.20 XMR (0t/0d), Bronze 0.30 XMR (1t/7d), Iron 0.40 XMR (2t/14d), Steel 0.60 XMR (6t/21d), Obsidian 0.80 XMR (8t/28d), Silver 1.00 XMR (10t/35d), Gold 2.00 XMR (20t/42d), Platinum 3.00 XMR (30t/56d), Emerald 4.00 XMR (40t/84d), Ruby 5.00 XMR (50t/112d), Diamond 7.50 XMR (75t/175d), Red Diamond 10.00 XMR (100t/364d), Master 25.00 XMR (250t/525d), Sultan Unlimited (500t/728d).</p>`,
+    `      <p><strong>Step 1 - Launch Guided Wizard or Pick an Offer:</strong> Run <code>monerosouk --tor 127.0.0.1:9050 wizard</code> to walk through one prompt at a time, or copy any <code>monerosouk take --order &lt;ID&gt;</code> command from the table above. New traders start at 0.20 XMR or less per trade (0.15 XMR max on zero-deposit starter buys) and unlock higher limits over completed trades and account age.</p>`,
     `      <p><strong>Step 2 - Save Named Payment Accounts Ahead of Time:</strong> Anonymous rails (Cash in Person, Cardless ATM) need zero personal details. Reversible bank and fintech rails (SEPA, SEPA Instant, Wise, Revolut, ACH, Bank Transfer) require a saved account holder name via <code>monerosouk pay-account add</code>. If a counterparty sends money from a bank account under a mismatching name, do not release Monero; open a dispute.</p>`,
     `      <p><strong>Step 3 - Derive 2-of-3 Escrow &amp; Paste Deposit TXID:</strong> Buyer, Seller, and the neutral Arbiter slot derive a per-trade 2-of-3 Monero address via <code>monerosouk dkg</code>. Both traders lock their refundable security deposits (Seller sends Trade XMR + Deposit in one transfer) and wait 10 Monero blocks (~20 minutes).</p>`,
     `      <p><strong>Step 4 - Two-Timer Reversible Hold &amp; 2-of-3 Release:</strong> Standard bank rails give 5 days for funds to arrive (1 hour for SEPA Instant). Once the seller marks funds received, a separate 4-day hold timer starts to guard against bank clawbacks. Buyer and Seller co-sign final release directly via <code>monerosouk escrow-sign</code> (0% maker fee, 1.00% taker fee on principal).</p>`,

@@ -322,7 +322,7 @@ async function setSigner(ctx, signer) {
   portalState.profile = null;
   portalState.ownerApps = [];
   portalState.activePubkeys = [];
-  portalState.deskOpen = false;
+  portalState.deskOpen = true;
   portalState.notice = tr("arbiter_connected", "Connected");
   if (signer.mode === "nip46" && signer.clientPrivkey && signer.remotePubkey) {
     const relays = typeof ctx.relays === "function" ? ctx.relays() : (ctx.relays || []);
@@ -460,9 +460,10 @@ async function loadOwnerData(ctx) {
     rc = makeRelayClient(ctx);
     const maxTs = Math.floor(Date.now() / 1000) + 600;
     const verify = typeof ctx.verifyEvent === "function" ? ctx.verifyEvent : null;
-    const [apps, lists] = await Promise.all([
+    const [apps, lists, rawProfiles] = await Promise.all([
       rc.queryOnce({ filter: { kinds: [1059], "#p": [OWNER_PUBKEY], limit: 50 }, timeoutMs: 2500, verifyEvent: verify }),
-      rc.queryOnce({ filter: { authors: [OWNER_PUBKEY], kinds: [30008], limit: 50 }, timeoutMs: 2500, verifyEvent: verify })
+      rc.queryOnce({ filter: { authors: [OWNER_PUBKEY], kinds: [30008], limit: 50 }, timeoutMs: 2500, verifyEvent: verify }),
+      rc.queryOnce({ filter: { kinds: [30078], "#t": [OFFER_NAMESPACE], limit: 50 }, timeoutMs: 2500, verifyEvent: verify })
     ]);
     const verifiedLists = [];
     for (const ev of lists) {
@@ -488,10 +489,37 @@ async function loadOwnerData(ctx) {
         }
       } catch (_) {}
     }
+    const byPub = new Map();
+    for (const ev of rawProfiles || []) {
+      if (!ev || Number(ev.created_at || 0) > maxTs) continue;
+      if (!verify || !(await verify(ev))) continue;
+      const prof = parseArbiterProfileEvent(ev);
+      if (!prof || !/^[0-9a-f]{64}$/.test(prof.pubHex)) continue;
+      const prev = byPub.get(prof.pubHex);
+      if (!prev || Number(prof.createdAt || 0) > Number(prev.createdAt || 0)) byPub.set(prof.pubHex, prof);
+    }
+    for (const prof of byPub.values()) {
+      if (!incoming.some((x) => x.packet.applicantPubkey === prof.pubHex)) {
+        incoming.push({
+          event: null,
+          packet: {
+            handle: prof.handle,
+            applicantPubkey: prof.pubHex,
+            arbiterPubkey: prof.pubHex,
+            profileEventId: prof.id || null,
+            npub: prof.moneroAddress ? `Fee: ${prof.moneroAddress.slice(0, 12)}...${prof.moneroAddress.slice(-8)}` : "",
+            pgpFingerprint: prof.pgpFingerprint || "",
+            pgpProofUrl: prof.pgpProofUrl || "",
+            pgpArmoredPresent: false
+          }
+        });
+      }
+    }
     portalState.ownerApps = incoming;
     portalState.ownerLoaded = true;
     portalState.ownerListVerified = parsedLists.length > 0;
-    portalState.ownerError = parsedLists.length > 0 ? "" : "No kind:30008 list on relays";
+    portalState.ownerEmptyBootstrap = parsedLists.length === 0;
+    portalState.ownerError = "";
   } catch (err) {
     portalState.ownerLoaded = false;
     portalState.ownerListVerified = false;
@@ -518,7 +546,9 @@ function ownerPanel(ctx) {
           class: "btn-primary small", type: "button",
           onclick: async () => {
             try {
-              if (!portalState.ownerListVerified) throw new Error("Active arbiter list not verified from relays yet.");
+              if (!portalState.ownerListVerified && !(portalState.ownerLoaded && portalState.ownerEmptyBootstrap)) {
+                throw new Error("Active arbiter list not verified from relays yet.");
+              }
               const rc = makeRelayClient(ctx);
               try {
                 const res = await approveArbiterApplication({
@@ -528,9 +558,12 @@ function ownerPanel(ctx) {
                   relayClient: rc,
                   activePubkeys: portalState.activePubkeys,
                   minListCreatedAt: portalState.lastListCreatedAt || 0,
-                  verifyEvent: ctx.verifyEvent
+                  verifyEvent: ctx.verifyEvent,
+                  allowEmptyBootstrap: Boolean(portalState.ownerEmptyBootstrap)
                 });
                 portalState.activePubkeys = res.activePubkeys;
+                portalState.ownerListVerified = true;
+                portalState.ownerEmptyBootstrap = false;
                 portalState.lastListCreatedAt = Math.max(Number(portalState.lastListCreatedAt || 0), Number(res.listEvent?.created_at || 0));
                 try { globalThis.localStorage?.setItem("monerosouk_arbiter_list_ts_v1", String(portalState.lastListCreatedAt)); } catch (_) {}
                 setNotice(`Approved ${packet.handle}: ${res.awardEvent.id.slice(0, 12)}... / list ${res.listEvent.id.slice(0, 12)}...`);
@@ -819,16 +852,17 @@ function renderPortal() {
       el("div", {}, el("span", {}, tr("arbiter_mode", "Mode")), el("strong", { text: portalState.signer.mode })),
       el("div", {}, el("span", {}, tr("arbiter_pubkey", "Arbiter Pubkey")), el("strong", { dir: "ltr", text: portalState.signer.pubkey }))
     ));
-    parts.push(profileForm(portalCtx));
+    parts.push(el("div", { class: "actions" },
+      el("button", {
+        class: "btn-ghost small", type: "button",
+        onclick: () => { portalState.deskOpen = !portalState.deskOpen; renderPortal(); }
+      }, portalState.deskOpen ? tr("arbiter_close_desk", "Hide Dispute Desk") : tr("arbiter_open_desk", "Open Dispute Desk")),
+      el("button", { class: "btn-ghost small", type: "button", onclick: disconnectPortal }, tr("arbiter_disconnect", "Disconnect"))
+    ));
+    if (portalState.deskOpen) parts.push(el("div", { id: "arbiter-desk-host" }));
     const owner = ownerPanel(portalCtx);
     if (owner) parts.push(owner);
-    parts.push(el("button", {
-      class: "btn-primary", type: "button",
-      onclick: () => { portalState.deskOpen = !portalState.deskOpen; renderPortal(); }
-    }, portalState.deskOpen ? tr("arbiter_close_desk", "Close Arbiter Desk") : tr("arbiter_open_desk", "Open Arbiter Desk")));
-    if (portalState.deskOpen) parts.push(el("div", { id: "arbiter-desk-host" }));
-    parts.push(applyPanel(portalCtx));
-    parts.push(el("button", { class: "btn-ghost small", type: "button", onclick: disconnectPortal }, tr("arbiter_disconnect", "Disconnect")));
+    parts.push(profileForm(portalCtx));
   } else {
     parts.push(loginPanel(portalCtx));
   }

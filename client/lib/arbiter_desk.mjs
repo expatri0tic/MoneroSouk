@@ -1261,7 +1261,34 @@ export async function mountArbiterDesk({
             render();
           } catch (err) { desk.status = `Backup failed: ${String(err?.message || err)}`; render(); }
         }
-      }, deskTr("arbiter_export_backup", "Export Encrypted Backup"))
+      }, deskTr("arbiter_export_backup", "Export Encrypted Backup")),
+      (() => {
+        const inp = el("input", { type: "file", accept: "application/json", class: "hidden" });
+        inp.addEventListener("change", async () => {
+          const f = inp.files && inp.files[0];
+          if (!f) return;
+          try {
+            const parsed = JSON.parse(await f.text());
+            if (!parsed || parsed.format !== DESK_BACKUP_FORMAT || !Array.isArray(parsed.records)) {
+              throw new Error("BAD_DESK_BACKUP_FORMAT");
+            }
+            let imported = 0;
+            for (const r of parsed.records) {
+              if (r && r.tradeId && r.ciphertext && String(r.pubkey || "").toLowerCase() === authSigner.pubkey.toLowerCase()) {
+                await saveDeskRecord(r);
+                imported += 1;
+              }
+            }
+            await restoreDeskShares();
+            desk.status = `Imported ${imported} encrypted trade share(s).`;
+            render();
+          } catch (err) {
+            desk.status = `Backup import failed: ${String(err?.message || err)}`;
+            render();
+          }
+        });
+        return el("label", { class: "btn-ghost small" }, deskTr("arbiter_import_backup", "Import Encrypted Backup"), inp);
+      })()
     ));
     const tradeRows = [...desk.trades.values()].map((t) => el("div", { class: "portal-app" },
       el("strong", { text: `${deskTr("arbiter_desk_trade", "Trade")} ${t.tradeId}` }),

@@ -22,7 +22,7 @@ export const DEFAULT_SENTINEL_NPUB = "npub1xn0t039kdrfgvny7ytnfjwwtf62dq0cff8vr6
 export const DEFAULT_SENTINEL_PUBKEY = "34deb7c4b668d2864c9e22e69939cb4e94d03f0949d83d26417f4b87bb96bfc2";
 export const ACTIVE_ARBITER_LIST_D = `${OFFER_NAMESPACE}:active-arbiters`;
 export const VERSION_POLICY_D = `${OFFER_NAMESPACE}:version-policy`;
-export const APP_CLIENT_VERSION = "0.3.0-beta.5";
+export const APP_CLIENT_VERSION = "0.3.0-beta.6";
 export const ARBITER_VOUCH_BADGE = "arbiter-vouch";
 export const DEFAULT_RELAYS = [
   "wss://transport.monerosouk.com",

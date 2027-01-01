@@ -198,7 +198,7 @@ fn prompt_line(prompt: &str) -> Result<String, String> {
 }
 
 fn print_help() {
-    println!("monerosouk v0.3.0-beta.5 - Non-custodial 2-of-3 Monero P2P Terminal Client");
+    println!("monerosouk v0.3.0-beta.6 - Non-custodial 2-of-3 Monero P2P Terminal Client");
     println!();
     println!("START HERE (GUIDED ONE-STEP-AT-A-TIME FLOW):");
     println!("  monerosouk --tor 127.0.0.1:9050 wizard");
@@ -720,7 +720,7 @@ fn run() -> Result<(), String> {
             println!("{}", serde_json::to_string(&res).unwrap());
         }
         "tui" => {
-            println!("\x1b[1;33mMoneroSouk Terminal Order Book v0.3.0-beta.5\x1b[0m (Tor: {})", tor.as_deref().unwrap_or("direct"));
+            println!("\x1b[1;33mMoneroSouk Terminal Order Book v0.3.0-beta.6\x1b[0m (Tor: {})", tor.as_deref().unwrap_or("direct"));
             let mut filter_cur: Option<String> = None;
             loop {
                 let mut f = json!({ "kinds": [KIND_P2P_ORDER], "#t": [OFFER_NAMESPACE], "limit": 50 });

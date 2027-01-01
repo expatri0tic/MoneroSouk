@@ -1,0 +1,1 @@
+v0.3.0-beta.6: Fix starter trade window, release retries, reload share recovery, seller receipt sync, seller-first deposit leg recording, pre-fiat arbiter refund flow, name-mismatch buyer timeout escape, offer form persistence, and arbiter portal UX.

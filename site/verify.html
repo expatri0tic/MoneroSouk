@@ -14,14 +14,14 @@
 <link rel="canonical" href="https://monerosouk.com/verify.html">
 <link rel="icon" type="image/png" sizes="32x32" href="assets/favicon.png">
 <link rel="icon" type="image/png" sizes="192x192" href="assets/emblem-192.png">
-<link rel="apple-touch-icon" href="assets/emblem.png">
+<link rel="apple-touch-icon" href="assets/emblem-192.png">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 
 <div class="banner">
   <div class="wrap">
-    <strong>MAINNET BETA v0.3.0-beta.5:</strong> unaudited, trade limits follow the 13-rank ladder from 0.20 XMR starter to Sultan unlimited. Use small amounts at your own risk.
+    <strong>MAINNET BETA v0.3.0-beta.6:</strong> unaudited, new traders start at 0.20 XMR or less per trade. Use small amounts at your own risk.
   </div>
 </div>
 
@@ -31,6 +31,13 @@
   </a>
   <nav class="site-nav" aria-label="Primary">
     <a href="/app/">APP</a>
+    <div class="nav-dropdown">
+      <button class="nav-drop-btn" type="button" aria-haspopup="true">ARBITER <span class="nav-caret" aria-hidden="true">&#9662;</span></button>
+      <div class="nav-drop-menu">
+        <a href="/arbiter/">Log In</a>
+        <a href="/arbitrate.html">Sign Up</a>
+      </div>
+    </div>
     <a href="https://github.com/expatri0tic/MoneroSouk/releases" rel="noopener">DOWNLOAD</a>
     <a href="/verify.html">VERIFY</a>
     <a href="http://kkfytyloksrf77iewwwyiwhcnbybvo5uezu5r3wdxtxk5wnnd2cpofad.onion/" rel="noopener">&#129477; URL</a>
@@ -49,7 +56,7 @@ UID:         expatriotic &lt;gpg@expatriotic.me&gt;
 Fingerprint: 4A72 3993 EA02 5855 E799 A0C1 CF39 A7C1 D2E1 C8EC</code></pre>
 
   <h2>2. Import the public key</h2>
-  <p>Fetch the key from <code>docs/RELEASE_SIGNING_KEY.asc</code> in the repository, or from <code>keys.openpgp.org</code>:</p>
+  <p>Fetch the key from <a href="/RELEASE_SIGNING_KEY.asc"><code>monerosouk.com/RELEASE_SIGNING_KEY.asc</code></a>, <code>docs/RELEASE_SIGNING_KEY.asc</code> in the repository, or <code>keys.openpgp.org</code>:</p>
   <pre><code>curl -fsSL "https://keys.openpgp.org/vks/v1/by-fingerprint/4A723993EA025855E799A0C1CF39A7C1D2E1C8EC" -o RELEASE_SIGNING_KEY.asc
 gpg --import RELEASE_SIGNING_KEY.asc</code></pre>
   <p>Confirm the imported fingerprint matches character for character:</p>
@@ -70,8 +77,8 @@ gpg --import RELEASE_SIGNING_KEY.asc</code></pre>
   </ol>
 
   <h2>4. Verify the Android APK (GitHub Releases, Obtainium, Zapstore, or Tor mirror)</h2>
-  <p>Download <code>monerosouk-v0.3.0-beta.5-arm64-v8a.apk</code> and its detached signature (<code>.asc</code>) from GitHub Releases or the <code>.onion</code> mirror:</p>
-  <pre><code>gpg --verify monerosouk-v0.3.0-beta.5-arm64-v8a.apk.asc monerosouk-v0.3.0-beta.5-arm64-v8a.apk</code></pre>
+  <p>Download <code>monerosouk-v0.3.0-beta.6-arm64-v8a.apk</code> and its detached signature (<code>.asc</code>) from GitHub Releases or the <code>.onion</code> mirror:</p>
+  <pre><code>gpg --verify monerosouk-v0.3.0-beta.6-arm64-v8a.apk.asc monerosouk-v0.3.0-beta.6-arm64-v8a.apk</code></pre>
   <p>A valid check must output:</p>
   <ol>
     <li><code>Good signature from "expatriotic &lt;gpg@expatriotic.me&gt;"</code></li>
@@ -81,7 +88,7 @@ gpg --import RELEASE_SIGNING_KEY.asc</code></pre>
   <p>If you install via Obtainium or Zapstore, verify the signing certificate SHA-256 on first install against <code>2f416fd059f8bc1a3ce42e84a05b4db0057fba6882db39335b09ae9a3468b458</code>.</p>
 
   <h2>4b. Verify the native Rust CLI binary (monerosouk)</h2>
-  <p>Download <code>monerosouk-v0.3.0-beta.5-&lt;platform&gt;</code>, <code>SHA256SUMS-RELEASE.txt</code>, and <code>SHA256SUMS-RELEASE.txt.asc</code> from GitHub Releases or the <code>.onion</code> mirror:</p>
+  <p>Download <code>monerosouk-v0.3.0-beta.6-&lt;platform&gt;</code>, <code>SHA256SUMS-RELEASE.txt</code>, and <code>SHA256SUMS-RELEASE.txt.asc</code> from GitHub Releases or the <code>.onion</code> mirror:</p>
   <pre><code>gpg --verify SHA256SUMS-RELEASE.txt.asc SHA256SUMS-RELEASE.txt
 sha256sum -c --ignore-missing SHA256SUMS-RELEASE.txt</code></pre>
   <p>Confirm <code>Good signature</code> and exact fingerprint <code>4A72 3993 EA02 5855 E799 A0C1 CF39 A7C1 D2E1 C8EC</code> before executing <code>monerosouk --tor 127.0.0.1:9050 tui</code>. Obtainium (<code>packaging/obtainium.json</code>) and Zapstore (<code>zapstore.yaml</code>) metadata pin the same repository and signing identity.</p>
@@ -90,7 +97,7 @@ sha256sum -c --ignore-missing SHA256SUMS-RELEASE.txt</code></pre>
   <p>If you clone the repository to audit or rebuild the WASM signer from source:</p>
   <pre><code>git clone https://github.com/expatri0tic/MoneroSouk.git
 cd MoneroSouk
-git tag -v v0.3.0-beta.5</code></pre>
+git tag -v v0.3.0-beta.6</code></pre>
   <p>Confirm <code>Good signature</code> from <code>4A72 3993 EA02 5855 E799 A0C1 CF39 A7C1 D2E1 C8EC</code> before building.</p>
 
   <h2>6. Rebuild the WASM signer locally (optional)</h2>

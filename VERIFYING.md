@@ -1,6 +1,6 @@
 # Verifying MoneroSouk Releases
 
-Mainnet Beta release `v0.3.0-beta.5` is unaudited. Trade limits follow the 13-rank ladder from 0.20 XMR starter to Sultan unlimited. Use small amounts at your own risk.
+Mainnet Beta release `v0.3.0-beta.6` is unaudited. New traders start at 0.20 XMR or less per trade. Use small amounts at your own risk.
 
 > **Fee migration note:** pre-`v0.3.0` receipts anchored to the old `50 bps` protocol fee now fail closed under the `100 bps` gate. Regenerate or use current receipts; old 50 bps proofs are not accepted.
 
@@ -55,10 +55,10 @@ A clearnet website cannot securely verify itself with same-host Subresource Inte
 
 ## 4. Verify the Android APK (GitHub Releases, Obtainium, Zapstore, or Tor mirror)
 
-Download `monerosouk-v0.3.0-beta.5-arm64-v8a.apk` and its detached signature (`.asc`) from GitHub Releases or the `.onion` mirror:
+Download `monerosouk-v0.3.0-beta.6-arm64-v8a.apk` and its detached signature (`.asc`) from GitHub Releases or the `.onion` mirror:
 
 ```
-gpg --verify monerosouk-v0.3.0-beta.5-arm64-v8a.apk.asc monerosouk-v0.3.0-beta.5-arm64-v8a.apk
+gpg --verify monerosouk-v0.3.0-beta.6-arm64-v8a.apk.asc monerosouk-v0.3.0-beta.6-arm64-v8a.apk
 ```
 
 A valid check must output:
@@ -72,7 +72,7 @@ If you install via Obtainium or Zapstore, verify the signing certificate SHA-256
 
 ## 4b. Verify the Native Rust CLI Binary (`monerosouk`)
 
-Download `monerosouk-v0.3.0-beta.5-<platform>`, `SHA256SUMS-RELEASE.txt`, and `SHA256SUMS-RELEASE.txt.asc` from GitHub Releases or the `.onion` mirror:
+Download `monerosouk-v0.3.0-beta.6-<platform>`, `SHA256SUMS-RELEASE.txt`, and `SHA256SUMS-RELEASE.txt.asc` from GitHub Releases or the `.onion` mirror:
 
     gpg --verify SHA256SUMS-RELEASE.txt.asc SHA256SUMS-RELEASE.txt
     sha256sum -c --ignore-missing SHA256SUMS-RELEASE.txt
@@ -86,7 +86,7 @@ If you clone the repository to audit or rebuild the WASM signer from source:
 ```
 git clone https://github.com/expatri0tic/MoneroSouk.git
 cd MoneroSouk
-git tag -v v0.3.0-beta.5
+git tag -v v0.3.0-beta.6
 ```
 
 Confirm `Good signature` from `4A72 3993 EA02 5855 E799 A0C1 CF39 A7C1 D2E1 C8EC` before building.

@@ -4,18 +4,25 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self' wss: ws: https: http:; img-src 'self' data: blob:; object-src 'none'; base-uri 'none';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self' wss: ws: https: http:; img-src 'self' data: blob:; object-src 'none'; base-uri 'none';">
 <title>Apply to be a MoneroSouk arbiter</title>
-<meta name="description" content="Apply to become a volunteer MoneroSouk arbiter. Prove trustworthiness with public work, PGP, and a self-custody Nostr identity or encrypted arbiter keyfile.">
+<meta name="description" content="Volunteer as an independent MoneroSouk dispute arbiter using a Nostr signer or encrypted keyfile and a PGP signed proof.">
 <meta name="color-scheme" content="dark">
 <meta http-equiv="onion-location" content="http://kkfytyloksrf77iewwwyiwhcnbybvo5uezu5r3wdxtxk5wnnd2cpofad.onion/" />
 <link rel="canonical" href="https://monerosouk.com/arbitrate.html">
 <link rel="icon" type="image/png" sizes="32x32" href="assets/favicon.png">
 <link rel="icon" type="image/png" sizes="192x192" href="assets/emblem-192.png">
-<link rel="apple-touch-icon" href="assets/emblem.png">
+<link rel="apple-touch-icon" href="assets/emblem-192.png">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<!-- FRAME_EMBEDDING_BLOCKED enforced in arbitrate.js -->
+
+<div class="banner">
+  <div class="wrap">
+    <strong>VOLUNTEER ARBITER SIGN-UP:</strong> Normal trades settle directly between buyer and seller. Arbiters step in only when a dispute or refund request is opened. Already vetted? <a href="/arbiter/">Open Arbiter Login</a>.
+  </div>
+</div>
 
 <header class="wrap site-header">
   <a class="brand" href="/">
@@ -23,111 +30,159 @@
   </a>
   <nav class="site-nav" aria-label="Primary">
     <a href="/app/">APP</a>
+    <div class="nav-dropdown">
+      <button class="nav-drop-btn" type="button" aria-haspopup="true">ARBITER <span class="nav-caret" aria-hidden="true">&#9662;</span></button>
+      <div class="nav-drop-menu">
+        <a href="/arbiter/">Log In</a>
+        <a href="/arbitrate.html">Sign Up</a>
+      </div>
+    </div>
     <a href="https://github.com/expatri0tic/MoneroSouk/releases" rel="noopener">DOWNLOAD</a>
     <a href="/verify.html">VERIFY</a>
     <a href="http://kkfytyloksrf77iewwwyiwhcnbybvo5uezu5r3wdxtxk5wnnd2cpofad.onion/" rel="noopener">&#129477; URL</a>
   </nav>
 </header>
 
-<main class="wrap prose">
-  <h1>Apply to be a MoneroSouk arbiter</h1>
-  <p>Arbiters are independent volunteers who help resolve disputed trades. A normal trade completes without the arbiter. When a dispute is opened, any two of the buyer, seller, and arbiter can release funds, so the arbiter role carries responsibility.</p>
-  <p>MoneroSouk uses a self-managed arbiter profile on Nostr. There is no account database and no password. The applicant keeps custody of one of three login methods: a NIP-07 browser extension, an Amber or NIP-46 remote signer, or an encrypted arbiter keyfile.</p>
+<main class="wrap">
+  <div class="wiz-shell">
+    <div class="wiz-top">
+      <h1 style="margin:0;font-size:clamp(1.45rem,3.4vw,1.95rem)">Arbiter Application</h1>
+      <span id="arb-wiz-badge" class="tag now">Step 1 of 4</span>
+    </div>
 
-  <div class="card warn">
-    <h3>What makes a strong application</h3>
-    <p>The applicant decides what evidence to submit. Useful proof includes an established public identity, verifiable work, a history of helpful contributions, clear contact routes, and a PGP signed challenge. A public post of the signed challenge makes the identity claim easier to verify independently.</p>
-  </div>
+    <div class="wiz-steps" role="tablist" aria-label="Application steps">
+      <button id="wiz-tab-1" class="wiz-pill active" type="button">1. Identity</button>
+      <button id="wiz-tab-2" class="wiz-pill" type="button">2. PGP Proof</button>
+      <button id="wiz-tab-3" class="wiz-pill" type="button">3. Links</button>
+      <button id="wiz-tab-4" class="wiz-pill" type="button" disabled>4. Submit</button>
+    </div>
 
-  <section>
-    <h2 class="section-title">1. Identity and encrypted keyfile</h2>
-    <div class="form-grid">
+    <section id="wiz-win-1" class="wiz-win" aria-labelledby="win1-title">
+      <h2 id="win1-title">Choose your self-custody key</h2>
+      <p class="lead" style="margin:0 0 0.9rem">No account or password is stored on a server. Pick one key method and set your public handle.</p>
+
       <label class="field">
         <span>Public handle</span>
-        <input id="app-handle" type="text" maxlength="80" autocomplete="off" spellcheck="false" placeholder="How the applicant wants to be known">
+        <input id="app-handle" type="text" maxlength="80" autocomplete="off" spellcheck="false" placeholder="monerostar">
+      </label>
+
+      <div class="mode-cards" role="group" aria-label="Arbiter key method">
+        <button id="card-mode-npub" class="mode-card selected" type="button">
+          <strong>Existing Nostr Key (Amber or NIP-07)</strong>
+          <span>Paste your npub1 public key and sign later with Amber or a browser extension.</span>
+        </button>
+        <button id="card-mode-keyfile" class="mode-card" type="button">
+          <strong>Encrypted Arbiter Keyfile</strong>
+          <span>Generate a local encrypted keyfile JSON unlocked only by your passphrase.</span>
+        </button>
+      </div>
+
+      <div id="pane-mode-npub">
+        <label class="field">
+          <span>Nostr npub</span>
+          <input id="app-npub" type="text" dir="ltr" autocomplete="off" spellcheck="false" placeholder="npub1...">
+        </label>
+      </div>
+
+      <div id="pane-mode-keyfile" class="hidden">
+        <label class="field">
+          <span>Keyfile passphrase (at least 8 characters)</span>
+          <input id="keyfile-passphrase" type="password" autocomplete="new-password" dir="ltr" placeholder="Minimum 8 characters">
+        </label>
+        <div class="actions">
+          <button id="btn-generate-keyfile" class="btn btn-primary" type="button">Generate Encrypted Arbiter Keyfile</button>
+        </div>
+        <p class="note">Downloads as <code>monerosouk-arbiter-keyfile.json</code>. Save both the file and passphrase.</p>
+      </div>
+
+      <label class="field">
+        <span>Derived Arbiter Pubkey (64-hex)</span>
+        <input id="app-pubkey" type="text" dir="ltr" readonly placeholder="Derived automatically from your npub or keyfile">
+      </label>
+      <p id="keyfile-status" class="status">Enter your handle and paste an npub or generate a keyfile.</p>
+
+      <div class="actions">
+        <button id="btn-next-1" class="btn btn-primary" type="button">Continue to PGP Proof</button>
+      </div>
+    </section>
+
+    <section id="wiz-win-2" class="wiz-win hidden" aria-labelledby="win2-title">
+      <h2 id="win2-title">Sign the PGP challenge</h2>
+      <p class="lead" style="margin:0 0 0.8rem">Sign the challenge text below with your PGP key and post the clearsigned block at a public URL (such as a GitHub Gist, Stasher post, or personal site).</p>
+
+      <div class="field">
+        <span>Challenge text to sign</span>
+        <pre id="pgp-challenge" class="mono-output">MoneroSouk Arbiter Application</pre>
+      </div>
+      <div class="actions" style="margin-top:0.2rem;margin-bottom:0.6rem">
+        <button id="btn-copy-challenge" class="btn" type="button">Copy Challenge Text</button>
+      </div>
+
+      <label class="field">
+        <span>ASCII armored PGP public key</span>
+        <textarea id="pgp-public-key" dir="ltr" spellcheck="false" placeholder="-----BEGIN PGP PUBLIC KEY BLOCK-----"></textarea>
       </label>
       <label class="field">
-        <span>Nostr npub (optional)</span>
-        <input id="app-npub" type="text" dir="ltr" autocomplete="off" spellcheck="false" placeholder="npub1...">
-      </label>
-    </div>
-    <p>The applicant provides either a Nostr npub or creates a non-Nostr encrypted arbiter keyfile. The keyfile contains an encrypted secp256k1 key. The plaintext key is never stored by this page or in a browser database.</p>
-    <div class="form-grid">
-      <label class="field">
-        <span>Keyfile passphrase (at least 8 characters)</span>
-        <input id="keyfile-passphrase" type="password" autocomplete="new-password" dir="ltr">
+        <span>PGP signed challenge text</span>
+        <textarea id="pgp-signed-challenge" dir="ltr" spellcheck="false" placeholder="-----BEGIN PGP SIGNED MESSAGE-----"></textarea>
       </label>
       <label class="field">
-        <span>Generated Arbiter Pubkey</span>
-        <input id="app-pubkey" type="text" dir="ltr" readonly placeholder="Generated from npub or keyfile">
+        <span>Public URL where the signed message is posted</span>
+        <input id="proof-url" type="url" dir="ltr" spellcheck="false" placeholder="https://gist.github.com/...">
       </label>
-    </div>
-    <div class="actions">
-      <button id="btn-generate-keyfile" class="btn btn-primary" type="button">Generate Encrypted Arbiter Keyfile</button>
-    </div>
-    <p id="keyfile-status" class="status">No keyfile generated yet.</p>
-    <p class="note">The file downloads as <code>monerosouk-arbiter-keyfile.json</code>. Keep the file and passphrase safe. The applicant needs both to unlock the arbiter account later.</p>
-  </section>
+      <p id="win2-status" class="status"></p>
 
-  <section>
-    <h2 class="section-title">2. PGP challenge and public proof</h2>
-    <p>The challenge text below is generated from the handle, date, and Arbiter Pubkey. The applicant signs this exact text with the PGP key and posts the signed message at a public URL.</p>
-    <div class="field">
-      <span>Challenge text</span>
-      <pre id="pgp-challenge" class="mono-output">MoneroSouk Arbiter Application</pre>
-    </div>
-    <label class="field">
-      <span>ASCII armored PGP public key</span>
-      <textarea id="pgp-public-key" dir="ltr" spellcheck="false" placeholder="-----BEGIN PGP PUBLIC KEY BLOCK-----"></textarea>
-    </label>
-    <label class="field">
-      <span>PGP signed challenge text</span>
-      <textarea id="pgp-signed-challenge" dir="ltr" spellcheck="false" placeholder="-----BEGIN PGP SIGNED MESSAGE-----"></textarea>
-    </label>
-    <label class="field">
-      <span>Public URL where the signed message is posted</span>
-      <input id="proof-url" type="url" dir="ltr" spellcheck="false" placeholder="https://...">
-    </label>
-  </section>
+      <div class="actions">
+        <button id="btn-back-2" class="btn" type="button">Back</button>
+        <button id="btn-next-2" class="btn btn-primary" type="button">Continue to Public Links</button>
+      </div>
+    </section>
 
-  <section>
-    <h2 class="section-title">3. Proof links and statement</h2>
-    <div class="form-grid">
-      <label class="field"><span>Stasher News</span><input id="proof-stasher" type="url" dir="ltr" spellcheck="false" placeholder="https://stasher.news/..."></label>
-      <label class="field"><span>Monero Research Lab or Lounge</span><input id="proof-mrl" type="url" dir="ltr" spellcheck="false" placeholder="https://..."></label>
-      <label class="field"><span>Matrix</span><input id="proof-matrix" type="text" dir="ltr" spellcheck="false" placeholder="@handle:server"></label>
-      <label class="field"><span>GitHub</span><input id="proof-github" type="url" dir="ltr" spellcheck="false" placeholder="https://github.com/..."></label>
-      <label class="field"><span>Personal site</span><input id="proof-site" type="url" dir="ltr" spellcheck="false" placeholder="https://..."></label>
-      <label class="field"><span>X</span><input id="proof-x" type="text" dir="ltr" spellcheck="false" placeholder="@handle or https://x.com/..."></label>
-      <label class="field"><span>Telegram</span><input id="proof-telegram" type="text" dir="ltr" spellcheck="false" placeholder="@handle"></label>
-      <label class="field"><span>Signal</span><input id="proof-signal" type="text" dir="ltr" spellcheck="false" placeholder="Signal username"></label>
-    </div>
-    <label class="field">
-      <span>Statement of trustworthiness and experience</span>
-      <textarea id="app-statement" spellcheck="false" placeholder="Public work, community roles, trade experience, languages, timezone, and availability."></textarea>
-    </label>
-    <div class="actions">
-      <button id="btn-build-packet" class="btn btn-primary" type="button">Build Application Packet</button>
-      <button id="btn-copy-packet" class="btn" type="button" disabled>Copy JSON</button>
-      <button id="btn-download-packet" class="btn" type="button" disabled>Download JSON</button>
-      <a id="btn-open-issue" class="btn" href="https://github.com/expatri0tic/MoneroSouk/issues/new" target="_blank" rel="noopener noreferrer">Submit on GitHub Issues</a>
-    </div>
-    <p id="packet-status" class="status">Complete the required fields to build the application packet.</p>
-    <pre id="packet-output" class="mono-output"></pre>
-  </section>
+    <section id="wiz-win-3" class="wiz-win hidden" aria-labelledby="win3-title">
+      <h2 id="win3-title">Community reputation and contact</h2>
+      <p class="lead" style="margin:0 0 0.8rem">Share public work or community handles so traders and reviewers can verify your track record.</p>
 
-  <section>
-    <h2 class="section-title">How to submit</h2>
-    <div class="card">
-      <p>The application packet can be sent by any one of these routes:</p>
-      <ol>
-        <li>Open a GitHub issue at <a href="https://github.com/expatri0tic/MoneroSouk/issues/new" rel="noopener">github.com/expatri0tic/MoneroSouk</a> and paste the JSON packet so it is publicly verifiable and never dropped by relays.</li>
-        <li>Use the contact page at <a href="https://expatriotic.me/contact" rel="noopener">expatriotic.me/contact</a>.</li>
-        <li>Send a Matrix message to <code>@expatriotic:matrix.org</code>.</li>
-      </ol>
-      <p>Approval publishes a NIP-58 vouch from the bootstrap owner key. An approved profile becomes visible in the Trade Counter arbiter list.</p>
-    </div>
-  </section>
+      <div class="form-grid">
+        <label class="field"><span>GitHub</span><input id="proof-github" type="url" dir="ltr" spellcheck="false" placeholder="https://github.com/..."></label>
+        <label class="field"><span>Stasher News</span><input id="proof-stasher" type="url" dir="ltr" spellcheck="false" placeholder="https://stasher.news/..."></label>
+        <label class="field"><span>Matrix</span><input id="proof-matrix" type="text" dir="ltr" spellcheck="false" placeholder="@handle:monerosouk.com"></label>
+        <label class="field"><span>Monero Research Lab or Lounge</span><input id="proof-mrl" type="url" dir="ltr" spellcheck="false" placeholder="https://..."></label>
+        <label class="field"><span>Personal site</span><input id="proof-site" type="url" dir="ltr" spellcheck="false" placeholder="https://..."></label>
+        <label class="field"><span>X</span><input id="proof-x" type="text" dir="ltr" spellcheck="false" placeholder="@handle"></label>
+        <label class="field"><span>Telegram</span><input id="proof-telegram" type="text" dir="ltr" spellcheck="false" placeholder="@handle"></label>
+        <label class="field"><span>Signal</span><input id="proof-signal" type="text" dir="ltr" spellcheck="false" placeholder="Signal username"></label>
+      </div>
+
+      <label class="field">
+        <span>Experience, languages, and timezone</span>
+        <textarea id="app-statement" spellcheck="false" placeholder="Community contributions, spoken languages, timezone, and dispute response availability."></textarea>
+      </label>
+      <p id="packet-status" class="status">Fill in any relevant links and build your application packet.</p>
+
+      <div class="actions">
+        <button id="btn-back-3" class="btn" type="button">Back</button>
+        <button id="btn-build-packet" class="btn btn-primary" type="button">Build Application Packet</button>
+      </div>
+    </section>
+
+    <section id="wiz-win-4" class="wiz-win hidden" aria-labelledby="win4-title">
+      <h2 id="win4-title">Submit your application packet</h2>
+      <p class="lead" style="margin:0 0 0.8rem">Open a GitHub Issue with the JSON packet below (or DM <code>@expatriotic:monerosouk.com</code> on Matrix). Once vouched, log into <a href="/arbiter/">monerosouk.com/arbiter/</a> to publish your live profile.</p>
+
+      <div class="actions">
+        <a id="btn-open-issue" class="btn btn-primary" href="https://github.com/expatri0tic/MoneroSouk/issues/new" target="_blank" rel="noopener noreferrer">Submit on GitHub Issues</a>
+        <button id="btn-copy-packet" class="btn" type="button" disabled>Copy JSON</button>
+        <button id="btn-download-packet" class="btn" type="button" disabled>Download JSON</button>
+        <a class="btn" href="/arbiter/">Go to Arbiter Login</a>
+      </div>
+      <p id="submit-status" class="status ok">Application packet ready.</p>
+      <pre id="packet-output" class="mono-output"></pre>
+
+      <div class="actions">
+        <button id="btn-back-4" class="btn" type="button">Edit Details</button>
+      </div>
+    </section>
+  </div>
 </main>
 
 <footer>
@@ -138,7 +193,7 @@
       <span class="coming-soon">TELEGRAM (COMING SOON)</span>
       <span class="coming-soon">SIGNAL (COMING SOON)</span>
       <a href="https://expatriotic.me" rel="noopener">BLOG</a>
-      <a href="https://expatriotic.me/contact" rel="noopener">CONTACT</a>
+      <a href="https://github.com/expatri0tic/MoneroSouk/issues" rel="noopener">CONTACT</a>
     </nav>
     <div class="row" style="margin-top:0.8rem">
       <span>MoneroSouk &middot; MIT License &middot; Zero Trackers &middot; Zero Cookies</span>
@@ -146,213 +201,6 @@
   </div>
 </footer>
 
-<script type="module">
-if (window.self !== window.top) { document.documentElement.textContent = ""; try { window.top.location = window.self.location.href; } catch (_) {} throw new Error("FRAME_EMBEDDING_BLOCKED"); }
-const $ = (id) => document.getElementById(id);
-const APPLICATION_FORMAT = "monerosouk-arbiter-application-v1";
-const APPLICATION_STORAGE_KEY = "monerosouk_arbiter_application";
-const KEYFILE_FILENAME = "monerosouk-arbiter-keyfile.json";
-const state = { keyfilePubkey: "", npubPubkey: "", date: new Date().toISOString().slice(0, 10), packet: null };
-let authModule = null;
-
-async function getAuth() {
-  if (!authModule) authModule = await import("/app/lib/arbiter_auth.mjs");
-  return authModule;
-}
-
-let worker = null;
-let workerSeq = 0;
-const pendingWorker = new Map();
-
-function callWorker(op, payload = {}) {
-  const id = ++workerSeq;
-  return new Promise((resolve) => {
-    pendingWorker.set(id, resolve);
-    worker.postMessage({ id, op, payload });
-  });
-}
-
-async function derivePubkey(skHex) {
-  if (!worker) {
-    worker = new Worker("/app/vault-worker.js", { type: "module" });
-    worker.onmessage = (e) => {
-      const fn = pendingWorker.get(e.data.id);
-      if (fn) {
-        pendingWorker.delete(e.data.id);
-        fn(e.data);
-      }
-    };
-    const res = await fetch("/app/monero_2of3.wasm");
-    if (!res.ok) throw new Error("WASM_FETCH_FAILED");
-    const bytes = await res.arrayBuffer();
-    const init = await callWorker("INIT_WASM", { bytes });
-    if (!init.ok) throw new Error(init.error || "WASM_INIT_FAILED");
-  }
-  const out = await callWorker("SECP_XONLY_PUB", { skHex });
-  if (!out || !out.ok || !out.pubHex) throw new Error(out?.error || "PUBKEY_DERIVATION_FAILED");
-  return out.pubHex;
-}
-
-function setStatus(id, text, kind = "") {
-  const el = $(id);
-  el.textContent = text;
-  el.className = "status" + (kind ? " " + kind : "");
-}
-
-function challengeText() {
-  return [
-    "MoneroSouk Arbiter Application",
-    "Handle: " + ($("app-handle").value.trim() || "[handle]"),
-    "Date: " + state.date,
-    "Arbiter Pubkey: " + (pubkey() || "[arbiter pubkey]")
-  ].join("\n");
-}
-
-function pubkey() {
-  return state.npubPubkey || state.keyfilePubkey || "";
-}
-
-function refreshChallenge() {
-  const text = challengeText();
-  $("pgp-challenge").textContent = text;
-  $("app-pubkey").value = pubkey();
-}
-
-function downloadText(filename, text) {
-  const blob = new Blob([text], { type: "application/json" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
-$("app-npub").addEventListener("input", async () => {
-  const value = $("app-npub").value.trim();
-  if (!value) {
-    state.npubPubkey = "";
-    refreshChallenge();
-    return;
-  }
-  try {
-    const { decodeNpub } = await getAuth();
-    state.npubPubkey = decodeNpub(value);
-    refreshChallenge();
-    setStatus("keyfile-status", "Nostr npub decoded to an arbiter pubkey.", "ok");
-  } catch (_) {
-    state.npubPubkey = "";
-    refreshChallenge();
-    setStatus("keyfile-status", "Nostr npub is not valid. Check the npub or use an encrypted keyfile.", "error");
-  }
-});
-
-$("app-handle").addEventListener("input", refreshChallenge);
-
-$("btn-generate-keyfile").addEventListener("click", async () => {
-  try {
-    const passphrase = $("keyfile-passphrase").value;
-    if (passphrase.length < 8) throw new Error("PASSPHRASE_TOO_SHORT");
-    setStatus("keyfile-status", "Generating encrypted keyfile and deriving Arbiter Pubkey...");
-    const { generateArbiterKeyfile, arbiterKeyfileJson, KEYFILE_FILENAME: keyfileName } = await getAuth();
-    const keyfile = await generateArbiterKeyfile({
-      passphrase,
-      handle: $("app-handle").value.trim(),
-      derivePubkey
-    });
-    downloadText(keyfileName, arbiterKeyfileJson(keyfile));
-    state.keyfilePubkey = keyfile.pubkey;
-    $("keyfile-passphrase").value = "";
-    refreshChallenge();
-    setStatus("keyfile-status", "Encrypted keyfile downloaded. Arbiter Pubkey: " + keyfile.pubkey, "ok");
-  } catch (err) {
-    setStatus("keyfile-status", "Keyfile generation failed: " + String(err?.message || err), "error");
-  }
-});
-
-function buildPacket() {
-  const handle = $("app-handle").value.trim();
-  const arbiterPubkey = pubkey();
-  const pgpKey = $("pgp-public-key").value.trim();
-  const signed = $("pgp-signed-challenge").value.trim();
-  const proofUrl = $("proof-url").value.trim();
-  if (!handle) throw new Error("HANDLE_REQUIRED");
-  if (!/^[0-9a-f]{64}$/.test(arbiterPubkey)) throw new Error("ARBITER_PUBKEY_REQUIRED");
-  if (!pgpKey.includes("-----BEGIN PGP PUBLIC KEY BLOCK-----")) throw new Error("PGP_PUBLIC_KEY_REQUIRED");
-  if (!signed) throw new Error("PGP_SIGNED_CHALLENGE_REQUIRED");
-  if (!/^https?:\/\/\S+/i.test(proofUrl)) throw new Error("PUBLIC_PROOF_URL_REQUIRED");
-  return {
-    format: APPLICATION_FORMAT,
-    submittedAt: new Date().toISOString(),
-    handle,
-    npub: $("app-npub").value.trim(),
-    arbiterPubkey,
-    contact: {
-      matrix: $("proof-matrix").value.trim(),
-      x: $("proof-x").value.trim(),
-      telegram: $("proof-telegram").value.trim(),
-      signal: $("proof-signal").value.trim()
-    },
-    proofLinks: {
-      stasherNews: $("proof-stasher").value.trim(),
-      moneroResearchLab: $("proof-mrl").value.trim(),
-      github: $("proof-github").value.trim(),
-      site: $("proof-site").value.trim()
-    },
-    statement: $("app-statement").value.trim(),
-    pgp: {
-      publicKeyArmored: pgpKey,
-      signedChallenge: signed,
-      challenge: { text: challengeText(), date: state.date },
-      proofUrl
-    }
-  };
-}
-
-$("btn-build-packet").addEventListener("click", () => {
-  try {
-    const packet = buildPacket();
-    state.packet = packet;
-    localStorage.setItem(APPLICATION_STORAGE_KEY, JSON.stringify(packet));
-    $("packet-output").textContent = JSON.stringify(packet, null, 2);
-    $("btn-copy-packet").disabled = false;
-    $("btn-download-packet").disabled = false;
-    const issueTitle = encodeURIComponent("Arbiter Application: " + packet.handle);
-    const mdBody = "```json\n" + JSON.stringify(packet, null, 2) + "\n```";
-    const issueHref = mdBody.length <= 5500
-      ? "https://github.com/expatri0tic/MoneroSouk/issues/new?title=" + issueTitle + "&body=" + encodeURIComponent(mdBody)
-      : "https://github.com/expatri0tic/MoneroSouk/issues/new?title=" + issueTitle;
-    $("btn-open-issue").href = issueHref;
-    setStatus("packet-status", "Application packet ready. Click Submit on GitHub Issues (or Copy JSON and paste it into the issue).", "ok");
-  } catch (err) {
-    state.packet = null;
-    $("btn-copy-packet").disabled = true;
-    $("btn-download-packet").disabled = true;
-    setStatus("packet-status", "Packet incomplete: " + String(err?.message || err), "error");
-  }
-});
-
-$("btn-copy-packet").addEventListener("click", async () => {
-  if (!state.packet) return;
-  try {
-    await navigator.clipboard.writeText(JSON.stringify(state.packet, null, 2));
-    setStatus("packet-status", "Application packet copied to clipboard.", "ok");
-  } catch (_) {
-    setStatus("packet-status", "Clipboard access failed. Select and copy the JSON output.", "error");
-  }
-});
-
-$("btn-download-packet").addEventListener("click", () => {
-  if (!state.packet) return;
-  downloadText("monerosouk-arbiter-application.json", JSON.stringify(state.packet, null, 2) + "\n");
-  setStatus("packet-status", "Application packet downloaded.", "ok");
-});
-
-
-
-refreshChallenge();
-</script>
+<script type="module" src="arbitrate.js"></script>
 </body>
 </html>

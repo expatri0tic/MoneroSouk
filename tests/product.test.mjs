@@ -1515,7 +1515,7 @@ test("21: all 29 currencies, 26 locale files, RTL helper and warning-gate onion 
 
 test("22: service worker v2.0.20 lazy-loads non-English locales and fails closed on verification errors", () => {
   const sw = fs.readFileSync(path.join(ROOT, "client/sw.js"), "utf8");
-  assert.ok(sw.includes('const CACHE = "monerosouk-v0.3.0-beta.5";'));
+  assert.ok(sw.includes('const CACHE = "monerosouk-v0.3.0-beta.6";'));
   assert.ok(sw.includes("SW_UNLISTED_ASSET"));
   assert.equal(sw.includes("return fetch(e.request);"), false, "sw.js must never fail open");
   assert.ok(sw.includes("ASSET_HASHES"));
@@ -1820,7 +1820,7 @@ test("27: release pages and docs carry Mainnet Beta, onion-location and zero das
   assert.equal(index.includes("\u2013"), false);
   assert.equal(index.includes("\u2014"), false);
   assert.ok(index.includes("BETA PREVIEW"));
-  assert.ok(index.includes("13-rank"));
+  assert.equal(index.includes("Sultan"), false);
   assert.ok(index.includes("0.20 XMR"));
   assert.ok(index.includes('href="/arbitrate.html"'));
   assert.ok(index.includes('href="/arbiter/"'));
@@ -1837,12 +1837,13 @@ test("27: release pages and docs carry Mainnet Beta, onion-location and zero das
   assert.equal(index.includes("Test network only"), false);
   for (const doc of ["README.md", "VERIFYING.md", "site/verify.html"]) {
     const text = fs.readFileSync(path.join(ROOT, doc), "utf8");
-    assert.ok(/v0\.3\.0-beta\.5/.test(text), `${doc} release tag`);
-    assert.ok(text.includes("13-rank"), `${doc} trade-limit ladder`);
+    assert.ok(/v0\.3\.0-beta\.6/.test(text), `${doc} release tag`);
+    assert.ok(text.includes("0.20 XMR"), `${doc} starter trade limit`);
+    assert.equal(text.includes("Sultan unlimited"), false, `${doc} removed Sultan unlimited`);
     assert.ok(text.includes("4A72 3993 EA02 5855 E799 A0C1 CF39 A7C1 D2E1 C8EC") || text.includes("4A723993EA025855E799A0C1CF39A7C1D2E1C8EC"), `${doc} fingerprint`);
   }
-  assert.ok(fs.readFileSync(path.join(ROOT, "README.md"), "utf8").includes("v0.3.0-beta.5"));
-  assert.ok(fs.readFileSync(path.join(ROOT, "SECURITY.md"), "utf8").includes("v0.3.0-beta.5"));
+  assert.ok(fs.readFileSync(path.join(ROOT, "README.md"), "utf8").includes("v0.3.0-beta.6"));
+  assert.ok(fs.readFileSync(path.join(ROOT, "SECURITY.md"), "utf8").includes("v0.3.0-beta.6"));
 });
 
 test("28: clearnet single-primary broadcast happy path and failover without get_outs retry", async () => {
@@ -3453,7 +3454,7 @@ test("44: beta.6 Chunk 5B native Rust monerosouk CLI interoperates live over Nos
 test("45: beta.6 Chunk 5C release staging, distribution manifests (GitHub, Obtainium, Zapstore, systemd) & v0.2.0-beta.6 verification docs", async () => {
   const os = await import("node:os");
   const { packageRelease, RELEASE_VERSION, SIGNING_FINGERPRINT } = await import("../scripts/package_release.mjs");
-  assert.equal(RELEASE_VERSION, "0.3.0-beta.5");
+  assert.equal(RELEASE_VERSION, "0.3.0-beta.6");
   assert.equal(SIGNING_FINGERPRINT, "4A723993EA025855E799A0C1CF39A7C1D2E1C8EC");
 
   const zap = fs.readFileSync(path.join(ROOT, "zapstore.yaml"), "utf8");
@@ -3478,7 +3479,7 @@ test("45: beta.6 Chunk 5C release staging, distribution manifests (GitHub, Obtai
 
   for (const rel of ["VERIFYING.md", "site/verify.html", "README.md"]) {
     const doc = fs.readFileSync(path.join(ROOT, rel), "utf8");
-    assert.ok(doc.includes("v0.3.0-beta.5"), `${rel} v0.3.0-beta.5`);
+    assert.ok(doc.includes("v0.3.0-beta.6"), `${rel} v0.3.0-beta.6`);
     assert.equal(doc.includes("/app/#arbiter"), false, `${rel} no stale /app/#arbiter`);
   }
 
@@ -3645,8 +3646,8 @@ test("46: beta.7 Audit Round-2 closes (#1 CRIT arbiter swap/self-deal, #3 kind-3
 test("47: beta.7 Android APK Gradle project, Fastlane metadata, Obtainium & Zapstore v2", () => {
   const gradle = fs.readFileSync(path.join(ROOT, "android/app/build.gradle"), "utf8");
   assert.ok(gradle.includes('applicationId "com.monerosouk.app"'));
-  assert.ok(gradle.includes('versionCode 30005'));
-  assert.ok(gradle.includes('versionName "0.3.0-beta.5"'));
+  assert.ok(gradle.includes('versionCode 30006'));
+  assert.ok(gradle.includes('versionName "0.3.0-beta.6"'));
   assert.ok(gradle.includes("includeInApk = false"), "reproducible APK dependency metadata block stripped");
   assert.equal(gradle.includes("play-services"), false, "zero Google Play Services");
   assert.equal(gradle.includes("firebase"), false, "zero Firebase trackers");
@@ -3667,7 +3668,7 @@ test("47: beta.7 Android APK Gradle project, Fastlane metadata, Obtainium & Zaps
 
   const icon = fs.readFileSync(path.join(ROOT, "fastlane/metadata/android/en-US/images/icon.png"));
   assert.equal(icon.subarray(0, 8).toString("hex"), "89504e470d0a1a0a", "valid PNG header");
-  assert.ok(fs.existsSync(path.join(ROOT, "fastlane/metadata/android/en-US/changelogs/30005.txt")));
+  assert.ok(fs.existsSync(path.join(ROOT, "fastlane/metadata/android/en-US/changelogs/30006.txt")));
 
   const zap = fs.readFileSync(path.join(ROOT, "zapstore.yaml"), "utf8");
   assert.ok(zap.includes("repository: https://github.com/expatri0tic/MoneroSouk"));
@@ -4801,7 +4802,7 @@ test("55: v0.3.0-beta.3 43-sublevel procedural rank art, 11 stacking badges, Pro
   }
   for (const docRel of ["site/plain/index.html", "docs/CLI.md"]) {
     const dTxt = fs.readFileSync(path.join(ROOT, docRel), "utf8");
-    assert.ok(dTxt.includes("Red Diamond") && dTxt.includes("Sultan"), `${docRel} carries full 13-rank ladder`);
+    assert.ok(dTxt.includes("0.20 XMR"), `${docRel} carries 0.20 XMR starter cap`);
     assert.equal(dTxt.includes("\u2013") || dTxt.includes("\u2014"), false, `${docRel} zero en/em dashes`);
   }
 });
@@ -5999,7 +6000,7 @@ test("61: beta.4 rail aliases, Other-first searchable combobox, First+Last Initi
     enhanceSearchableSelect
   } = await import("../client/lib/maker_desk.mjs");
 
-  assert.equal(APP_CLIENT_VERSION, "0.3.0-beta.5");
+  assert.equal(APP_CLIENT_VERSION, "0.3.0-beta.6");
   assert.equal(UNSIGNED_BANK_ACCOUNT_MAX_XMR, 0.2);
   assert.equal(ACCOUNT_SIGN_PURGATORY_SEC, 7 * 86400);
 
@@ -7674,7 +7675,7 @@ test("74: Batch 6 i18n & placeholders (Clint Eastwood everywhere, 26-language fo
   assert.equal(ariaEl.attrs["aria-label"], ja.settings_title, "Japanese aria-label applied");
 });
 
-test("75: Batch 7 security & v0.3.0-beta.5 release prep (accountCommitmentHex verification & proposal signing, legacy non-English & Wise/Revolut hash migration, version 0.3.0-beta.5 / 30005)", async () => {
+test("75: Batch 7 security & v0.3.0-beta.6 release prep (accountCommitmentHex verification & proposal signing, legacy non-English & Wise/Revolut hash migration, version 0.3.0-beta.6 / 30006)", async () => {
   const { ensureSignerAbi } = await import("../client/lib/wasm_signer_runtime.mjs");
   const { bytesToHex, sha256, utf8Bytes } = await import("../client/lib/ed25519.mjs");
   const protocol = await import("../client/lib/protocol.mjs");
@@ -7770,13 +7771,13 @@ test("75: Batch 7 security & v0.3.0-beta.5 release prep (accountCommitmentHex ve
   assert.equal(verifiedBucket.accountCommitmentHex, bkt.accountCommitmentHex, "seller receives exact buyer accountCommitmentHex");
 
   // 5) Version consistency across app, Android, changelog, Rust CLI & docs
-  assert.equal(APP_CLIENT_VERSION, "0.3.0-beta.5");
-  assert.equal(RELEASE_VERSION, "0.3.0-beta.5");
-  assert.equal(JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")).version, "0.3.0-beta.5");
+  assert.equal(APP_CLIENT_VERSION, "0.3.0-beta.6");
+  assert.equal(RELEASE_VERSION, "0.3.0-beta.6");
+  assert.equal(JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")).version, "0.3.0-beta.6");
   const gradle = fs.readFileSync(path.join(ROOT, "android/app/build.gradle"), "utf8");
-  assert.ok(gradle.includes("versionCode 30005") && gradle.includes('versionName "0.3.0-beta.5"'));
-  const cl = fs.readFileSync(path.join(ROOT, "fastlane/metadata/android/en-US/changelogs/30005.txt"), "utf8");
-  assert.ok(Buffer.byteLength(cl, "utf8") <= 500 && !/[\u2013\u2014]/.test(cl), "30005.txt <= 500 B and dash-free");
+  assert.ok(gradle.includes("versionCode 30006") && gradle.includes('versionName "0.3.0-beta.6"'));
+  const cl = fs.readFileSync(path.join(ROOT, "fastlane/metadata/android/en-US/changelogs/30006.txt"), "utf8");
+  assert.ok(Buffer.byteLength(cl, "utf8") <= 500 && !/[\u2013\u2014]/.test(cl), "30006.txt <= 500 B and dash-free");
 });
 
 test("76: Batch 8A Run-8 audit fixes (base-ref critical-pin guard, full CODEOWNERS, memory-only NIP-46 key, timestamp-bound commitment & chain-aged minAccountAgeDays, sentinel rate/fresh-slot/alert guards, mr/pa/pcm forfeiture clause, 20-digit amountAtomic cap)", async () => {
@@ -9581,4 +9582,131 @@ test("84: Buyer stuck after flagging a name mismatch can ask the arbiter once th
   assert.ok(onRuling.includes("applyReturnDepositsRuling(rec, ruling"), "app.js applies the refund ruling on arrival");
   assert.ok(onRuling.indexOf("applyReturnDepositsRuling") < onRuling.indexOf("journal.saveCheckpoint"), "the state change is persisted");
   assert.ok(appJs.includes('rec.state === "PRE_PAYMENT_NAME_MISMATCH" && canOpenRefundDispute(rec)'), "the mismatch state tells the buyer about the arbiter path");
+});
+
+
+test("85: v0.3.0-beta.6 top-nav ARBITER dropdown, UDL multi-window arbitrate wizard, RELEASE_SIGNING_KEY.asc, empty-30008 bootstrap, early Sentinel DKG persistence & Matrix @mention alerts", async () => {
+  const { tmpdir } = await import("node:os");
+  const { buildMatrixDisputeNotice, sendAlertViaMatrix, startArbiterSentinel } = await import("../scripts/arbiter_sentinel.mjs");
+  const { buildTradeInvite } = await import("../client/lib/arbiter_desk.mjs");
+  const { canonicalDualDepositContract, dualDepositContractDigestHex, PROTOCOL_FEE_ADDRESS } = await import("../client/lib/protocol.mjs");
+
+  for (const rel of ["site/index.html", "site/verify.html", "site/arbitrate.html", "site/arbiter/index.html"]) {
+    const html = fs.readFileSync(path.join(ROOT, rel), "utf8");
+    assert.ok(html.includes('class="nav-dropdown"'), `${rel} has top-nav ARBITER dropdown`);
+    assert.ok(html.includes('href="/arbiter/"') && html.includes('href="/arbitrate.html"'), `${rel} links Log In and Sign Up`);
+    assert.equal(html.toLowerCase().includes("sultan unlimited"), false, `${rel} removed Sultan unlimited`);
+  }
+  assert.equal(fs.readFileSync(path.join(ROOT, "README.md"), "utf8").toLowerCase().includes("sultan unlimited"), false);
+  assert.equal(
+    fs.readFileSync(path.join(ROOT, "site/RELEASE_SIGNING_KEY.asc"), "utf8"),
+    fs.readFileSync(path.join(ROOT, "docs/RELEASE_SIGNING_KEY.asc"), "utf8")
+  );
+
+  const arbSignupHtml = fs.readFileSync(path.join(ROOT, "site/arbitrate.html"), "utf8");
+  const arbSignupJs = fs.readFileSync(path.join(ROOT, "site/arbitrate.js"), "utf8");
+  assert.ok(arbSignupHtml.includes('<script type="module" src="arbitrate.js"></script>'));
+  assert.equal(arbSignupHtml.includes("script-src 'self' 'unsafe-inline'"), false, "strict CSP without unsafe-inline script");
+  for (const id of ["wiz-win-1", "wiz-win-2", "wiz-win-3", "wiz-win-4", "card-mode-npub", "card-mode-keyfile"]) {
+    assert.ok(arbSignupHtml.includes(`id="${id}"`), `UDL wizard element ${id}`);
+  }
+  assert.equal(arbSignupJs.includes("innerHTML"), false);
+
+  let putUrl = "", putBody = null, putAuth = "";
+  const notice = buildMatrixDisputeNotice({
+    ticket: { trade_id: "TRD-M1", disputedByRole: 1, requestKind: "REFUND", tradeState: "EXPIRED_REFUND_UNLOCKED" },
+    trade: { tradeId: "TRD-M1", contract: { amountAtomic: "33800000000" }, chatMessages: [{ msgType: "receipt" }] },
+    mentionUsers: ['"@expatriotic:monerosouk.com"', "@monerostar:monerosouk.com"]
+  });
+  assert.ok(notice.text.includes("[Refund Request] TRD-M1"));
+  assert.deepEqual(notice.mentions, ["@expatriotic:monerosouk.com", "@monerostar:monerosouk.com"]);
+  const mRes = await sendAlertViaMatrix(notice, {
+    homeserverUrl: '"https://matrix.monerosouk.com/"',
+    accessToken: '"tok_test"',
+    roomId: '"!room:monerosouk.com"',
+    fetchImpl: async (u, opts) => {
+      putUrl = u;
+      putAuth = opts.headers.Authorization;
+      putBody = JSON.parse(opts.body);
+      return { ok: true, status: 200 };
+    }
+  });
+  assert.equal(mRes.delivered, true);
+  assert.ok(putUrl.startsWith("https://matrix.monerosouk.com/_matrix/client/v3/rooms/!room%3Amonerosouk.com/send/m.room.message/"));
+  assert.equal(putAuth, "Bearer tok_test");
+  assert.deepEqual(putBody["m.mentions"].user_ids, ["@expatriotic:monerosouk.com", "@monerostar:monerosouk.com"]);
+
+  const wasmBytes = fs.readFileSync(path.join(ROOT, "client", "monero_2of3.wasm"));
+  const { instance } = await WebAssembly.instantiate(wasmBytes, {});
+  const abi = createSignerAbi(instance.exports);
+  const signer = async (op, p) => abi.call(op, p);
+  const relay = await startNostrRelayStub();
+  const tmpDir = fs.mkdtempSync(path.join(tmpdir(), "sentinel-early-"));
+  const bSk = "21".repeat(32), sSk = "22".repeat(32), aSk = "23".repeat(32);
+  const bRSk = "31".repeat(32), sRSk = "32".repeat(32);
+  const pub = async (sk) => (await signer("SECP_XONLY_PUB", { skHex: sk })).pubHex;
+  const sig = async (sk, m) => (await signer("BIP340_SIGN", { skHex: sk, msgHex: m, auxHex: "01".repeat(32) })).sigHex;
+  const sentinel = await startArbiterSentinel({
+    signer, secretHex: aSk, relays: [relay.url], stateDir: tmpDir, dkgTimeoutMs: 3500
+  });
+  const c1 = new NostrRelayClient({ relays: [relay.url], reconnectBaseMs: 20, reconnectMaxMs: 100 });
+  const c2 = new NostrRelayClient({ relays: [relay.url], reconnectBaseMs: 20, reconnectMaxMs: 100 });
+  try {
+    const contract = canonicalDualDepositContract({
+      tradeId: "TRD-EARLY-SAVE",
+      offerEventId: "OFF-EARLY",
+      buyerNostrPub: await pub(bSk),
+      sellerNostrPub: await pub(sSk),
+      arbiterNostrPub: await pub(aSk),
+      buyerRoomPubHex: await pub(bRSk),
+      sellerRoomPubHex: await pub(sRSk),
+      buyerPayoutAddress: MAINNET_RECIPIENT,
+      sellerRefundAddress: MAINNET_FEE_ADDRESS,
+      amountAtomic: "50000000000",
+      feeBps: 100,
+      protocolFeeAddress: PROTOCOL_FEE_ADDRESS,
+      arbiterFeeAddress: PROTOCOL_FEE_ADDRESS,
+      paymentWindowSec: 5400,
+      depositBps: 1500,
+      isTier0: false
+    });
+    const dHex = await dualDepositContractDigestHex(contract);
+    const sigs = { buyer: await sig(bSk, dHex), seller: await sig(sSk, dHex) };
+    const invite = buildTradeInvite({ tradeId: contract.tradeId, contract, contractSignatures: sigs });
+    const ck = await conversationKeyFromSigner({ skHex: bRSk, peerPubHex: contract.arbiterNostrPub, signer });
+    const invEv = await signNostrEvent({
+      event: { kind: 1059, tags: [["p", contract.arbiterNostrPub]], content: await nip44Encrypt(JSON.stringify(invite), ck) },
+      skHex: bRSk, signer
+    });
+    await c1.publish(invEv);
+    const { waitForArbiterAccept } = await import("../client/lib/arbiter_desk.mjs");
+    const arbRoomPub = await waitForArbiterAccept({
+      client: c1, tradeId: contract.tradeId, localRoomSeedHex: bRSk, localRoomPubHex: contract.buyerRoomPubHex,
+      expectedArbiterPubHex: contract.arbiterNostrPub, contractDigestHex: dHex, signer
+    });
+    const r1 = new TradeRoomCeremony({ tradeId: contract.tradeId, role: 1, signer, transport: c1, contractDigestHex: dHex, roundTimeoutMs: 2500 });
+    const r2 = new TradeRoomCeremony({ tradeId: contract.tradeId, role: 2, signer, transport: c2, contractDigestHex: dHex, roundTimeoutMs: 2500 });
+    r1.roomSeedHex = bRSk; r1.roomPubHex = contract.buyerRoomPubHex;
+    r2.roomSeedHex = sRSk; r2.roomPubHex = contract.sellerRoomPubHex;
+    const peers = [
+      { role: 1, roomPubHex: contract.buyerRoomPubHex },
+      { role: 2, roomPubHex: contract.sellerRoomPubHex },
+      { role: 3, roomPubHex: arbRoomPub }
+    ];
+    r1.setPeers(peers); r2.setPeers(peers);
+    const origSend2 = r2._send.bind(r2);
+    r2._send = async (round, payload, att) => {
+      if (round === "DKG_FINALIZED") return;
+      return origSend2(round, payload, att);
+    };
+    await Promise.allSettled([r1.runDkg(), r2.runDkg()]);
+    await new Promise((r) => setTimeout(r, 1200));
+    r1.detach(); r2.detach();
+    assert.ok(sentinel.trades.has("TRD-EARLY-SAVE"), "Sentinel kept trade in memory despite missing peer DKG_FINALIZED echo");
+    const files = fs.readdirSync(path.join(tmpDir, "trades")).filter((f) => f.endsWith(".json"));
+    assert.equal(files.length, 1, "Sentinel persisted Slot #3 keysHex to disk before DKG_FINALIZED wait timed out");
+  } finally {
+    sentinel.close(); c1.close(); c2.close(); await relay.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

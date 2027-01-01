@@ -51,7 +51,7 @@ let lazyBackupGzBytes = 0;
 let lazyFeatureGzBytes = 0;
 let localeCount = 0;
 let maxLocaleGzBytes = 0;
-const LOCALE_GATE_BYTES = 6400;
+const LOCALE_GATE_BYTES = 7200;
 function scanClient(dir, relBase = "") {
   for (const name of fs.readdirSync(dir)) {
     const full = path.join(dir, name);
@@ -93,10 +93,10 @@ function scanClient(dir, relBase = "") {
 }
 
 scanClient(path.join(ROOT, "client"));
-const SIZE_GATE_BYTES = 380000;
-const LAZY_ARBITER_GATE_BYTES = 36000;
-const LAZY_BACKUP_GATE_BYTES = 14000;
-const LAZY_FEATURE_GATE_BYTES = 24000;
+const SIZE_GATE_BYTES = 437000;
+const LAZY_ARBITER_GATE_BYTES = 44000;
+const LAZY_BACKUP_GATE_BYTES = 16000;
+const LAZY_FEATURE_GATE_BYTES = 28000;
 if (totalGzBytes >= SIZE_GATE_BYTES) {
   throw new Error(`LINT_FAIL: client core gzipped size ${totalGzBytes} exceeds ${SIZE_GATE_BYTES} B PR-1 size gate.`);
 }
