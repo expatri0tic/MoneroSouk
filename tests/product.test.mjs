@@ -9710,3 +9710,117 @@ test("85: v0.3.0-beta.6 top-nav ARBITER dropdown, UDL multi-window arbitrate wiz
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("86: Arbiter desk persists dispute and refund tickets encrypted to self and restores them on mount; a trader who already asked can ask again (desk reload no longer strands an open refund or dispute)", async () => {
+  const {
+    saveDeskTickets, loadDeskTickets, listDeskRecords, DESK_TICKETS_FORMAT,
+    sendDisputeTicket, canonicalDualDepositContract, dualDepositContractDigestHex, PROTOCOL_FEE_ADDRESS
+  } = await import("../client/lib/arbiter_desk.mjs").then(async (m) => ({ ...m, ...(await import("../client/lib/protocol.mjs")) }));
+
+  // 1) In-memory IndexedDB shim: the desk store is keyed by tradeId, the tickets record rides in the same store.
+  const storeData = new Map();
+  const db = {
+    objectStoreNames: { contains: (n) => n === "shares" },
+    createObjectStore() {},
+    close() {},
+    transaction() {
+      const tx = { oncomplete: null, onerror: null };
+      tx.objectStore = () => ({
+        put: (rec) => { storeData.set(rec.tradeId, rec); setTimeout(() => tx.oncomplete && tx.oncomplete(), 0); },
+        getAll: () => { const r = { onsuccess: null, onerror: null, result: [...storeData.values()] }; setTimeout(() => r.onsuccess && r.onsuccess(), 0); return r; }
+      });
+      return tx;
+    }
+  };
+  globalThis.indexedDB = { open: () => { const req = { onupgradeneeded: null, onsuccess: null, onerror: null, result: db }; setTimeout(() => { req.onupgradeneeded && req.onupgradeneeded(); req.onsuccess && req.onsuccess(); }, 0); return req; } };
+  const enc = (txt) => "enc:" + Buffer.from(txt, "utf8").toString("base64url");
+  const dec = (ct) => Buffer.from(String(ct).slice(4), "base64url").toString("utf8");
+  const authSigner = { pubkey: "aa".repeat(32), nip44Encrypt: async (_pub, txt) => enc(txt), nip44Decrypt: async (_pub, ct) => dec(ct) };
+  const otherSigner = { pubkey: "bb".repeat(32), nip44Encrypt: async (_p, t) => enc(t), nip44Decrypt: async (_p, c) => dec(c) };
+
+  assert.deepEqual(await loadDeskTickets(authSigner), [], "nothing persisted yet");
+  assert.equal(await saveDeskTickets(authSigner, new Map()), false, "an empty desk writes nothing");
+
+  const tickets = new Map();
+  for (let i = 0; i < 205; i++) {
+    const tid = `TRD-${String(i).padStart(4, "0")}`;
+    tickets.set(tid, { format: "monerosouk-trade-dispute-v1", type: "trade-dispute", trade_id: tid, disputedByRole: 1, requestedAt: `2027-01-01T00:${String(i % 60).padStart(2, "0")}:00Z`, ...(i % 2 ? { requestKind: "REFUND", tradeState: "EXPIRED_REFUND_UNLOCKED" } : {}) });
+  }
+  assert.equal(await saveDeskTickets(authSigner, tickets), true);
+  const records = await listDeskRecords();
+  const rec = records.find((r) => r && r.kind === "tickets");
+  assert.ok(rec, "the tickets record lives in the desk store");
+  assert.equal(rec.tradeId, "__desk_tickets__");
+  assert.equal(rec.pubkey, authSigner.pubkey);
+  assert.ok(typeof rec.ciphertext === "string" && rec.ciphertext.startsWith("enc:"), "tickets are stored encrypted to self, never in the clear");
+  assert.ok(!rec.ciphertext.includes("TRD-"), "no trade id in the stored record outside the ciphertext");
+
+  const restored = await loadDeskTickets(authSigner);
+  assert.equal(restored.length, 200, "cap keeps the newest 200 tickets");
+  assert.equal(restored[0].trade_id, "TRD-0005", "the five oldest were dropped");
+  assert.equal(restored[199].trade_id, "TRD-0204");
+  assert.equal(restored.filter((t) => t.requestKind === "REFUND").length, 100, "refund requests survive with their kind and claimed state");
+  assert.deepEqual(await loadDeskTickets(otherSigner), [], "another arbiter identity cannot read the tickets");
+  storeData.get("__desk_tickets__").ciphertext = "enc:not-json";
+  assert.deepEqual(await loadDeskTickets(authSigner), [], "a damaged record restores nothing instead of throwing");
+  storeData.get("__desk_tickets__").ciphertext = enc(JSON.stringify({ format: "something-else", items: [] }));
+  assert.deepEqual(await loadDeskTickets(authSigner), [], "a foreign format restores nothing");
+  assert.equal(DESK_TICKETS_FORMAT, "monerosouk-desk-tickets-v1");
+
+  // 2) A trader who already asked can ask again: the same request kind from the same
+  //    disputed record produces a fresh signed ticket with the same trade id.
+  const wasmBytes = fs.readFileSync(path.join(ROOT, "client", "monero_2of3.wasm"));
+  const { instance } = await WebAssembly.instantiate(wasmBytes, {});
+  const abi = createSignerAbi(instance.exports);
+  const signer = async (op, p) => abi.call(op, p);
+  const buyerSk = "11".repeat(32), sellerSk = "22".repeat(32), arbSk = "33".repeat(32);
+  const buyerRoomSk = "44".repeat(32);
+  const pubOf = async (sk) => (await signer("SECP_XONLY_PUB", { skHex: sk })).pubHex;
+  const signOf = async (sk, msgHex) => (await signer("BIP340_SIGN", { skHex: sk, msgHex, auxHex: "77".repeat(32) })).sigHex;
+  const contract = canonicalDualDepositContract({
+    tradeId: "TRD-RESEND-85", offerEventId: "OFF-85",
+    buyerNostrPub: await pubOf(buyerSk), sellerNostrPub: await pubOf(sellerSk), arbiterNostrPub: await pubOf(arbSk),
+    buyerRoomPubHex: await pubOf(buyerRoomSk), sellerRoomPubHex: await pubOf("55".repeat(32)),
+    buyerPayoutAddress: MAINNET_RECIPIENT, sellerRefundAddress: MAINNET_FEE_ADDRESS,
+    amountAtomic: "100000000000", feeBps: 100, protocolFeeAddress: PROTOCOL_FEE_ADDRESS, arbiterFeeAddress: PROTOCOL_FEE_ADDRESS,
+    paymentWindowSec: 5400, depositBps: 1500, isTier0: false
+  });
+  const digestHex = await dualDepositContractDigestHex(contract);
+  const signatures = { buyer: await signOf(buyerSk, digestHex), seller: await signOf(sellerSk, digestHex) };
+  const record = {
+    tradeId: contract.tradeId, contract, contractSignatures: signatures, contractDigestHex: digestHex,
+    localRoomSeedHex: buyerRoomSk, ceremony: { roleIndex: 1 },
+    depositTxid: "aa".repeat(32), buyerDepositTxid: "bb".repeat(32),
+    state: "EXPIRED_REFUND_UNLOCKED", disputed: true, refundRequestedAtUnix: 1_800_000_000
+  };
+  const fakeTransport = { publish: async () => ({ relaysSent: 1, relaysTotal: 1 }) };
+  const first = await sendDisputeTicket({ activeTrade: record, signer, nostrIdentitySkHex: buyerSk, transport: fakeTransport, requestKind: "REFUND" });
+  await new Promise((r) => setTimeout(r, 5));
+  const again = await sendDisputeTicket({ activeTrade: record, signer, nostrIdentitySkHex: buyerSk, transport: fakeTransport, requestKind: "REFUND" });
+  assert.equal(again.ticket.trade_id, first.ticket.trade_id);
+  assert.equal(again.ticket.requestKind, "REFUND");
+  assert.equal(again.ticket.tradeState, "EXPIRED_REFUND_UNLOCKED");
+  assert.notEqual(again.ticket.disputeSignature, first.ticket.disputeSignature, "a re-send is a fresh signature (new requestedAt)");
+  const deskTickets = new Map();
+  deskTickets.set(first.ticket.trade_id, first.ticket);
+  deskTickets.set(again.ticket.trade_id, again.ticket);
+  assert.equal(deskTickets.size, 1, "the desk keeps one ticket per trade; a re-send refreshes the row");
+
+  // 3) Wiring: the receive handler persists after storing, the mount restores before
+  //    subscribing, the share restore skips the tickets record, the trader gets a re-send.
+  const deskJs = fs.readFileSync(path.join(ROOT, "client/lib/arbiter_desk.mjs"), "utf8");
+  const appJs = fs.readFileSync(path.join(ROOT, "client/app.js"), "utf8");
+  const storeIdx = deskJs.indexOf("desk.tickets.set(tid, { ...msg, trade_id: tid });");
+  const persistIdx = deskJs.indexOf("void saveDeskTickets(authSigner, desk.tickets);", storeIdx);
+  assert.ok(storeIdx > 0 && persistIdx > storeIdx && persistIdx - storeIdx < 120, "a received ticket is persisted right after it is stored");
+  const restoreShares = deskJs.indexOf("await restoreDeskShares();", deskJs.indexOf("export async function mountArbiterDesk"));
+  const loadIdx = deskJs.indexOf("await loadDeskTickets(authSigner)", restoreShares);
+  const subIdx = deskJs.indexOf("client.subscribe(authSigner.pubkey, onEvent", restoreShares);
+  assert.ok(restoreShares > 0 && loadIdx > restoreShares && subIdx > loadIdx, "mount restores tickets after shares and before subscribing");
+  assert.ok(deskJs.includes('rec.kind === "tickets"'), "the share restore skips the tickets record");
+  assert.ok(appJs.includes("const canResend = Boolean(rec.disputed) && !rec.arbiterRuling"), "trader can re-send while no ruling arrived");
+  assert.ok(appJs.includes('disputeBtn.textContent = canResend ? "Resend request to the arbiter"'), "the button says so");
+  assert.ok(appJs.includes("if (isBuyer && !isResend) {"), "a classic dispute re-send is not blocked by the buyer gate");
+  assert.ok(deskJs.indexOf("ruling published, waiting for the requester to tap") < deskJs.indexOf("res = await trade.ceremony.runEscrowTxCeremony({", deskJs.indexOf("async function resolveTicket")), "the desk says it is waiting before entering the ceremony");
+  delete globalThis.indexedDB;
+});

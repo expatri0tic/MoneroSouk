@@ -3,7 +3,7 @@
   "version": "2.0.0",
   "files": {
     "_headers": "6764cff5ca778663c3f43238ba0f2dd6994fde4897099a1ca2e63987725311ab",
-    "app.js": "2ee547c7f93de89b4a1cb2e642892e7587921dd264ba6f3273f1b2b27382d760",
+    "app.js": "90a9bc11c09e787d2abeb27e87b84db7d3a09cf79f75049908f150479cda0880",
     "data/rails.json": "6fdc958f92db95bbb97d6b2939776e564485131819fe412abec3ba5772b135c6",
     "i18n/ar.json": "17a44bc9b4c7f942ba0611142731842beeacaf97b0f3c6de7b96dc0412618f79",
     "i18n/bn.json": "a97ee872a0d30b6a8ebadd496ae132313e29db3d8798ce847b409265840b290a",
@@ -33,7 +33,7 @@
     "i18n/zh.json": "613c9cd2459054fbb21ab91c3db0e23975c83715a8cdeb9e83946b55f2ee27d2",
     "index.html": "176254e791c0f4ed41ff3d24afb8ed62901f0ea931302189796fc6447532e040",
     "lib/arbiter_auth.mjs": "431f2f9a1df30acb5335f0a80f63faa032f8062c342c5c69ccb201824c9de408",
-    "lib/arbiter_desk.mjs": "3b82f64cf01465cfedc5d30815c5f0285b5efe29dfd231cb1168a7c1c5ac61c1",
+    "lib/arbiter_desk.mjs": "8d1d4ce3260c4fbf35c63a55594118ce9e5ac3fe6056c899059c9bdee4b6c976",
     "lib/arbiter_portal.mjs": "a1b42219d27097f0ecaf19ddea91dbc35132bf547274039e1425a3694383c076",
     "lib/arbiter_qr.mjs": "deba3122fd4eb7a1ef9ca031773b3fdf7220da539ce43ed84a22c6e03ae56b6f",
     "lib/badges.mjs": "6a0fa4ad11f4b72e8a36a493bfdcd993fcac8bbf0e61ce1ae7a9c51efcccc30c",
@@ -61,7 +61,7 @@
     "manifest.webmanifest": "9d8b7babcaed03dc5b0b01fad6da7b4d844448e13de81a1a21c014c964a4fc85",
     "monero_2of3.wasm": "9848bab0b9c49a1831cec8cb3f0b607697959c895647de998809e47eba6805ba",
     "styles.css": "457f26c8ee20ac7016008202a74191ba318efd0415a77f88e490ca19aab7a038",
-    "sw.js": "b253245b0d63e12fe3cc63144339d8763c820b892ff2b77209d3b068f91d1e74",
+    "sw.js": "6470c6ab2daa4eaf5b0451d679606cf69783bc85f09f1b3f330fb7168242f41b",
     "vault-worker.js": "04deef3670eca7c8f1b8c62317f20e9eb826ccbf2a9b894dcd66e2e9b2543811"
   },
   "siteFiles": {
