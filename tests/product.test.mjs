@@ -9474,3 +9474,111 @@ test("83: Pre-fiat refunds reach the arbiter (REFUND tickets from EXPIRED_REFUND
   assert.equal(deskJs.includes("auto"), deskJs.includes("auto"), "no auto-sign path added (desk stays click-driven)");
 
 });
+
+test("84: Buyer stuck after flagging a name mismatch can ask the arbiter once the arrival window elapses (REFUND ticket from PRE_PAYMENT_NAME_MISMATCH, RETURN_DEPOSITS ruling moves the trade to MUTUAL_REFUND_READY)", async () => {
+  const {
+    activateTwoStagePaymentWindow,
+    flagPrePaymentNameMismatch,
+    markPaymentSentAndLockCancel,
+    canOpenRefundDispute,
+    applyReturnDepositsRuling,
+    computeDualDepositEscrow,
+    canonicalDualDepositContract,
+    dualDepositContractDigestHex,
+    PROTOCOL_FEE_ADDRESS
+  } = await import("../client/lib/protocol.mjs");
+  const { signArbiterRuling, sendDisputeTicket, verifyDisputeTicket } = await import("../client/lib/arbiter_desk.mjs");
+
+  // 1) The gate: a name mismatch alone does not open the arbiter path, the elapsed
+  //    arrival window does; the two refund states stay open as before.
+  assert.equal(canOpenRefundDispute({ state: "PRE_PAYMENT_NAME_MISMATCH", arrivalDeadlineUnix: 1000 }, 999), false);
+  assert.equal(canOpenRefundDispute({ state: "PRE_PAYMENT_NAME_MISMATCH", arrivalDeadlineUnix: 1000 }, 1000), false);
+  assert.equal(canOpenRefundDispute({ state: "PRE_PAYMENT_NAME_MISMATCH", arrivalDeadlineUnix: 1000 }, 1001), true);
+  assert.equal(canOpenRefundDispute({ state: "PRE_PAYMENT_NAME_MISMATCH" }, 1001), false);
+  assert.equal(canOpenRefundDispute({ state: "EXPIRED_REFUND_UNLOCKED" }, 0), true);
+  assert.equal(canOpenRefundDispute({ state: "MUTUAL_REFUND_READY" }, 0), true);
+  assert.equal(canOpenRefundDispute({ state: "DEPOSIT_LOCKED_10_CONFS", arrivalDeadlineUnix: 1000 }, 1001), false);
+
+  // 2) Real state machine: buyer flags before paying, seller stays silent.
+  const t0 = 1_800_000_000;
+  const trade = activateTwoStagePaymentWindow({ state: "AWAITING_ONCHAIN_DEPOSIT", ceremony: { roleIndex: 1 } }, t0, "SEPA_INSTANT");
+  assert.equal(trade.arrivalDeadlineUnix, t0 + 3600);
+  flagPrePaymentNameMismatch(trade, t0 + 600, "BUYER", "name on the account differs");
+  assert.equal(trade.state, "PRE_PAYMENT_NAME_MISMATCH");
+  assert.equal(trade.cancelLocked, true);
+  assert.equal(canOpenRefundDispute(trade, t0 + 3599), false);
+  assert.equal(canOpenRefundDispute(trade, t0 + 3601), true);
+  assert.throws(() => markPaymentSentAndLockCancel({ ...trade }, t0 + 3601, "ref", "BUYER"), /INVALID_TRANSITION/);
+
+  // 3) applyReturnDepositsRuling is the arbiter-side equivalent of the seller's
+  //    "Return Deposit and Cancel": MUTUAL_REFUND_READY with the cancel lock released.
+  const applied = applyReturnDepositsRuling({ ...trade }, { planKind: "RETURN_DEPOSITS", winnerRole: 1 }, t0 + 4000);
+  assert.equal(applied.state, "MUTUAL_REFUND_READY");
+  assert.equal(applied.cancelLocked, false);
+  assert.equal(applied.mismatchResolution, "RETURN_DEPOSIT");
+  assert.equal(applied.mismatchResolvedAtUnix, t0 + 4000);
+  assert.equal(applied.refundRulingAtUnix, t0 + 4000);
+  assert.equal(applied.arrivalDeadlineUnix, t0 + 3600, "the refund gate still sees the original window");
+  assert.equal(applyReturnDepositsRuling({ state: "EXPIRED_REFUND_UNLOCKED" }, { planKind: "RETURN_DEPOSITS", winnerRole: 2 }, 1).state, "EXPIRED_REFUND_UNLOCKED");
+  assert.equal(applyReturnDepositsRuling({ state: "MUTUAL_REFUND_READY" }, { planKind: "RETURN_DEPOSITS", winnerRole: 1 }, 1).state, "MUTUAL_REFUND_READY");
+  assert.throws(() => applyReturnDepositsRuling({ ...trade }, { planKind: "DISPUTE_BUYER_WINS", winnerRole: 1 }, 1), /RETURN_DEPOSITS_RULING_REQUIRED/);
+  assert.throws(() => applyReturnDepositsRuling({ ...trade }, null, 1), /RETURN_DEPOSITS_RULING_REQUIRED/);
+  assert.throws(() => applyReturnDepositsRuling({ state: "FIAT_MARKED_SENT" }, { planKind: "RETURN_DEPOSITS", winnerRole: 1 }, 1), /INVALID_TRANSITION/);
+
+  // 4) The buyer's REFUND ticket is refused inside the window and accepted after it,
+  //    and the ruling it produces moves the buyer's record to the refund state.
+  const wasmBytes = fs.readFileSync(path.join(ROOT, "client", "monero_2of3.wasm"));
+  const { instance } = await WebAssembly.instantiate(wasmBytes, {});
+  const abi = createSignerAbi(instance.exports);
+  const signer = async (op, p) => abi.call(op, p);
+  const buyerSk = "11".repeat(32), sellerSk = "22".repeat(32), arbSk = "33".repeat(32);
+  const buyerRoomSk = "44".repeat(32), sellerRoomSk = "55".repeat(32);
+  const pubOf = async (sk) => (await signer("SECP_XONLY_PUB", { skHex: sk })).pubHex;
+  const signOf = async (sk, msgHex) => (await signer("BIP340_SIGN", { skHex: sk, msgHex, auxHex: "77".repeat(32) })).sigHex;
+  const contract = canonicalDualDepositContract({
+    tradeId: "TRD-MISMATCH-84", offerEventId: "OFF-84",
+    buyerNostrPub: await pubOf(buyerSk), sellerNostrPub: await pubOf(sellerSk), arbiterNostrPub: await pubOf(arbSk),
+    buyerRoomPubHex: await pubOf(buyerRoomSk), sellerRoomPubHex: await pubOf(sellerRoomSk),
+    buyerPayoutAddress: MAINNET_RECIPIENT, sellerRefundAddress: MAINNET_FEE_ADDRESS,
+    amountAtomic: "100000000000", feeBps: 100, protocolFeeAddress: PROTOCOL_FEE_ADDRESS, arbiterFeeAddress: PROTOCOL_FEE_ADDRESS,
+    paymentWindowSec: 5400, depositBps: 1500, isTier0: false
+  });
+  const digestHex = await dualDepositContractDigestHex(contract);
+  const signatures = { buyer: await signOf(buyerSk, digestHex), seller: await signOf(sellerSk, digestHex) };
+  const escrow = computeDualDepositEscrow({ principalPiconero: 100000000000n, depositBps: 1500, isTier0: false, buyerPayoutAddress: MAINNET_RECIPIENT, sellerRefundAddress: MAINNET_FEE_ADDRESS });
+  const nowSec = Math.floor(Date.now() / 1000);
+  const buyerRecord = {
+    tradeId: contract.tradeId, contract, contractSignatures: signatures, contractDigestHex: digestHex,
+    localRoomSeedHex: buyerRoomSk, ceremony: { roleIndex: 1 },
+    depositTxid: "aa".repeat(32), buyerDepositTxid: "bb".repeat(32),
+    state: "PRE_PAYMENT_NAME_MISMATCH", cancelLocked: true
+  };
+  const fakeTransport = { publish: async () => ({ relaysSent: 1, relaysTotal: 1 }) };
+  await assert.rejects(
+    () => sendDisputeTicket({ activeTrade: { ...buyerRecord, arrivalDeadlineUnix: nowSec + 3600 }, signer, nostrIdentitySkHex: buyerSk, transport: fakeTransport, requestKind: "REFUND" }),
+    /REFUND_REQUEST_STATE_INVALID/
+  );
+  const sent = await sendDisputeTicket({ activeTrade: { ...buyerRecord, arrivalDeadlineUnix: nowSec - 3600 }, signer, nostrIdentitySkHex: buyerSk, transport: fakeTransport, requestKind: "REFUND" });
+  assert.equal(sent.ticket.requestKind, "REFUND");
+  assert.equal(sent.ticket.tradeState, "PRE_PAYMENT_NAME_MISMATCH");
+  assert.equal(sent.ticket.disputedByRole, 1);
+  await verifyDisputeTicket({ ticket: sent.ticket, trade: { contractDigestHex: digestHex }, signerCall: signer });
+  const plan = { ...escrow.plans.preFiatCancel, coalition: [1, 3] };
+  const ruling = await signArbiterRuling({
+    tradeId: contract.tradeId, contractDigestHex: digestHex, winnerRole: 1, planKind: "RETURN_DEPOSITS", plan,
+    groupPubHex: abi.call("ED25519_SCALAR_TO_POINT", { scalarHex: "02" + "00".repeat(31) }).pointHex,
+    depositAddress: MAINNET_RECIPIENT, ovkHex: "ab".repeat(32), depositSetDigest: "cd".repeat(32),
+    arbiterNostrPub: contract.arbiterNostrPub, skHex: arbSk, signer
+  });
+  const buyerSide = applyReturnDepositsRuling({ ...buyerRecord }, ruling, nowSec);
+  assert.equal(buyerSide.state, "MUTUAL_REFUND_READY");
+  assert.equal(buyerSide.cancelLocked, false);
+  assert.throws(() => markPaymentSentAndLockCancel(buyerSide, nowSec, "ref", "BUYER"), /INVALID_TRANSITION/);
+
+  // 5) Wiring: the ruling watcher applies the ruling before the checkpoint is saved.
+  const appJs = fs.readFileSync(path.join(ROOT, "client/app.js"), "utf8");
+  const onRuling = appJs.slice(appJs.indexOf("onRuling: async (ruling) => {"), appJs.indexOf("onRuling: async (ruling) => {") + 600);
+  assert.ok(onRuling.includes("applyReturnDepositsRuling(rec, ruling"), "app.js applies the refund ruling on arrival");
+  assert.ok(onRuling.indexOf("applyReturnDepositsRuling") < onRuling.indexOf("journal.saveCheckpoint"), "the state change is persisted");
+  assert.ok(appJs.includes('rec.state === "PRE_PAYMENT_NAME_MISMATCH" && canOpenRefundDispute(rec)'), "the mismatch state tells the buyer about the arbiter path");
+});

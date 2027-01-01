@@ -1178,9 +1178,32 @@ export function evaluateHoldAndDisputeGate(tradeRecord, nowUnixSec = Math.floor(
 // Pre-fiat refund states. The zero-fee refund is the only designed exit and the
 // arbiter is its second signer, so either party must be able to reach the arbiter
 // from here (the refund ceremony itself has no arbiter-side trigger).
-export function canOpenRefundDispute(tradeRecord) {
-  return tradeRecord?.state === "EXPIRED_REFUND_UNLOCKED"
-    || tradeRecord?.state === "MUTUAL_REFUND_READY";
+export function canOpenRefundDispute(tradeRecord, nowUnixSec = Math.floor(Date.now() / 1000)) {
+  const st = tradeRecord?.state;
+  if (st === "EXPIRED_REFUND_UNLOCKED" || st === "MUTUAL_REFUND_READY") return true;
+  // After a name mismatch the seller holds the only exit; once the arrival window
+  // has elapsed without a seller decision, the buyer may ask the arbiter instead.
+  if (st !== "PRE_PAYMENT_NAME_MISMATCH") return false;
+  const arrival = Number(tradeRecord.arrivalDeadlineUnix ?? tradeRecord.paymentDeadlineUnix ?? 0);
+  return arrival > 0 && Number(nowUnixSec) > arrival;
+}
+
+// The arbiter's RETURN_DEPOSITS ruling is the no-fault decision the seller would
+// otherwise make by resolving the name mismatch: it moves the trade to
+// MUTUAL_REFUND_READY so the existing zero-fee refund ceremony can run.
+export function applyReturnDepositsRuling(tradeRecord, ruling, nowUnixSec) {
+  if (!ruling || ruling.planKind !== "RETURN_DEPOSITS") throw new Error("RETURN_DEPOSITS_RULING_REQUIRED");
+  const st = tradeRecord?.state;
+  if (st === "PRE_PAYMENT_NAME_MISMATCH") {
+    tradeRecord.state = "MUTUAL_REFUND_READY";
+    tradeRecord.mismatchResolution = "RETURN_DEPOSIT";
+    tradeRecord.mismatchResolvedAtUnix = Number(nowUnixSec);
+    tradeRecord.cancelLocked = false;
+  } else if (st !== "MUTUAL_REFUND_READY" && st !== "EXPIRED_REFUND_UNLOCKED") {
+    throw new Error(`INVALID_TRANSITION: Cannot apply a refund ruling from [${st}].`);
+  }
+  tradeRecord.refundRulingAtUnix = Number(nowUnixSec);
+  return tradeRecord;
 }
 
 export function sortCurrenciesByOfferCount(currencyCodes = [], activeOffers = []) {

@@ -32,7 +32,8 @@ import {
   sortRailsByOfferCount,
   resolveDepositVerificationPlan,
   recordSellerDepositLeg,
-  canOpenRefundDispute
+  canOpenRefundDispute,
+  applyReturnDepositsRuling
 } from "./lib/protocol.mjs";
 import {
   APP_CLIENT_VERSION,
@@ -2748,6 +2749,10 @@ function updateLiveRoomTimers(rec = activeTrade) {
       label = "Arbiter approved the refund. Tap Return Deposits to sign it with the arbiter.";
     } else if (rec.refundRequestedAtUnix && canOpenRefundDispute(rec)) {
       label = "Refund request sent to the arbiter. Once they approve, tap Return Deposits to sign it.";
+    } else if (rec.state === "PRE_PAYMENT_NAME_MISMATCH" && canOpenRefundDispute(rec)) {
+      label = "The seller has not resolved the name mismatch. You may open a dispute to ask the arbiter to return the deposits.";
+    } else if (rec.state === "PRE_PAYMENT_NAME_MISMATCH") {
+      label = `Waiting for the seller to return the deposit or open a dispute (${formatCountdown(gate.timer1RemainingSec)} before you can ask the arbiter).`;
     } else if (rec.isTier0 && rec.ceremony.roleIndex === ROLE_INDEX.BUYER && rec.state === "DEPOSIT_LOCKED_10_CONFS" && !canCancelUnpaidStep3) {
       const left = rec.paymentDeadlineUnix - nowSec;
       $("btn-paid").disabled = left < 0;
@@ -2809,6 +2814,7 @@ function attachDisputeRulingWatcher(rec) {
         rec.arbiterRuling = ruling;
         rec.updatedAtUnix = Math.floor(Date.now() / 1000);
         if (ruling?.planKind === "RETURN_DEPOSITS") {
+          applyReturnDepositsRuling(rec, ruling, rec.updatedAtUnix);
           rec.banner = "Arbiter approved the refund. Tap Return Deposits to sign it.";
         }
         await journal.saveCheckpoint(rec.tradeId, rec.state, rec);
@@ -3563,15 +3569,16 @@ $("btn-cancel-refund").onclick = async () => {
   if (activeTrade.cancelLocked || activeTrade.state === "FIAT_MARKED_SENT") {
     return alert("Cancel is locked after payment is marked sent.");
   }
-  if (canOpenRefundDispute(activeTrade) && !activeTrade.disputed) {
-    await requestRefundRuling(activeTrade);
-  }
   const now = Math.floor(Date.now() / 1000);
   const payDl = Number(activeTrade.arrivalDeadlineUnix ?? activeTrade.paymentDeadlineUnix ?? 0);
   if (activeTrade.state === "DEPOSIT_LOCKED_10_CONFS" && payDl > 0 && now > payDl) {
     cancelExpiredUnpaidTrade(activeTrade, now);
     await journal.saveCheckpoint(activeTrade.tradeId, activeTrade.state, activeTrade);
   }
+  if (canOpenRefundDispute(activeTrade) && !activeTrade.disputed) {
+    await requestRefundRuling(activeTrade);
+  }
+
   await executeEscrowSettlement("CANCEL_REFUND");
 };
 if ($("btn-step3-cancel-refund")) {
