@@ -224,7 +224,7 @@ export class TradeRoomCeremony {
     }
     return w.roles.every((r) => this.received.has(this._key(w.round, r, w.attempt || "")));
   }
-  _put(round, role, payload, attempt = "") {
+  _put(round, role, payload, attempt = "", releaseOrder = null) {
     if (!this._validRoundAttempt(round, attempt)) return;
     const rNum = Number(role);
     if (![1, 2, 3].includes(rNum)) return;
@@ -234,6 +234,12 @@ export class TradeRoomCeremony {
     }
     const k = this._key(round, rNum, attempt);
     if (this.received.has(k)) return;
+    if (releaseOrder) {
+      const previous = this.latestRelease;
+      if (previous && (previous.attempt === attempt || previous.sentAt > releaseOrder.sentAt ||
+          (previous.sentAt === releaseOrder.sentAt && previous.seq >= releaseOrder.seq))) return;
+      if (previous) this._clearCompletedAttempt(previous.attempt);
+    }
     const nowPut = Date.now();
     const tsMap = (this.receivedAt ??= new Map());
     if (attempt) {
@@ -257,6 +263,14 @@ export class TradeRoomCeremony {
     if (sameBucketCount >= 4 || sameRoleCount >= 20 || this.received.size >= 64) return;
     this.received.set(k, payload);
     tsMap.set(k, nowPut);
+    if (releaseOrder) {
+      this.latestRelease = { ...releaseOrder, attempt };
+      for (const w of this.waiters.filter((w) => w.followRelease && w.attempt !== attempt)) {
+        this.waiters = this.waiters.filter((x) => x !== w);
+        clearTimeout(w.timer);
+        w.reject(new Error("ESCROW_PROPOSAL_SUPERSEDED"));
+      }
+    }
     const remaining = this.waiters.filter(
       (w) => w.round === round && (w.attempt === null || (w.attempt || "") === attempt)
     );
@@ -268,9 +282,13 @@ export class TradeRoomCeremony {
       }
     }
   }
-  _waitFor(round, roles, attempt = "") {
+  _waitFor(round, roles, attempt = "", followRelease = false) {
     return new Promise((resolve, reject) => {
-      const w = { round, roles, attempt, resolve, timer: null };
+      if (followRelease && this.latestRelease.attempt !== attempt) {
+        reject(new Error("ESCROW_PROPOSAL_SUPERSEDED"));
+        return;
+      }
+      const w = { round, roles, attempt, followRelease, resolve, reject, timer: null };
       if (this._ready(w)) {
         resolve();
         return;
@@ -289,11 +307,13 @@ export class TradeRoomCeremony {
     return this.received.get(this._key(round, role, attempt));
   }
   async _publishToPeers(round, payload, attempt, peers) {
+    if (round === "ESCROW_PROPOSAL") this.seq = Math.max(this.seq, Date.now());
     const rumor = {
       kind: KIND_ROOM_RUMOR,
       trade_id: this.tradeId,
       role: this.roleIndex,
       round,
+      ...(round === "ESCROW_PROPOSAL" ? { sentAt: Math.floor(Date.now() / 1000) } : {}),
       seq: ++this.seq,
       attempt: attempt || "",
       tags: [["d", this.tradeId], ["round", round], ["from", String(this.roleIndex)]],
@@ -399,6 +419,13 @@ export class TradeRoomCeremony {
         if (rumor.role === this.roleIndex) return false;
         const attempt = typeof rumor.attempt === "string" ? rumor.attempt : "";
         if (!this._validRoundAttempt(rumor.round, attempt)) return false;
+        let releaseOrder = null;
+        if (this.roleIndex === ROLE_INDEX.SELLER && peer.role === ROLE_INDEX.BUYER && rumor.round === "ESCROW_PROPOSAL") {
+          // Compare only this buyer's proposals. Older clients timestamp the outer event.
+          const sentAt = rumor.sentAt ?? env.created_at;
+          if (!Number.isSafeInteger(sentAt) || rumor.payload?.attempt !== attempt) return false;
+          releaseOrder = { sentAt, seq: Number.isSafeInteger(rumor.seq) ? rumor.seq : 0 };
+        }
         let payload = rumor.payload;
         if (rumor.round === "ID_PUB" && !/^[0-9a-f]{64}$/i.test(String(payload && payload.idPubHex || ""))) {
           throw new Error("ID_PUB_BAD_PACKET");
@@ -415,7 +442,7 @@ export class TradeRoomCeremony {
           if (from !== peer.role || to !== this.roleIndex) throw new Error("DKG_R2_ROUTING_MISMATCH");
           payload = { ...rumor.payload, r2Hex };
         }
-        this._put(rumor.round, rumor.role, payload, attempt);
+        this._put(rumor.round, rumor.role, payload, attempt, releaseOrder);
         return true;
       } catch (_) {
       }
@@ -425,18 +452,25 @@ export class TradeRoomCeremony {
   async _persist(step) {
     if (!this.journal) return;
     await this.journal.saveCheckpoint(this.tradeId, step, {
-      state: this.state,
-      role: this.role,
-      groupPubHex: this.groupPubHex,
-      keysHex: this.keysHex,
-      viewScalarHex: this.viewScalarHex,
-      depositAddress: this.depositAddress,
-      pinsHex: this.pinsHex,
-      idPubHex: this.idPubHex,
-      idPrivHex: this.idPrivHex,
-      roomSeedHex: this.roomSeedHex,
-      roomPubHex: this.roomPubHex
-    });
+      tradeId: this.tradeId,
+      localRoomSeedHex: this.roomSeedHex,
+      ceremony: {
+        state: this.state,
+        role: this.role,
+        roleIndex: this.roleIndex,
+        peers: this.peers,
+        groupPubHex: this.groupPubHex,
+        keysHex: this.keysHex,
+        viewScalarHex: this.viewScalarHex,
+        depositAddress: this.depositAddress,
+        depositReady: this.depositReady,
+        pinsHex: this.pinsHex,
+        idPubHex: this.idPubHex,
+        idPrivHex: this.idPrivHex,
+        roomPubHex: this.roomPubHex,
+        contractDigestHex: this.contractDigestHex
+      }
+    }, { round: true });
   }
   async runDkg() {
     this.attach();
@@ -674,9 +708,37 @@ export class TradeRoomCeremony {
     const localInputTotal = sumBuildInputsAtomic(inputsHex);
     this.attach();
     const proposer = coalition[0];
-    let attempt;
+    const followRelease = this.roleIndex === ROLE_INDEX.SELLER && proposer === ROLE_INDEX.BUYER;
+    for (let retries = 0; ; retries++) {
+      let attempt;
+      if (this.roleIndex === proposer) {
+        attempt = randomHex32().slice(0, 16);
+      } else {
+        await this._waitFor("ESCROW_PROPOSAL", [proposer], null);
+        attempt = this._anyPayload("ESCROW_PROPOSAL", proposer).attempt;
+        if (typeof attempt !== "string" || !/^[0-9a-f]{16}$/.test(attempt)) {
+          throw new Error("ESCROW_PROPOSAL_BAD_ATTEMPT");
+        }
+      }
+      try {
+        return await this._runEscrowTxAttempt({
+          coalition, proposer, attempt, followRelease, hf, net, ovkHex, inputsHex,
+          primaryRecipient, secAddr, secAmt, fAddr, fBps, fBase, feePerWeight, feeMask, localInputTotal
+        });
+      } catch (err) {
+        // Bound restarts in one click. Each round uses a fresh signer handle.
+        if (!followRelease || !attempt || attempt === this.latestRelease.attempt || retries >= 3) throw err;
+      }
+    }
+    } finally {
+      this._activeCoalition = null;
+    }
+  }
+  async _runEscrowTxAttempt({
+    coalition, proposer, attempt, followRelease, hf, net, ovkHex, inputsHex,
+    primaryRecipient, secAddr, secAmt, fAddr, fBps, fBase, feePerWeight, feeMask, localInputTotal
+  }) {
     if (this.roleIndex === proposer) {
-      attempt = randomHex32().slice(0, 16);
       const built = await this.signer("BUILD_ESCROW_TX", {
         hf, net, ovkHex, inputsHex,
         primaryRecipient,
@@ -699,14 +761,8 @@ export class TradeRoomCeremony {
         feeBps: fBps,
         feeBaseAmount: fBase.toString()
       }, attempt);
-    } else {
-      await this._waitFor("ESCROW_PROPOSAL", [proposer], null);
-      attempt = this._anyPayload("ESCROW_PROPOSAL", proposer).attempt;
-      if (typeof attempt !== "string" || !/^[0-9a-f]{16}$/.test(attempt)) {
-        throw new Error("ESCROW_PROPOSAL_BAD_ATTEMPT");
-      }
     }
-    await this._waitFor("ESCROW_PROPOSAL", [proposer], attempt);
+    await this._waitFor("ESCROW_PROPOSAL", [proposer], attempt, followRelease);
     const proposal = this._rolePayload("ESCROW_PROPOSAL", proposer, attempt);
     if (proposal.attempt !== attempt) throw new Error("ESCROW_PROPOSAL_ATTEMPT_MISMATCH");
     if (!/^[0-9a-f]{40,}$/i.test(proposal.txHex || "")) throw new Error("ESCROW_PROPOSAL_BAD_TX");
@@ -758,23 +814,22 @@ export class TradeRoomCeremony {
       minInputTotal: localInputTotal.toString(),
       seedHex: randomHex32()
     });
-    this.signHandle = pre.handle;
     await this._send("ESCROW_PREPROCESS", { attempt, preprocessHex: pre.preprocessHex }, attempt);
-    await this._waitFor("ESCROW_PREPROCESS", coalition, attempt);
+    await this._waitFor("ESCROW_PREPROCESS", coalition, attempt, followRelease);
     const others = coalition
       .filter((r) => r !== this.roleIndex)
       .map((r) => ({ participant: r, bytesHex: this._rolePayload("ESCROW_PREPROCESS", r, attempt).preprocessHex }));
     this.state = "ESCROW_SHARE";
-    const share = await this.signer("TX_SHARE", { handle: this.signHandle, others });
+    const share = await this.signer("TX_SHARE", { handle: pre.handle, others });
     await this._send("ESCROW_SHARE", { attempt, shareHex: share.shareHex }, attempt);
-    await this._waitFor("ESCROW_SHARE", coalition, attempt);
+    await this._waitFor("ESCROW_SHARE", coalition, attempt, followRelease);
     const shares = coalition
       .filter((r) => r !== this.roleIndex)
       .map((r) => ({ participant: r, bytesHex: this._rolePayload("ESCROW_SHARE", r, attempt).shareHex }));
     this.state = "ESCROW_COMPLETE";
-    const done = await this.signer("TX_COMPLETE", { handle: this.signHandle, shares });
+    const done = await this.signer("TX_COMPLETE", { handle: pre.handle, shares });
     await this._send("ESCROW_COMPLETE", { attempt, txidHex: done.txidHex }, attempt);
-    await this._waitFor("ESCROW_COMPLETE", coalition, attempt);
+    await this._waitFor("ESCROW_COMPLETE", coalition, attempt, followRelease);
     this._clearCompletedAttempt(attempt);
     this.state = "TX_SIGNED";
     await this._persist("TX_SIGNED");
@@ -792,8 +847,5 @@ export class TradeRoomCeremony {
       txLockDigestHex: proposal.txLockDigestHex,
       depositAddress: this.depositAddress
     };
-    } finally {
-      this._activeCoalition = null;
-    }
   }
 }

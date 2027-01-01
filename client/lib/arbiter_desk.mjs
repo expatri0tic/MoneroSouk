@@ -11,7 +11,8 @@ import {
   canonicalAnyTradeContract,
   anyTradeContractDigestHex,
   verifyAnyTradeContract,
-  computeDualDepositEscrow
+  computeDualDepositEscrow,
+  paymentWindowSec
 } from "./protocol.mjs";
 import { verifyProtocolPaymentPayload } from "./receipt.mjs";
 import { NostrRelayClient, signNostrEvent, verifyNostrEvent } from "./nostr_transport.mjs";
@@ -514,7 +515,7 @@ export async function buildContractProposal({ activeTrade, nostrPubHex, signer, 
     amountAtomic: String(activeTrade.principalPiconero || "0"),
     feeBps: PROTOCOL_FEE_BPS_NUM,
     protocolFeeAddress: PROTOCOL_FEE_ADDRESS,
-    paymentWindowSec: Math.max(60, Number(activeTrade.winMins || 90) * 60),
+    paymentWindowSec: paymentWindowSec(activeTrade),
     currency: String(activeTrade.code || "USD").toUpperCase(),
     railName: String(activeTrade.rail?.name || activeTrade.rail || ""),
     ...(activeTrade.baseFiat != null ? { baseFiat: Number(activeTrade.baseFiat) } : {}),
@@ -708,7 +709,7 @@ export async function completeAndRunLiveDkg({
       feeBps: PROTOCOL_FEE_BPS_NUM,
       protocolFeeAddress: PROTOCOL_FEE_ADDRESS,
       arbiterFeeAddress: wantArbFee,
-      paymentWindowSec: Math.max(60, Number(activeTrade.winMins ? Number(activeTrade.winMins) * 60 : (pCore.paymentWindowSec || 5400)))
+      paymentWindowSec: paymentWindowSec({ ...activeTrade, isTier0: activeTrade.isTier0 ?? pCore.isTier0 }, pCore.paymentWindowSec)
     };
     if (activeTrade.depositBps != null || activeTrade.isTier0 != null || "depositBps" in packet || "isTier0" in packet) {
       if (activeTrade.depositBps != null && packet.depositBps != null && Number(packet.depositBps) !== Number(activeTrade.depositBps)) {
@@ -775,7 +776,7 @@ export async function completeAndRunLiveDkg({
   if (activeTrade.isTier0 != null && Boolean(contract.isTier0) !== Boolean(activeTrade.isTier0)) {
     throw new Error("CONTRACT_TIER0_MISMATCH");
   }
-  if (activeTrade.winMins != null && Number(contract.paymentWindowSec) !== Math.max(60, Number(activeTrade.winMins) * 60)) {
+  if ((activeTrade.winMins != null || activeTrade.isTier0) && Number(contract.paymentWindowSec) !== paymentWindowSec(activeTrade)) {
     throw new Error("CONTRACT_PAYMENT_WINDOW_MISMATCH");
   }
   signatures = { ...packet.signatures };
@@ -795,6 +796,7 @@ export async function completeAndRunLiveDkg({
   activeTrade.contractSignatures = signatures;
   activeTrade.contractDigestHex = verified.digestHex;
   activeTrade.outboundPacket = { format: CONTRACT_SIGNED_FORMAT, contract: verified.contract, signatures };
+  if (journal) await journal.saveCheckpoint(activeTrade.tradeId, activeTrade.state, activeTrade);
   if (typeof onContractAccepted === "function") { try { onContractAccepted(activeTrade); } catch (_) {} }
 
   if (!transport && !relays.length) throw new Error("NO_RELAYS_CONFIGURED");

@@ -3,6 +3,56 @@ import { bytesToHex, sha256, utf8Bytes } from "./ed25519.mjs";
 import { conversationKeyFromSigner, encrypt as nip44Encrypt, decrypt as nip44Decrypt } from "./nip44.mjs";
 import { NostrRelayClient, signNostrEvent, verifyNostrEvent } from "./nostr_transport.mjs";
 import { MAX_RECEIPT_IMAGE_BYTES, stripJpegMetadataBytes, hasExifOrGpsMarkers } from "./watermark.mjs";
+import { markFiatReceivedStartHold } from "./protocol.mjs";
+
+export const FUNDS_RECEIVED_FORMAT = "monerosouk-funds-received-v1";
+
+function receiptBody(rec) {
+  return {
+    format: FUNDS_RECEIVED_FORMAT, tradeId: rec.tradeId, contractDigestHex: rec.contractDigestHex,
+    receivedAt: rec.fiatReceivedAtUnix, nameMatchConfirmed: rec.nameMatchConfirmed
+  };
+}
+
+async function receiptDigest(body) {
+  return bytesToHex(await sha256(utf8Bytes(JSON.stringify(body))));
+}
+
+export async function signFundsReceived(rec, signDigest) {
+  if (rec.ceremony?.roleIndex !== 2 || !rec.fiatReceivedAtUnix || !rec.contractDigestHex) throw new Error("INVALID_SELLER_RECEIPT");
+  const body = receiptBody(rec);
+  return { ...body, sigHex: await signDigest(await receiptDigest(body)) };
+}
+
+async function applyFundsReceived(rec, msg, signer) {
+  const now = Math.floor(Date.now() / 1000);
+  const clockSkewSec = 15 * 60;
+  const seller = rec.contract?.sellerNostrPub;
+  if (rec.ceremony?.roleIndex !== 1 || rec.contract?.tradeId !== rec.tradeId ||
+      rec.tradeId !== msg.tradeId || rec.contractDigestHex !== msg.contractDigestHex ||
+      !/^[0-9a-f]{64}$/i.test(rec.contractDigestHex) || !/^[0-9a-f]{64}$/i.test(seller) ||
+      seller !== rec.counterpartyPubHex || rec.localRoomPubHex !== rec.contract.buyerRoomPubHex ||
+      !Number.isSafeInteger(msg.receivedAt) || !(msg.receivedAt >= Number(rec.createdAtUnix || 0) - clockSkewSec) ||
+      msg.receivedAt > now + clockSkewSec || typeof msg.nameMatchConfirmed !== "boolean" ||
+      !/^[0-9a-f]{128}$/i.test(msg.sigHex)) return false;
+  const body = receiptBody({ ...rec, fiatReceivedAtUnix: msg.receivedAt, nameMatchConfirmed: msg.nameMatchConfirmed });
+  const verified = await signer("BIP340_VERIFY", {
+    pubHex: seller, msgHex: await receiptDigest(body), sigHex: msg.sigHex
+  });
+  // Recheck after verification so simultaneous copies cannot restart the hold.
+  if (!verified.valid || rec.disputed || rec.fiatReceivedAtUnix != null ||
+      !["FIAT_MARKED_SENT", "DEPOSIT_LOCKED_10_CONFS"].includes(rec.state)) return false;
+  markFiatReceivedStartHold(rec, msg.receivedAt, "SELLER", {
+    nameMatchConfirmed: msg.nameMatchConfirmed, verifiedPeerReceipt: true
+  });
+  if (rec.state === "FIAT_RECEIVED_HOLD_ACTIVE") {
+    const localStart = Number(rec.fiatMarkedSentAtUnix ?? rec.confirmedAtUnix ?? now);
+    rec.holdReleaseUnix += Math.max(localStart, Math.min(now, msg.receivedAt)) - msg.receivedAt;
+  } else {
+    rec.holdReleaseUnix = Math.min(now, rec.holdReleaseUnix);
+  }
+  return true;
+}
 
 export const CHAT_MSG_FORMAT = "monerosouk-chat-msg-v1";
 export const MAX_CHAT_TEXT_CHARS = 2000;
@@ -548,7 +598,7 @@ export class MultiRoomTradeWatcher {
     return this.client;
   }
 
-  async sync({ relays = [], identityPubHex = "", trades = new Map() } = {}) {
+  async sync({ relays = [], identityPubHex = "", trades = new Map(), refreshTradeId = null } = {}) {
     const client = this.ensureTransport(relays);
     if (!client) return;
 
@@ -585,7 +635,7 @@ export class MultiRoomTradeWatcher {
       const roomPub = rec.localRoomPubHex.toLowerCase();
       activeTradeIds.add(rec.tradeId);
       const existing = this.roomSubs.get(rec.tradeId);
-      if (existing && existing.roomPub === roomPub) {
+      if (existing && existing.roomPub === roomPub && rec.tradeId !== refreshTradeId) {
         existing.rec = rec;
         continue;
       }
@@ -692,7 +742,9 @@ export class MultiRoomTradeWatcher {
           .filter((x) => /^[0-9a-f]{64}$/.test(x) && x !== String(rec.localRoomPubHex || "").toLowerCase())
       );
       let packetAuthed = knownSenders.has(senderPub);
-      if (!packetAuthed && parsed.format === "monerosouk-contract-signed-v1" && !rec.awaitingMakerAccept && parsed.contract && parsed.signatures) {
+      if (parsed.format === FUNDS_RECEIVED_FORMAT) {
+        packetAuthed = await applyFundsReceived(rec, parsed, this.signer);
+      } else if (!packetAuthed && parsed.format === "monerosouk-contract-signed-v1" && !rec.awaitingMakerAccept && parsed.contract && parsed.signatures) {
         const { canonicalAnyTradeContract, anyTradeContractDigestHex } = await import("./protocol.mjs");
         const canon = canonicalAnyTradeContract(parsed.contract);
         const localRole = Number(rec.ceremony?.roleIndex || rec.roleIndex || 0);
