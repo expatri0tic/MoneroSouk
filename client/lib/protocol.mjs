@@ -451,6 +451,44 @@ export function activatePaymentWindow(tradeRecord, nowUnixSec, windowMinutes = 9
   tradeRecord.cancelLocked = false;
   return tradeRecord;
 }
+// Deposit step: the seller may fund before the buyer's security deposit leg exists.
+// Decide which shape to verify. The seller's own leg is verified alone first and
+// recorded so the trade reads as funded (abandon hidden, 30-day sweep keeps it);
+// the payment window still opens only once the full escrow is verified.
+export function resolveDepositVerificationPlan({ needBuyerLeg, sellerTxid, buyerTxid, recordedSellerTxid, recordedBuyerTxid }) {
+  const seller = String(sellerTxid || "").trim().toLowerCase();
+  const buyer = String(buyerTxid || "").trim().toLowerCase();
+  const recordedSeller = String(recordedSellerTxid || "").trim().toLowerCase();
+  if (needBuyerLeg && buyer) {
+    const resolved = seller || recordedSeller;
+    if (!/^[0-9a-f]{64}$/.test(resolved)) throw new Error("Paste a valid 64-character Monero transaction ID.");
+    if (!/^[0-9a-f]{64}$/.test(buyer)) throw new Error("Paste a valid 64-character buyer deposit transaction ID.");
+    if (buyer === resolved) throw new Error("Buyer and seller deposit transaction IDs must be distinct.");
+    return { mode: "BOTH_LEGS", sellerTxid: resolved, buyerTxid: buyer };
+  }
+  if (!seller && recordedSeller && !recordedBuyerTxid) {
+    return { mode: "WAIT_BUYER_LEG", sellerTxid: recordedSeller, buyerTxid: "" };
+  }
+  if (!/^[0-9a-f]{64}$/.test(seller)) throw new Error("Paste a valid 64-character Monero transaction ID.");
+  return { mode: needBuyerLeg ? "SELLER_LEG_FIRST" : "SINGLE_TX", sellerTxid: seller, buyerTxid: "" };
+}
+export function recordSellerDepositLeg(tradeRecord, leg, nowUnixSec) {
+  if (tradeRecord.state !== "AWAITING_ONCHAIN_DEPOSIT") {
+    throw new Error(`INVALID_TRANSITION: Cannot record a deposit leg from [${tradeRecord.state}].`);
+  }
+  if (tradeRecord.buyerDepositTxid) throw new Error("BUYER_LEG_ALREADY_RECORDED");
+  const required = BigInt(tradeRecord.escrowSummary?.sellerFundingAtomic ?? 0n);
+  if (required <= 0n) throw new Error("SELLER_FUNDING_UNKNOWN");
+  const amount = BigInt(leg?.amountAtomic ?? 0n);
+  if (amount < required) throw new Error(`SELLER_LEG_TOO_SMALL:${amount.toString()}<${required.toString()}`);
+  if (typeof leg?.inputsHex !== "string" || !/^[0-9a-f]+$/i.test(leg.inputsHex)) throw new Error("DEPOSIT_INPUTS_INVALID");
+  tradeRecord.depositTxid = String(leg.txid).toLowerCase();
+  tradeRecord.depositInputsHex = leg.inputsHex;
+  tradeRecord.depositAmountAtomic = amount.toString();
+  tradeRecord.depositConfirmations = Number(leg.confirmations);
+  tradeRecord.sellerLegRecordedAtUnix = Number(nowUnixSec);
+  return tradeRecord;
+}
 export function markPaymentSentAndLockCancel(tradeRecord, nowUnixSec, trackingOrReceiptRef = null, actorRole = null) {
   if (tradeRecord.state !== "DEPOSIT_LOCKED_10_CONFS") {
     throw new Error(`INVALID_TRANSITION: Cannot mark paid from [${tradeRecord.state}].`);

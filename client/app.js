@@ -29,7 +29,9 @@ import {
   evaluateHoldAndDisputeGate,
   cancelExpiredUnpaidTrade,
   sortCurrenciesByOfferCount,
-  sortRailsByOfferCount
+  sortRailsByOfferCount,
+  resolveDepositVerificationPlan,
+  recordSellerDepositLeg
 } from "./lib/protocol.mjs";
 import {
   APP_CLIENT_VERSION,
@@ -442,6 +444,7 @@ if (typeof window !== "undefined" && window.self !== window.top) {
 }
 const $ = (id) => document.getElementById(id);
 const tr = (key, fallback = "") => strings[key] || fallback || key;
+const SELLER_LEG_RECORDED_TEXT = "Your Monero deposit is verified and recorded on this trade. Waiting for the buyer's security deposit leg. The payment window starts once both legs are verified.";
 
 function bdiNode(text) {
   const el = document.createElement("bdi");
@@ -2701,7 +2704,12 @@ function updateLiveRoomTimers(rec = activeTrade) {
   if (g2 && dkgDone && rec.state === "AWAITING_ONCHAIN_DEPOSIT") {
     const dExp = Number(rec.depositDeadlineUnix || (Number(rec.dkgCompletedAtUnix || rec.createdAtUnix || nowSec) + Number(rec.takerCommitWindowMins || 60) * 60));
     const rem = Math.max(0, dExp - nowSec);
-    if (rem > 0) {
+    const sellerLegAlone = Boolean(rec.depositTxid) && !rec.buyerDepositTxid && !rec.isTier0
+      && BigInt(rec.escrowSummary?.buyerFundingAtomic || 0) > 0n;
+    if (sellerLegAlone) {
+      g2.textContent = SELLER_LEG_RECORDED_TEXT;
+      $("btn-abandon-unfunded")?.classList.add("hidden");
+    } else if (rem > 0) {
       g2.textContent = `Deposit window: ${formatCountdown(rem)} remaining to lock Monero into the 2-of-3 escrow address and verify 10 confirmations.`;
       $("btn-abandon-unfunded")?.classList.add("hidden");
     } else {
@@ -2844,6 +2852,10 @@ function renderRoom(rec) {
     summaryRow("Your Monero to Lock", `${fmtXmr12(BigInt(myLockAtomic))} XMR`)
   );
   $("wrap-buyer-txid").classList.toggle("hidden", Boolean(rec.isTier0 || BigInt(es.buyerFundingAtomic) === 0n));
+  const sellerTxidInput = $("inp-deposit-txid");
+  if (sellerTxidInput && !String(sellerTxidInput.value || "").trim() && rec.depositTxid && !rec.buyerDepositTxid) {
+    sellerTxidInput.value = rec.depositTxid;
+  }
 
   // Step 3: Payment, Protocol-Delivered Bucket, Two Separate Timers & Name Match
   if (stepNum === 3) {
@@ -3208,36 +3220,51 @@ $("btn-apply-packet").onclick = async () => {
 $("btn-conf").onclick = async () => {
   try {
     if (!activeTrade?.ceremony?.depositReady) throw new Error("Escrow address not derived yet.");
-    const sellerTxid = ($("inp-deposit-txid").value || "").trim().toLowerCase();
-    if (!/^[0-9a-f]{64}$/.test(sellerTxid)) throw new Error("Paste a valid 64-character Monero transaction ID.");
-    const needBuyerLeg = !activeTrade.isTier0 && BigInt(activeTrade.escrowSummary.buyerFundingAtomic) > 0n;
-    const buyerTxid = needBuyerLeg ? ($("inp-buyer-deposit-txid").value || "").trim().toLowerCase() : "";
-    if (needBuyerLeg && buyerTxid && !/^[0-9a-f]{64}$/.test(buyerTxid)) {
-      throw new Error("Paste a valid 64-character buyer deposit transaction ID.");
-    }
-    if (needBuyerLeg && buyerTxid && buyerTxid === sellerTxid) {
-      throw new Error("Buyer and seller deposit transaction IDs must be distinct.");
+    const es = activeTrade.escrowSummary;
+    const needBuyerLeg = !activeTrade.isTier0 && BigInt(es.buyerFundingAtomic) > 0n;
+    const plan = resolveDepositVerificationPlan({
+      needBuyerLeg,
+      sellerTxid: $("inp-deposit-txid").value,
+      buyerTxid: $("inp-buyer-deposit-txid").value,
+      recordedSellerTxid: activeTrade.depositTxid,
+      recordedBuyerTxid: activeTrade.buyerDepositTxid
+    });
+    if (plan.mode === "WAIT_BUYER_LEG") {
+      activeTrade.banner = SELLER_LEG_RECORDED_TEXT;
+      renderRoom(activeTrade);
+      return;
     }
 
     const lookupNodes = parseNodeList($("adv-node-a").value);
-    if (needBuyerLeg && buyerTxid) {
-      const sellerLive = await prepareLiveDepositInput({
-        txid: sellerTxid,
-        viewScalarHex: activeTrade.ceremony.viewScalarHex,
-        spendPubHex: activeTrade.ceremony.groupPubHex,
-        groupPubHex: activeTrade.ceremony.groupPubHex,
-        lookupNodes,
-        requiredAtomic: BigInt(activeTrade.escrowSummary.sellerFundingAtomic),
-        minConfirmations: 10,
-        signer: ceremonySigner
-      });
+    const sellerLegOnly = plan.mode === "SELLER_LEG_FIRST";
+    const sellerLive = await prepareLiveDepositInput({
+      txid: plan.sellerTxid,
+      viewScalarHex: activeTrade.ceremony.viewScalarHex,
+      spendPubHex: activeTrade.ceremony.groupPubHex,
+      groupPubHex: activeTrade.ceremony.groupPubHex,
+      lookupNodes,
+      requiredAtomic: BigInt(plan.mode === "SINGLE_TX" ? es.totalEscrowAtomic : es.sellerFundingAtomic),
+      minConfirmations: 10,
+      signer: ceremonySigner
+    });
+    if (sellerLegOnly && BigInt(sellerLive.amountAtomic) < BigInt(es.totalEscrowAtomic)) {
+      // The buyer's leg is not on chain yet. Record the seller's own leg so the trade
+      // reads as funded (abandon hidden, 30-day sweep keeps it); the state stays
+      // AWAITING_ONCHAIN_DEPOSIT and the payment window stays closed.
+      recordSellerDepositLeg(activeTrade, sellerLive, Math.floor(Date.now() / 1000));
+      activeTrade.banner = SELLER_LEG_RECORDED_TEXT;
+      await journal.saveCheckpoint(activeTrade.tradeId, activeTrade.state, activeTrade);
+      renderRoom(activeTrade);
+      return;
+    }
+    if (plan.mode === "BOTH_LEGS") {
       const buyerLive = await prepareLiveDepositInput({
-        txid: buyerTxid,
+        txid: plan.buyerTxid,
         viewScalarHex: activeTrade.ceremony.viewScalarHex,
         spendPubHex: activeTrade.ceremony.groupPubHex,
         groupPubHex: activeTrade.ceremony.groupPubHex,
         lookupNodes,
-        requiredAtomic: BigInt(activeTrade.escrowSummary.buyerFundingAtomic),
+        requiredAtomic: BigInt(es.buyerFundingAtomic),
         minConfirmations: 10,
         signer: ceremonySigner
       });
@@ -3248,16 +3275,6 @@ $("btn-conf").onclick = async () => {
       activeTrade.depositAmountAtomic = combined.totalAtomic.toString();
       activeTrade.depositConfirmations = Math.min(sellerLive.confirmations, buyerLive.confirmations);
     } else {
-      const sellerLive = await prepareLiveDepositInput({
-        txid: sellerTxid,
-        viewScalarHex: activeTrade.ceremony.viewScalarHex,
-        spendPubHex: activeTrade.ceremony.groupPubHex,
-        groupPubHex: activeTrade.ceremony.groupPubHex,
-        lookupNodes,
-        requiredAtomic: BigInt(activeTrade.escrowSummary.totalEscrowAtomic),
-        minConfirmations: 10,
-        signer: ceremonySigner
-      });
       activeTrade.depositTxid = sellerLive.txid;
       activeTrade.depositInputsHex = sellerLive.inputsHex;
       activeTrade.depositAmountAtomic = sellerLive.amountAtomic;
