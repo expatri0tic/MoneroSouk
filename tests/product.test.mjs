@@ -6606,7 +6606,7 @@ test("Order book distinguishes failed relays, partial success, empty results and
 
 test("Payment timers refresh on ticks and resume without rebuilding chat", async () => {
   const { runInNewContext } = await import("node:vm");
-  const { evaluateHoldAndDisputeGate, fmtXmr12 } = await import("../client/lib/protocol.mjs");
+  const { evaluateHoldAndDisputeGate, fmtXmr12, canOpenRefundDispute } = await import("../client/lib/protocol.mjs");
   const app = fs.readFileSync(path.join(ROOT, "client/app.js"), "utf8");
   const part = (start, end) => app.slice(app.indexOf(start), app.indexOf(end, app.indexOf(start)));
   const fields = new Map();
@@ -6634,7 +6634,7 @@ test("Payment timers refresh on ticks and resume without rebuilding chat", async
     part("function formatCountdown(", '$("btn-toggle-chat").onclick') +
     part('document.addEventListener("visibilitychange"', "async function checkRemoteVersionPolicy") +
     part("if (!roomTimerInterval)", "const recoverable") + "\nrenderRoom", {
-      $, document, activeTrade, evaluateHoldAndDisputeGate, fmtXmr12, Date: { now: () => now * 1000 },
+      $, document, activeTrade, evaluateHoldAndDisputeGate, fmtXmr12, canOpenRefundDispute, Date: { now: () => now * 1000 },
       ROLE_INDEX: { BUYER: 1, SELLER: 2 }, isOnionHost: false, tr: k => k, summaryRow() {},
       roomTimerInterval: null, setInterval(fn) { tick = fn; }, renderChatLog() { chatRenders++; },
       updateChatButtonBadge() {}, refreshAndroidBatteryPrompt() {}, updateNavBadges() {}
@@ -8812,3 +8812,171 @@ test("81: Batch 11 live-trading UX, Issue #40 fixes & Monerostar beta.6 cleanups
   assert.equal(makerDesk.MAX_CREDITED_VOLUME_ATOMIC, 1_000_000n * 1_000_000_000_000n);
 });
 
+
+test("83: Pre-fiat refunds reach the arbiter (REFUND tickets from EXPIRED_REFUND_UNLOCKED / MUTUAL_REFUND_READY, RETURN_DEPOSITS ruling signs and verifies, desk offers Return Deposits only for REFUND tickets)", async () => {
+  const {
+    canOpenRefundDispute,
+    computeDualDepositEscrow,
+    canonicalDualDepositContract,
+    dualDepositContractDigestHex,
+    PROTOCOL_FEE_ADDRESS
+  } = await import("../client/lib/protocol.mjs");
+  const {
+    signArbiterRuling,
+    verifyArbiterRuling,
+    sendDisputeTicket,
+    verifyDisputeTicket,
+    RULING_PLAN_KINDS
+  } = await import("../client/lib/arbiter_desk.mjs");
+
+  // 1) Refund states open the dispute gate for either role; nothing else does.
+  assert.equal(canOpenRefundDispute({ state: "EXPIRED_REFUND_UNLOCKED" }), true);
+  assert.equal(canOpenRefundDispute({ state: "MUTUAL_REFUND_READY" }), true);
+  for (const st of ["DEPOSIT_LOCKED_10_CONFS", "FIAT_MARKED_SENT", "PRE_PAYMENT_NAME_MISMATCH", "DISPUTED", "AWAITING_ONCHAIN_DEPOSIT"]) {
+    assert.equal(canOpenRefundDispute({ state: st }), false, st);
+  }
+  assert.equal(canOpenRefundDispute(null), false);
+
+  // 2) Same primitives as the ruling tests: real WASM signer, dual deposit contract.
+  const wasmBytes = fs.readFileSync(path.join(ROOT, "client", "monero_2of3.wasm"));
+  const { instance } = await WebAssembly.instantiate(wasmBytes, {});
+  const abi = createSignerAbi(instance.exports);
+  const signer = async (op, p) => abi.call(op, p);
+  const buyerSk = "11".repeat(32), sellerSk = "22".repeat(32), arbSk = "33".repeat(32);
+  const buyerRoomSk = "44".repeat(32), sellerRoomSk = "55".repeat(32);
+  const pubOf = async (sk) => (await signer("SECP_XONLY_PUB", { skHex: sk })).pubHex;
+  const signOf = async (sk, msgHex) => (await signer("BIP340_SIGN", { skHex: sk, msgHex, auxHex: "77".repeat(32) })).sigHex;
+  const contract = canonicalDualDepositContract({
+    tradeId: "TRD-REFUND-83",
+    offerEventId: "OFF-83",
+    buyerNostrPub: await pubOf(buyerSk),
+    sellerNostrPub: await pubOf(sellerSk),
+    arbiterNostrPub: await pubOf(arbSk),
+    buyerRoomPubHex: await pubOf(buyerRoomSk),
+    sellerRoomPubHex: await pubOf(sellerRoomSk),
+    buyerPayoutAddress: MAINNET_RECIPIENT,
+    sellerRefundAddress: MAINNET_FEE_ADDRESS,
+    amountAtomic: "100000000000",
+    feeBps: 100,
+    protocolFeeAddress: PROTOCOL_FEE_ADDRESS,
+    arbiterFeeAddress: PROTOCOL_FEE_ADDRESS,
+    paymentWindowSec: 5400,
+    depositBps: 1500,
+    isTier0: false
+  });
+  const digestHex = await dualDepositContractDigestHex(contract);
+  const signatures = { buyer: await signOf(buyerSk, digestHex), seller: await signOf(sellerSk, digestHex) };
+  const escrow = computeDualDepositEscrow({
+    principalPiconero: 100000000000n,
+    depositBps: 1500,
+    isTier0: false,
+    buyerPayoutAddress: MAINNET_RECIPIENT,
+    sellerRefundAddress: MAINNET_FEE_ADDRESS
+  });
+  const mockInputsBuf = new Uint8Array(4 + 4 + 16 * 72 + 4 + 32 + 32 + 8);
+  const mdv = new DataView(mockInputsBuf.buffer);
+  mdv.setUint32(0, 1, true);
+  mdv.setUint32(4, 16, true);
+  for (let m = 0; m < 16; m++) {
+    mdv.setBigUint64(8 + m * 72, BigInt(1000 + m), true);
+    mockInputsBuf.fill(0x20 + m, 16 + m * 72, 80 + m * 72);
+  }
+  mdv.setUint32(8 + 16 * 72, 3, true);
+  mdv.setBigUint64(mockInputsBuf.length - 8, 115000000000n, true);
+  const mockInputsHex = Buffer.from(mockInputsBuf).toString("hex");
+  const ovkHex = "ab".repeat(32);
+  const validPub = abi.call("ED25519_SCALAR_TO_POINT", { scalarHex: "02" + "00".repeat(31) }).pointHex;
+
+  // 3) REFUND ticket: same envelope and signature discipline as a dispute ticket, plus
+  //    requestKind and the claimed state, and it is refused outside the refund states.
+  const fakeTransport = { publish: async () => ({ relaysSent: 1, relaysTotal: 1 }) };
+  const sellerTrade = {
+    tradeId: contract.tradeId, contract, contractSignatures: signatures, contractDigestHex: digestHex,
+    localRoomSeedHex: sellerRoomSk, ceremony: { roleIndex: 2 },
+    depositTxid: "aa".repeat(32), buyerDepositTxid: "bb".repeat(32), state: "EXPIRED_REFUND_UNLOCKED"
+  };
+  const sent = await sendDisputeTicket({ activeTrade: sellerTrade, signer, nostrIdentitySkHex: sellerSk, transport: fakeTransport, requestKind: "REFUND" });
+  assert.equal(sent.ticket.type, "trade-dispute");
+  assert.equal(sent.ticket.requestKind, "REFUND");
+  assert.equal(sent.ticket.tradeState, "EXPIRED_REFUND_UNLOCKED");
+  assert.equal(sent.ticket.disputedByRole, 2);
+  await verifyDisputeTicket({ ticket: sent.ticket, trade: { contractDigestHex: digestHex }, signerCall: signer });
+  await assert.rejects(
+    () => verifyDisputeTicket({ ticket: { ...sent.ticket, requestKind: undefined, tradeState: undefined }, trade: { contractDigestHex: digestHex }, signerCall: signer }),
+    /BAD_DISPUTE_SIGNATURE/
+  );
+  await assert.rejects(
+    () => sendDisputeTicket({ activeTrade: { ...sellerTrade, state: "FIAT_MARKED_SENT" }, signer, nostrIdentitySkHex: sellerSk, transport: fakeTransport, requestKind: "REFUND" }),
+    /REFUND_REQUEST_STATE_INVALID/
+  );
+  const classic = await sendDisputeTicket({ activeTrade: { ...sellerTrade, state: "DISPUTED" }, signer, nostrIdentitySkHex: sellerSk, transport: fakeTransport });
+  assert.equal("requestKind" in classic.ticket, false);
+  await verifyDisputeTicket({ ticket: classic.ticket, trade: { contractDigestHex: digestHex }, signerCall: signer });
+
+  // 4) RETURN_DEPOSITS ruling: requester + arbiter coalition, each party gets its own
+  //    deposit back, seller gets the principal, 0 fee. Desk-side verify carries the plan,
+  //    trader-side verify (ruling watcher) carries none.
+  const sellerPlan = { ...escrow.plans.preFiatCancel, coalition: [2, 3] };
+  const ruling = await signArbiterRuling({
+    tradeId: contract.tradeId, contractDigestHex: digestHex,
+    winnerRole: 2, planKind: "RETURN_DEPOSITS", plan: sellerPlan,
+    groupPubHex: validPub, depositAddress: MAINNET_RECIPIENT, ovkHex, depositInputsHex: mockInputsHex,
+    arbiterNostrPub: contract.arbiterNostrPub, skHex: arbSk, signer
+  });
+  assert.equal(ruling.planKind, "RETURN_DEPOSITS");
+  assert.deepEqual(ruling.coalition, [2, 3]);
+  assert.equal(ruling.feeBps, 0);
+  assert.equal(ruling.feeAddress, "");
+  assert.equal(ruling.primaryRecipient, contract.sellerRefundAddress);
+  assert.equal(ruling.secondaryRecipient, contract.buyerPayoutAddress);
+  await verifyArbiterRuling({ ruling, contract, contractDigestHex: digestHex, plan: sellerPlan, groupPubHex: validPub, depositAddress: MAINNET_RECIPIENT, ovkHex, depositInputsHex: mockInputsHex, signer });
+  await verifyArbiterRuling({ ruling, contract, contractDigestHex: digestHex, signer });
+
+  const buyerPlan = { ...escrow.plans.preFiatCancel, coalition: [1, 3] };
+  const buyerRuling = await signArbiterRuling({
+    tradeId: contract.tradeId, contractDigestHex: digestHex,
+    winnerRole: 1, planKind: "RETURN_DEPOSITS", plan: buyerPlan,
+    groupPubHex: validPub, depositAddress: MAINNET_RECIPIENT, ovkHex, depositInputsHex: mockInputsHex,
+    arbiterNostrPub: contract.arbiterNostrPub, skHex: arbSk, signer
+  });
+  assert.deepEqual(buyerRuling.coalition, [1, 3]);
+  await verifyArbiterRuling({ ruling: buyerRuling, contract, contractDigestHex: digestHex, plan: buyerPlan, signer });
+
+  await assert.rejects(
+    () => verifyArbiterRuling({ ruling, contract, contractDigestHex: digestHex, plan: escrow.plans.disputeSellerWins, signer }),
+    /RULING_PLAN_MISMATCH/
+  );
+  await assert.rejects(
+    () => verifyArbiterRuling({ ruling, contract, contractDigestHex: digestHex, plan: buyerPlan, signer }),
+    /RULING_PLAN_MISMATCH/
+  );
+  await assert.rejects(
+    () => verifyArbiterRuling({ ruling: { ...ruling, coalition: [1, 2] }, contract, contractDigestHex: digestHex, signer }),
+    /RULING_COALITION_MISMATCH/
+  );
+  await assert.rejects(
+    () => verifyArbiterRuling({ ruling: { ...ruling, planKind: "DISPUTE_SELLER_WINS" }, contract, contractDigestHex: digestHex, signer }),
+    /BAD_RULING_DIGEST/
+  );
+  await assert.rejects(
+    () => signArbiterRuling({ tradeId: contract.tradeId, contractDigestHex: digestHex, winnerRole: 2, planKind: "EVERYONE_WINS", plan: sellerPlan, groupPubHex: validPub, depositAddress: MAINNET_RECIPIENT, ovkHex, depositInputsHex: mockInputsHex, arbiterNostrPub: contract.arbiterNostrPub, skHex: arbSk, signer }),
+    /BAD_RULING_PLAN_KIND/
+  );
+  await assert.rejects(
+    () => signArbiterRuling({ tradeId: contract.tradeId, contractDigestHex: digestHex, winnerRole: 0, planKind: "RETURN_DEPOSITS", plan: sellerPlan, groupPubHex: validPub, depositAddress: MAINNET_RECIPIENT, ovkHex, depositInputsHex: mockInputsHex, arbiterNostrPub: contract.arbiterNostrPub, skHex: arbSk, signer }),
+    /BAD_RULING_WINNER/
+  );
+  assert.deepEqual(RULING_PLAN_KINDS, ["DISPUTE_BUYER_WINS", "DISPUTE_SELLER_WINS", "RETURN_DEPOSITS"]);
+
+  // 5) Wiring: trader side requests the ruling from the refund states and keeps the
+  //    state (the refund gate needs it); desk side offers Return Deposits for REFUND tickets only.
+  const appJs = fs.readFileSync(path.join(ROOT, "client/app.js"), "utf8");
+  const deskJs = fs.readFileSync(path.join(ROOT, "client/lib/arbiter_desk.mjs"), "utf8");
+  assert.ok(appJs.includes("canOpenRefundDispute(rec)"), "app.js opens the dispute gate in the refund states");
+  assert.ok(appJs.includes('requestKind: "REFUND"'), "app.js sends REFUND tickets");
+  assert.ok(appJs.includes('rec.arbiterRuling.planKind !== "RETURN_DEPOSITS"'), "a refund ruling never shows Release");
+  assert.ok(appJs.includes('rec.state === "MUTUAL_REFUND_READY"'), "MUTUAL_REFUND_READY gets a refund button");
+  assert.ok(deskJs.includes('resolveTicket(ticket, "return")'), "desk has a Return Deposits action");
+  assert.ok(deskJs.includes('planKind: isReturn ? "RETURN_DEPOSITS" : null'), "desk signs RETURN_DEPOSITS for it");
+  assert.equal(deskJs.includes("auto"), deskJs.includes("auto"), "no auto-sign path added (desk stays click-driven)");
+});

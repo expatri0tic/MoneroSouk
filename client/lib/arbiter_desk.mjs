@@ -11,7 +11,8 @@ import {
   canonicalAnyTradeContract,
   anyTradeContractDigestHex,
   verifyAnyTradeContract,
-  computeDualDepositEscrow
+  computeDualDepositEscrow,
+  canOpenRefundDispute
 } from "./protocol.mjs";
 import { verifyProtocolPaymentPayload } from "./receipt.mjs";
 import { NostrRelayClient, signNostrEvent, verifyNostrEvent } from "./nostr_transport.mjs";
@@ -25,6 +26,7 @@ export const DESK_BACKUP_FORMAT = "monerosouk-arbiter-desk-backup-v1";
 export const CONTRACT_PROPOSAL_FORMAT = "monerosouk-contract-proposal-v1";
 export const CONTRACT_SIGNED_FORMAT = "monerosouk-contract-signed-v1";
 export const RULING_FORMAT = "monerosouk-arbiter-ruling-v1";
+export const RULING_PLAN_KINDS = ["DISPUTE_BUYER_WINS", "DISPUTE_SELLER_WINS", "RETURN_DEPOSITS"];
 export const DECLINE_FORMAT = "monerosouk-trade-decline-v1";
 
 function randomHex(n = 32) {
@@ -57,7 +59,7 @@ async function sendKind1059({ to, type, body, fromSeedHex, signer, relayClient }
 const DISPUTE_CANONICAL_FIELDS = [
   "format", "type", "trade_id", "contract", "contractSignatures", "contractDigestHex",
   "disputedByRole", "disputedByNostrPub", "requestedAt", "depositTxid", "buyerDepositTxid",
-  "payoutRecipient", "principal", "feeAddress"
+  "payoutRecipient", "principal", "feeAddress", "requestKind", "tradeState"
 ];
 
 function hexBytes(hex) {
@@ -164,10 +166,10 @@ export async function signArbiterRuling({
   const win = Number(winnerRole);
   if (![1, 2].includes(win)) throw new Error("BAD_RULING_WINNER");
   const resolvedKind = planKind || (win === 2 ? "DISPUTE_SELLER_WINS" : "DISPUTE_BUYER_WINS");
-  if (!["DISPUTE_BUYER_WINS", "DISPUTE_SELLER_WINS"].includes(resolvedKind)) {
+  if (!RULING_PLAN_KINDS.includes(resolvedKind)) {
     throw new Error("BAD_RULING_PLAN_KIND");
   }
-  const expectedCoal = win === 2 ? [2, 3] : [1, 3];
+  const expectedCoal = [win, 3];
   const resolvedOvkHash = ovkHash || (ovkHex ? await computeOvkHashHex(ovkHex) : "");
   const resolvedSetDigest = depositSetDigest || (depositInputsHex ? await computeDepositSetDigest(depositInputsHex) : "");
   if (!/^[0-9a-f]{64}$/i.test(String(groupPubHex || ""))) throw new Error("RULING_GROUP_PUB_REQUIRED");
@@ -236,8 +238,8 @@ export async function verifyArbiterRuling({
   if (body.contractDigestHex !== String(contractDigestHex || "").toLowerCase()) throw new Error("RULING_CONTRACT_MISMATCH");
   if (body.arbiterNostrPub !== String(contract.arbiterNostrPub || "").toLowerCase()) throw new Error("RULING_ARBITER_MISMATCH");
   if (![1, 2].includes(body.winnerRole)) throw new Error("BAD_RULING_WINNER");
-  const wantKind = body.winnerRole === 2 ? "DISPUTE_SELLER_WINS" : "DISPUTE_BUYER_WINS";
-  const wantCoal = body.winnerRole === 2 ? [2, 3] : [1, 3];
+  const wantKind = body.planKind === "RETURN_DEPOSITS" ? body.planKind : body.winnerRole === 2 ? "DISPUTE_SELLER_WINS" : "DISPUTE_BUYER_WINS";
+  const wantCoal = [body.winnerRole, 3];
   if (body.planKind !== wantKind) throw new Error("RULING_PLAN_MISMATCH");
   if (expectedPlanKind && body.planKind !== expectedPlanKind) throw new Error("RULING_PLAN_MISMATCH");
   if (JSON.stringify(body.coalition) !== JSON.stringify(wantCoal)) throw new Error("RULING_COALITION_MISMATCH");
@@ -875,7 +877,7 @@ export async function verifyDisputeTicket({ ticket, trade = null, signerCall }) 
   return { contract: c, digestHex: verified.digestHex, disputedBy };
 }
 
-export async function sendDisputeTicket({ activeTrade, signer, relays = [], nostrIdentitySkHex = null, signDigest = null, transport = null }) {
+export async function sendDisputeTicket({ activeTrade, signer, relays = [], nostrIdentitySkHex = null, signDigest = null, transport = null, requestKind = null }) {
   if (!activeTrade || !activeTrade.tradeId) throw new Error("MISSING_TRADE");
   if (!activeTrade.contract || !activeTrade.contractSignatures) throw new Error("MISSING_TRADE_CONTRACT");
   const contract = activeTrade.contract;
@@ -885,6 +887,8 @@ export async function sendDisputeTicket({ activeTrade, signer, relays = [], nost
   if (!fromSeedHex) throw new Error("TRADE_ROOM_NOT_READY");
   const payout = activeTrade.split?.outputs || [];
   const feeOut = payout.find((o) => o.role === "ARBITER_FEE" || o.role === "PROTOCOL_FEE");
+  const refundRequest = requestKind === "REFUND";
+  if (refundRequest && !canOpenRefundDispute(activeTrade)) throw new Error("REFUND_REQUEST_STATE_INVALID");
   const ticket = {
     format: DISPUTE_FORMAT,
     type: "trade-dispute",
@@ -901,6 +905,10 @@ export async function sendDisputeTicket({ activeTrade, signer, relays = [], nost
     principal: String(contract.amountAtomic || "0"),
     feeAddress: contract.arbiterFeeAddress || feeOut?.address || ""
   };
+  if (refundRequest) {
+    ticket.requestKind = "REFUND";
+    ticket.tradeState = String(activeTrade.state || "");
+  }
   const digest = bytesToHex(await sha256(utf8Bytes(JSON.stringify(canonicalDisputeBody(ticket)))));
   if (typeof signDigest === "function") {
     ticket.disputeDigestHex = digest;
@@ -1260,6 +1268,7 @@ export async function mountArbiterDesk({
     ));
     if (tradeRows.length) root.append(el("div", {}, el("h4", {}, deskTr("arbiter_trades", "Arbiter Trades")), ...tradeRows));
     const ticketRows = [...desk.tickets.values()].map((ticket) => {
+      const refundReq = String(ticket.requestKind || "") === "REFUND";
       const tRec = desk.trades.get(ticket.trade_id);
       const chatBox = el("div", { class: "summary mono" });
       const msgs = (tRec && Array.isArray(tRec.chatMessages)) ? tRec.chatMessages : [];
@@ -1323,8 +1332,8 @@ export async function mountArbiterDesk({
         }, deskTr("arbiter_chat_send", "Send"))
       );
       return el("div", { class: "portal-app" },
-      el("strong", { text: `${deskTr("arbiter_desk_dispute", "Dispute")} ${ticket.trade_id}` }),
-      el("span", { class: "sub", text: `${deskTr("arbiter_desk_opened_by", "Opened by role")} ${ticket.disputedByRole || "?"}` }),
+      el("strong", { text: `${refundReq ? deskTr("arbiter_desk_refund_request", "Refund request") : deskTr("arbiter_desk_dispute", "Dispute")} ${ticket.trade_id}` }),
+      el("span", { class: "sub", text: `${deskTr("arbiter_desk_opened_by", "Opened by role")} ${ticket.disputedByRole || "?"}${refundReq && ticket.tradeState ? ` (${ticket.tradeState})` : ""}` }),
       el("span", { class: "sub mono", dir: "ltr", text: ticket.payoutRecipient || "" }),
       chatBox,
       replyRow,
@@ -1336,7 +1345,8 @@ export async function mountArbiterDesk({
         el("button", {
           class: "btn-ghost small", type: "button",
           onclick: () => { void resolveTicket(ticket, "seller"); }
-        }, deskTr("arbiter_refund_seller", "Refund to Seller"))
+        }, deskTr("arbiter_refund_seller", "Refund to Seller")),
+        ...(refundReq ? [el("button", { class: "btn-primary small", type: "button", onclick: () => { void resolveTicket(ticket, "return"); } }, deskTr("arbiter_return_deposits", "Return Deposits"))] : [])
       )
     );
     });
@@ -1351,14 +1361,22 @@ export async function mountArbiterDesk({
       render();
       return;
     }
+    const isReturn = side === "return";
+    const actionLabel = isReturn
+      ? deskTr("arbiter_return_deposits", "Return Deposits")
+      : side === "buyer" ? deskTr("arbiter_release_buyer", "Release to Buyer") : deskTr("arbiter_refund_seller", "Refund to Seller");
     try {
       const verified = await verifyDisputeTicket({ ticket, trade, signerCall });
       const c = verified.contract;
+      const requesterRole = Number(ticket.disputedByRole);
+      if (isReturn && (ticket.requestKind !== "REFUND" || !isDualDepositContract(c) || ![1, 2].includes(requesterRole))) {
+        throw new Error("REFUND_REQUEST_REQUIRED");
+      }
       const recipient = side === "buyer" ? c.buyerPayoutAddress : c.sellerRefundAddress;
       if (!recipient) throw new Error("TICKET_MISSING_ADDRESS");
       const configuredFee = typeof getArbiterFeeAddress === "function" ? String(getArbiterFeeAddress() || "").trim() : "";
       const feeAddress = configuredFee || MAINNET_FEE_ADDRESS;
-      if (c.arbiterFeeAddress !== feeAddress) throw new Error("DISPUTE_ARBITER_FEE_MISMATCH");
+      if (!isReturn && c.arbiterFeeAddress !== feeAddress) throw new Error("DISPUTE_ARBITER_FEE_MISMATCH");
       let inputsHex = trade.depositInputsHex || null;
       if (typeof verifyDeposit === "function") {
         const d = await verifyDeposit({ trade, contract: c, ticket });
@@ -1371,15 +1389,16 @@ export async function mountArbiterDesk({
         throw new Error("DEPOSIT_INPUTS_REQUIRED");
       }
       const reviewSummary = [
-        `Arbiter Co-Sign Review (${side === "buyer" ? "Release to Buyer" : "Refund to Seller"})`,
+        `Arbiter Co-Sign Review (${actionLabel})`,
         `Trade ID     : ${c.tradeId}`,
-        `Recipient    : ${recipient}`,
-        `Arbiter Fee  : ${feeAddress} (${PROTOCOL_FEE_BPS_NUM} bps)`,
+        isReturn
+          ? `Return each party's own deposit (0 fee), requested by role ${requesterRole} (claimed state ${ticket.tradeState || "?"}): seller ${c.sellerRefundAddress}, buyer ${c.buyerPayoutAddress}. Only if no fiat was sent.`
+          : `Recipient    : ${recipient}\nArbiter Fee  : ${feeAddress} (${PROTOCOL_FEE_BPS_NUM} bps)`,
         `Amount Atomic: ${c.amountAtomic}`,
         `Contract Hash: ${verified.digestHex}`
       ].join("\n");
       if (typeof onPayoutReview === "function") {
-        await onPayoutReview({ tradeId: c.tradeId, side, recipient, feeAddress, feeBps: PROTOCOL_FEE_BPS_NUM, amountAtomic: c.amountAtomic, contractDigestHex: verified.digestHex });
+        await onPayoutReview({ tradeId: c.tradeId, side, recipient, feeAddress: isReturn ? "" : feeAddress, feeBps: isReturn ? 0 : PROTOCOL_FEE_BPS_NUM, amountAtomic: c.amountAtomic, contractDigestHex: verified.digestHex });
       } else if (typeof globalThis.confirm === "function" && !globalThis.confirm(reviewSummary)) {
         throw new Error("ARBITER_PAYOUT_REVIEW_REJECTED");
       }
@@ -1393,14 +1412,15 @@ export async function mountArbiterDesk({
           sellerRefundAddress: c.sellerRefundAddress,
           feeAddress
         });
-        const plan = side === "buyer" ? escrow.plans.disputeBuyerWins : escrow.plans.disputeSellerWins;
+        const plan = isReturn ? { ...escrow.plans.preFiatCancel, coalition: [requesterRole, 3] } : escrow.plans[side === "buyer" ? "disputeBuyerWins" : "disputeSellerWins"];
         const resolvedOvkHex = trade.ovkHex || (trade.ceremony.viewScalarHex
           ? await deriveDeterministicEscrowOvkHex({ contractDigestHex: verified.digestHex, viewScalarHex: trade.ceremony.viewScalarHex })
           : randomHex(32));
         const ruling = await signArbiterRuling({
           tradeId: c.tradeId,
           contractDigestHex: verified.digestHex,
-          winnerRole: side === "buyer" ? 1 : 2,
+          winnerRole: isReturn ? requesterRole : side === "buyer" ? 1 : 2,
+          planKind: isReturn ? "RETURN_DEPOSITS" : null,
           plan,
           groupPubHex: trade.ceremony.groupPubHex,
           depositAddress: trade.ceremony.depositAddress,
@@ -1438,7 +1458,7 @@ export async function mountArbiterDesk({
         const bc = await broadcastTx({ txHex: res.txHex, txid: res.txidHex });
         if (bc && bc.broadcastNode) bcNote = ` via ${bc.broadcastNode}`;
       }
-      desk.status = `${side === "buyer" ? deskTr("arbiter_release_buyer", "Release to Buyer") : deskTr("arbiter_refund_seller", "Refund to Seller")}: ${res.txidHex.slice(0, 16)}...${bcNote}`;
+      desk.status = `${actionLabel}: ${res.txidHex.slice(0, 16)}...${bcNote}`;
       render();
     } catch (err) {
       desk.status = `Co-sign failed: ${String(err?.message || err)}`;

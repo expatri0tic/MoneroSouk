@@ -1123,6 +1123,14 @@ export function evaluateHoldAndDisputeGate(tradeRecord, nowUnixSec = Math.floor(
   };
 }
 
+// Pre-fiat refund states. The zero-fee refund is the only designed exit and the
+// arbiter is its second signer, so either party must be able to reach the arbiter
+// from here (the refund ceremony itself has no arbiter-side trigger).
+export function canOpenRefundDispute(tradeRecord) {
+  return tradeRecord?.state === "EXPIRED_REFUND_UNLOCKED"
+    || tradeRecord?.state === "MUTUAL_REFUND_READY";
+}
+
 export function sortCurrenciesByOfferCount(currencyCodes = [], activeOffers = []) {
   const counts = new Map();
   for (const c of currencyCodes) counts.set(String(c).toUpperCase(), 0);
