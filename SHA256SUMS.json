@@ -3,7 +3,7 @@
   "version": "2.0.0",
   "files": {
     "_headers": "6764cff5ca778663c3f43238ba0f2dd6994fde4897099a1ca2e63987725311ab",
-    "app.js": "f3cfb4fb2ee87e39719572bb76d28ae6581e4321a5b33dc99abccbbfe9e79b36",
+    "app.js": "38148a94468d9542acfa7cfa035d8aa146bccacddbaf3c4142c7c14f3746e601",
     "data/rails.json": "6fdc958f92db95bbb97d6b2939776e564485131819fe412abec3ba5772b135c6",
     "i18n/ar.json": "17a44bc9b4c7f942ba0611142731842beeacaf97b0f3c6de7b96dc0412618f79",
     "i18n/bn.json": "a97ee872a0d30b6a8ebadd496ae132313e29db3d8798ce847b409265840b290a",
@@ -47,7 +47,7 @@
     "lib/nostr_client.mjs": "34125d24a19330d6af7f6c96946a040b443f316c1986c1006f7045d9be00438a",
     "lib/nostr_transport.mjs": "bbf1420910aca3ed7310083193ff23ed49902576dd72c32d98eb5113da5cf54a",
     "lib/price_oracle.mjs": "5851e366cc9f224a9d33e8181055b4a91df4e4f7528748824d7cb9d7c7ac2a1e",
-    "lib/protocol.mjs": "76b4f42d85cf38e5125e49e25292dd35d3b878e0726eea73a957f348a76c2c47",
+    "lib/protocol.mjs": "9067031ce282ffcb5db881dfae04b0425308b4eb0c357867244a36d7e8ab1c59",
     "lib/receipt.mjs": "93f33d796098316dad8a9e5c9d7997b0d12e2826d41e29e224e9684a9647ef8d",
     "lib/rpc_guard.mjs": "72130ab014b7bf7792c8032dffdc954cdccd6c583dbd8367e637bb6b93ad9222",
     "lib/rtl.mjs": "465893a99c73a1145b722a07fcbbf6155c2a0c6916ba0ccf4a1172e9980b3af6",
@@ -61,7 +61,7 @@
     "manifest.webmanifest": "9d8b7babcaed03dc5b0b01fad6da7b4d844448e13de81a1a21c014c964a4fc85",
     "monero_2of3.wasm": "9848bab0b9c49a1831cec8cb3f0b607697959c895647de998809e47eba6805ba",
     "styles.css": "457f26c8ee20ac7016008202a74191ba318efd0415a77f88e490ca19aab7a038",
-    "sw.js": "30e10277e36473bb654eb5714e2b2ef2051418e5bde1bee37418e00dd5f4bb22",
+    "sw.js": "b78bca1281cf6f2c83c8c26440622b4f8a6c008f111a9705c30c506c513be3a3",
     "vault-worker.js": "04deef3670eca7c8f1b8c62317f20e9eb826ccbf2a9b894dcd66e2e9b2543811"
   },
   "siteFiles": {

@@ -30,7 +30,8 @@ import {
   cancelExpiredUnpaidTrade,
   sortCurrenciesByOfferCount,
   sortRailsByOfferCount,
-  canOpenRefundDispute
+  canOpenRefundDispute,
+  applyReturnDepositsRuling
 } from "./lib/protocol.mjs";
 import {
   APP_CLIENT_VERSION,
@@ -2731,6 +2732,10 @@ function updateLiveRoomTimers(rec = activeTrade) {
       label = "Arbiter approved the refund. Tap Return Deposits to sign it with the arbiter.";
     } else if (rec.refundRequestedAtUnix && canOpenRefundDispute(rec)) {
       label = "Refund request sent to the arbiter. Once they approve, tap Return Deposits to sign it.";
+    } else if (rec.state === "PRE_PAYMENT_NAME_MISMATCH" && canOpenRefundDispute(rec)) {
+      label = "The seller has not resolved the name mismatch. You may open a dispute to ask the arbiter to return the deposits.";
+    } else if (rec.state === "PRE_PAYMENT_NAME_MISMATCH") {
+      label = `Waiting for the seller to return the deposit or open a dispute (${formatCountdown(gate.timer1RemainingSec)} before you can ask the arbiter).`;
     } else if (canCancelUnpaidStep3) {
       label = "Payment window expired without buyer marking payment sent. You may cancel and return deposits.";
     } else if (!gate.fundsReceived && gate.buyerSilenceEscalation) {
@@ -2787,6 +2792,7 @@ function attachDisputeRulingWatcher(rec) {
         rec.arbiterRuling = ruling;
         rec.updatedAtUnix = Math.floor(Date.now() / 1000);
         if (ruling?.planKind === "RETURN_DEPOSITS") {
+          applyReturnDepositsRuling(rec, ruling, rec.updatedAtUnix);
           rec.banner = "Arbiter approved the refund. Tap Return Deposits to sign it.";
         }
         await journal.saveCheckpoint(rec.tradeId, rec.state, rec);
