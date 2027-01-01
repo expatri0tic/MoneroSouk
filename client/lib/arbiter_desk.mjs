@@ -1106,6 +1106,38 @@ export async function listDeskRecords() {
   });
 }
 
+// Dispute and refund tickets used to live only in memory: a desk reload dropped every
+// open ticket while the trader, already marked disputed, could not re-send. Persist the
+// verified tickets encrypted to self, same as the share, and restore them on mount.
+export const DESK_TICKETS_FORMAT = "monerosouk-desk-tickets-v1";
+const DESK_TICKETS_ID = "__desk_tickets__";
+const DESK_TICKETS_CAP = 200;
+
+export async function saveDeskTickets(authSigner, tickets) {
+  if (!authSigner || typeof authSigner.nip44Encrypt !== "function" || !tickets || !tickets.size) return false;
+  const items = [...tickets.values()]
+    .sort((a, b) => String(a.trade_id || "").localeCompare(String(b.trade_id || "")))
+    .slice(-DESK_TICKETS_CAP);
+  const ciphertext = await authSigner.nip44Encrypt(authSigner.pubkey, JSON.stringify({ format: DESK_TICKETS_FORMAT, items }));
+  await saveDeskRecord({ tradeId: DESK_TICKETS_ID, kind: "tickets", pubkey: authSigner.pubkey, ciphertext, updatedAt: new Date().toISOString() });
+  return true;
+}
+
+export async function loadDeskTickets(authSigner) {
+  if (!authSigner || typeof authSigner.nip44Decrypt !== "function") return [];
+  const records = await listDeskRecords();
+  const rec = records.find((r) => r && r.kind === "tickets"
+    && String(r.pubkey || "").toLowerCase() === String(authSigner.pubkey || "").toLowerCase());
+  if (!rec) return [];
+  try {
+    const data = JSON.parse(await authSigner.nip44Decrypt(authSigner.pubkey, rec.ciphertext));
+    if (!data || data.format !== DESK_TICKETS_FORMAT || !Array.isArray(data.items)) return [];
+    return data.items.filter((t) => t && typeof t === "object" && String(t.trade_id || "").trim());
+  } catch (_) {
+    return [];
+  }
+}
+
 async function persistEncryptedShare(authSigner, ceremony, trade) {
   const payload = {
     tradeId: ceremony.tradeId,
@@ -1202,7 +1234,7 @@ export async function mountArbiterDesk({
     try {
       const records = await listDeskRecords();
       for (const rec of records) {
-        if (!rec || String(rec.pubkey || "").toLowerCase() !== authSigner.pubkey.toLowerCase()) continue;
+        if (!rec || rec.kind === "tickets" || String(rec.pubkey || "").toLowerCase() !== authSigner.pubkey.toLowerCase()) continue;
         try {
           const plain = await authSigner.nip44Decrypt(authSigner.pubkey, rec.ciphertext);
           const data = JSON.parse(plain);
@@ -1461,6 +1493,8 @@ export async function mountArbiterDesk({
         });
         trade.arbiterRuling = ruling;
         await publishArbiterRuling({ ruling, contract: c, authSigner, relayClient: client });
+        desk.status = `${actionLabel}: ${deskTr("arbiter_desk_waiting_requester", "ruling published, waiting for the requester to tap")} (${Math.round(Number(trade.ceremony.roundTimeoutMs || 45000) / 1000)} s)`;
+        render();
         res = await trade.ceremony.runEscrowTxCeremony({
           coalition: plan.coalition,
           primaryRecipient: plan.primaryRecipient,
@@ -1710,6 +1744,7 @@ export async function mountArbiterDesk({
         const vDisp = await verifyDisputeTicket({ ticket: msg, trade, signerCall });
         if (!admitDeskAuthedSender(vDisp.disputedBy, 8)) return false;
         desk.tickets.set(tid, { ...msg, trade_id: tid });
+        void saveDeskTickets(authSigner, desk.tickets);
         desk.status = `${deskTr("arbiter_desk_dispute_received", "Dispute ticket received")}: ${tid}`;
         render();
       } else if (msg.format === "monerosouk-chat-msg-v1") {
@@ -1754,6 +1789,10 @@ export async function mountArbiterDesk({
   }
 
   await restoreDeskShares();
+  for (const t of await loadDeskTickets(authSigner)) {
+    const tid = String(t.trade_id || "").trim();
+    if (tid && !desk.tickets.has(tid)) desk.tickets.set(tid, { ...t, trade_id: tid, restored: true });
+  }
   const unsub = client.subscribe(authSigner.pubkey, onEvent, {
     filter: { kinds: [1059], "#p": [authSigner.pubkey], limit: 50 },
     subId: `desk-${authSigner.pubkey.slice(0, 10)}`,

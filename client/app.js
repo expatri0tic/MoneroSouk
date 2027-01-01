@@ -2775,9 +2775,15 @@ function updateLiveRoomTimers(rec = activeTrade) {
     $("room-hold-notice").classList.toggle("hidden", !gate.holdActive);
     // Pre-fiat refund states: the zero-fee refund needs the arbiter as second signer,
     // so either party can reach the arbiter from here (ticket kind REFUND).
-    const canDispute = !rec.disputed && (canOpenRefundDispute(rec)
-      || (isSeller ? (rec.state === "FIAT_MARKED_SENT" || gate.fundsReceived) : gate.buyerCanOpenNonReleaseDispute));
-    $("btn-dispute").classList.toggle("hidden", !canDispute);
+    // A trader who already asked the arbiter (dispute or refund request) and has no ruling
+    // yet can ask again: the desk keeps one ticket per trade, so a re-send refreshes the row.
+    const canResend = Boolean(rec.disputed) && !rec.arbiterRuling
+      && (Boolean(rec.refundRequestedAtUnix) || rec.state === "DISPUTED");
+    const canDispute = canResend || (!rec.disputed && (canOpenRefundDispute(rec)
+      || (isSeller ? (rec.state === "FIAT_MARKED_SENT" || gate.fundsReceived) : gate.buyerCanOpenNonReleaseDispute)));
+    const disputeBtn = $("btn-dispute");
+    disputeBtn.classList.toggle("hidden", !canDispute);
+    disputeBtn.textContent = canResend ? "Resend request to the arbiter" : tr("udl_open_dispute", "Open Dispute");
     return gate;
   }
 }
@@ -3591,8 +3597,9 @@ $("btn-dispute").onclick = async () => {
     await requestRefundRuling(activeTrade);
     return;
   }
+  const isResend = Boolean(activeTrade.disputed) && !activeTrade.arbiterRuling;
   const isBuyer = activeTrade.ceremony?.roleIndex === ROLE_INDEX.BUYER;
-  if (isBuyer) {
+  if (isBuyer && !isResend) {
     const gate = evaluateHoldAndDisputeGate(activeTrade, Math.floor(Date.now() / 1000));
     if (!gate.buyerCanOpenNonReleaseDispute) {
       return alert("Disputes unlock once the seller confirms funds received and the 4-day hold ends, or once the funds arrival window elapses with no seller confirmation.");
