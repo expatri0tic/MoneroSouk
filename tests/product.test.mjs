@@ -8812,3 +8812,65 @@ test("81: Batch 11 live-trading UX, Issue #40 fixes & Monerostar beta.6 cleanups
   assert.equal(makerDesk.MAX_CREDITED_VOLUME_ATOMIC, 1_000_000n * 1_000_000_000_000n);
 });
 
+test("82: Seller who funds before the buyer's deposit leg is recorded alone (state stays AWAITING_ONCHAIN_DEPOSIT, trade reads as funded, payment window still opens later)", async () => {
+  const {
+    resolveDepositVerificationPlan,
+    recordSellerDepositLeg,
+    activateTwoStagePaymentWindow
+  } = await import("../client/lib/protocol.mjs");
+  const TX_A = "a".repeat(64);
+  const TX_B = "b".repeat(64);
+  const es = { sellerFundingAtomic: "1500000000000", buyerFundingAtomic: "300000000000", totalEscrowAtomic: "1800000000000" };
+
+  // Buyer leg required, only the seller txid pasted: verify the seller's leg first.
+  assert.deepEqual(
+    resolveDepositVerificationPlan({ needBuyerLeg: true, sellerTxid: TX_A, buyerTxid: "" }),
+    { mode: "SELLER_LEG_FIRST", sellerTxid: TX_A, buyerTxid: "" }
+  );
+  // Both legs pasted: the seller txid falls back to the recorded one when the input is empty.
+  assert.deepEqual(
+    resolveDepositVerificationPlan({ needBuyerLeg: true, sellerTxid: "", buyerTxid: TX_B, recordedSellerTxid: TX_A, recordedBuyerTxid: "" }),
+    { mode: "BOTH_LEGS", sellerTxid: TX_A, buyerTxid: TX_B }
+  );
+  assert.throws(() => resolveDepositVerificationPlan({ needBuyerLeg: true, sellerTxid: "", buyerTxid: TX_B }), /64-character Monero transaction ID/);
+  assert.throws(() => resolveDepositVerificationPlan({ needBuyerLeg: true, sellerTxid: "abc", buyerTxid: TX_B }), /64-character Monero transaction ID/);
+  assert.throws(() => resolveDepositVerificationPlan({ needBuyerLeg: true, sellerTxid: TX_A, buyerTxid: "abc" }), /buyer deposit transaction ID/);
+  assert.throws(() => resolveDepositVerificationPlan({ needBuyerLeg: true, sellerTxid: TX_A, buyerTxid: TX_A }), /must be distinct/);
+  // Seller leg already recorded, nothing new pasted: wait for the buyer's leg.
+  assert.deepEqual(
+    resolveDepositVerificationPlan({ needBuyerLeg: true, sellerTxid: "", buyerTxid: "", recordedSellerTxid: TX_A, recordedBuyerTxid: "" }),
+    { mode: "WAIT_BUYER_LEG", sellerTxid: TX_A, buyerTxid: "" }
+  );
+  // No buyer leg on this tier: one transaction must cover the whole escrow (unchanged path).
+  assert.deepEqual(
+    resolveDepositVerificationPlan({ needBuyerLeg: false, sellerTxid: TX_A, buyerTxid: "" }),
+    { mode: "SINGLE_TX", sellerTxid: TX_A, buyerTxid: "" }
+  );
+  assert.throws(() => resolveDepositVerificationPlan({ needBuyerLeg: false, sellerTxid: "", buyerTxid: "" }), /64-character Monero transaction ID/);
+
+  const trade = { state: "AWAITING_ONCHAIN_DEPOSIT", escrowSummary: es, ceremony: { roleIndex: 2 } };
+  const leg = { txid: TX_A.toUpperCase(), inputsHex: "00".repeat(40), amountAtomic: es.sellerFundingAtomic, confirmations: 12 };
+  recordSellerDepositLeg(trade, leg, 1_800_000_000);
+  assert.equal(trade.state, "AWAITING_ONCHAIN_DEPOSIT");
+  assert.equal(trade.depositTxid, TX_A);
+  assert.equal(trade.buyerDepositTxid, undefined);
+  assert.equal(trade.depositInputsHex, "00".repeat(40));
+  assert.equal(trade.depositAmountAtomic, es.sellerFundingAtomic);
+  assert.equal(trade.depositConfirmations, 12);
+  assert.equal(trade.sellerLegRecordedAtUnix, 1_800_000_000);
+  assert.equal(trade.paymentDeadlineUnix, undefined);
+  // The 30-day sweep's isUnfunded predicate (app.js) now reads this trade as funded.
+  assert.equal(!trade.depositTxid && !trade.buyerDepositTxid, false);
+
+  assert.throws(() => recordSellerDepositLeg({ ...trade }, { ...leg, amountAtomic: "1" }, 0), /SELLER_LEG_TOO_SMALL/);
+  assert.throws(() => recordSellerDepositLeg({ ...trade, buyerDepositTxid: TX_B }, leg, 0), /BUYER_LEG_ALREADY_RECORDED/);
+  assert.throws(() => recordSellerDepositLeg({ ...trade, state: "DEPOSIT_LOCKED_10_CONFS" }, leg, 0), /INVALID_TRANSITION/);
+  assert.throws(() => recordSellerDepositLeg({ ...trade, escrowSummary: {} }, leg, 0), /SELLER_FUNDING_UNKNOWN/);
+  assert.throws(() => recordSellerDepositLeg({ ...trade }, { ...leg, inputsHex: "zz" }, 0), /DEPOSIT_INPUTS_INVALID/);
+
+  // Once the buyer's leg is verified the normal path still opens the payment window.
+  activateTwoStagePaymentWindow(trade, 1_800_000_060, "SEPA_INSTANT");
+  assert.equal(trade.state, "DEPOSIT_LOCKED_10_CONFS");
+  assert.equal(trade.paymentDeadlineUnix, 1_800_000_060 + 3600);
+});
+
