@@ -31,7 +31,8 @@ import {
   sortCurrenciesByOfferCount,
   sortRailsByOfferCount,
   resolveDepositVerificationPlan,
-  recordSellerDepositLeg
+  recordSellerDepositLeg,
+  canOpenRefundDispute
 } from "./lib/protocol.mjs";
 import {
   APP_CLIENT_VERSION,
@@ -2733,11 +2734,21 @@ function updateLiveRoomTimers(rec = activeTrade) {
       (rec.state === "DEPOSIT_LOCKED_10_CONFS" && payDl > 0 && nowSec > payDl)
       || rec.state === "EXPIRED_REFUND_UNLOCKED"
       || rec.state === "EXPIRED_UNPAID_CANCELABLE"
+      || rec.state === "MUTUAL_REFUND_READY"
     );
     $("btn-step3-cancel-refund")?.classList.toggle("hidden", !canCancelUnpaidStep3);
+    const refundBtn = $("btn-step3-cancel-refund");
+    if (refundBtn) {
+      const approved = rec.arbiterRuling?.planKind === "RETURN_DEPOSITS" && canOpenRefundDispute(rec);
+      refundBtn.textContent = approved ? "Return Deposits (arbiter approved)" : "Cancel & Return Deposits";
+    }
     const tBox = $("room-timer-box");
     let label;
-    if (rec.isTier0 && rec.ceremony.roleIndex === ROLE_INDEX.BUYER && rec.state === "DEPOSIT_LOCKED_10_CONFS" && !canCancelUnpaidStep3) {
+    if (rec.arbiterRuling?.planKind === "RETURN_DEPOSITS" && canOpenRefundDispute(rec)) {
+      label = "Arbiter approved the refund. Tap Return Deposits to sign it with the arbiter.";
+    } else if (rec.refundRequestedAtUnix && canOpenRefundDispute(rec)) {
+      label = "Refund request sent to the arbiter. Once they approve, tap Return Deposits to sign it.";
+    } else if (rec.isTier0 && rec.ceremony.roleIndex === ROLE_INDEX.BUYER && rec.state === "DEPOSIT_LOCKED_10_CONFS" && !canCancelUnpaidStep3) {
       const left = rec.paymentDeadlineUnix - nowSec;
       $("btn-paid").disabled = left < 0;
       label = left < 0 ? "Payment window closed. Do not send payment."
@@ -2757,7 +2768,10 @@ function updateLiveRoomTimers(rec = activeTrade) {
 
     const isSeller = rec.ceremony.roleIndex === ROLE_INDEX.SELLER;
     $("room-hold-notice").classList.toggle("hidden", !gate.holdActive);
-    const canDispute = !rec.disputed && (isSeller ? (rec.state === "FIAT_MARKED_SENT" || gate.fundsReceived) : gate.buyerCanOpenNonReleaseDispute);
+    // Pre-fiat refund states: the zero-fee refund needs the arbiter as second signer,
+    // so either party can reach the arbiter from here (ticket kind REFUND).
+    const canDispute = !rec.disputed && (canOpenRefundDispute(rec)
+      || (isSeller ? (rec.state === "FIAT_MARKED_SENT" || gate.fundsReceived) : gate.buyerCanOpenNonReleaseDispute));
     $("btn-dispute").classList.toggle("hidden", !canDispute);
     return gate;
   }
@@ -2794,6 +2808,9 @@ function attachDisputeRulingWatcher(rec) {
       onRuling: async (ruling) => {
         rec.arbiterRuling = ruling;
         rec.updatedAtUnix = Math.floor(Date.now() / 1000);
+        if (ruling?.planKind === "RETURN_DEPOSITS") {
+          rec.banner = "Arbiter approved the refund. Tap Return Deposits to sign it.";
+        }
         await journal.saveCheckpoint(rec.tradeId, rec.state, rec);
         if (activeTrade?.tradeId === rec.tradeId) renderRoom(rec);
       }
@@ -2924,6 +2941,7 @@ function renderRoom(rec) {
     const hasWinningRuling = Boolean(
       rec.disputed && rec.arbiterRuling && Array.isArray(rec.arbiterRuling.coalition)
       && rec.arbiterRuling.coalition.includes(rec.ceremony?.roleIndex)
+      && rec.arbiterRuling.planKind !== "RETURN_DEPOSITS"
     );
     const canRelease = rec.disputed ? hasWinningRuling
       : (isBuyer && (rec.state === "FIAT_MARKED_SENT" || gate.fundsReceived)) || (isSeller && gate.fundsReceived);
@@ -3523,10 +3541,30 @@ async function settleTrade(activeTrade, mode, isCurrent) {
 $("btn-release").onclick = () => {
   if (!$("btn-release").classList.contains("hidden")) void executeEscrowSettlement(null);
 };
+async function requestRefundRuling(rec) {
+  try {
+    const desk = await import("./lib/arbiter_desk.mjs");
+    await desk.sendDisputeTicket({ activeTrade: rec, signer: ceremonySigner, relays: relayList(), signDigest: signWorkerDigest, requestKind: "REFUND" });
+    rec.disputed = true;
+    rec.refundRequestedAtUnix = Math.floor(Date.now() / 1000);
+    rec.updatedAtUnix = rec.refundRequestedAtUnix;
+    rec.banner = "Refund request sent to the arbiter. Once they approve, tap Return Deposits to sign it.";
+    await journal.saveCheckpoint(rec.tradeId, rec.state, rec);
+    attachDisputeRulingWatcher(rec);
+    if (activeTrade?.tradeId === rec.tradeId) renderRoom(rec);
+  } catch (err) {
+    alert(err.message);
+    if (activeTrade?.tradeId === rec.tradeId) renderRoom(rec);
+  }
+}
+
 $("btn-cancel-refund").onclick = async () => {
   if (!activeTrade) return;
   if (activeTrade.cancelLocked || activeTrade.state === "FIAT_MARKED_SENT") {
     return alert("Cancel is locked after payment is marked sent.");
+  }
+  if (canOpenRefundDispute(activeTrade) && !activeTrade.disputed) {
+    await requestRefundRuling(activeTrade);
   }
   const now = Math.floor(Date.now() / 1000);
   const payDl = Number(activeTrade.arrivalDeadlineUnix ?? activeTrade.paymentDeadlineUnix ?? 0);
@@ -3542,6 +3580,10 @@ if ($("btn-step3-cancel-refund")) {
 
 $("btn-dispute").onclick = async () => {
   if (!activeTrade) return;
+  if (canOpenRefundDispute(activeTrade)) {
+    await requestRefundRuling(activeTrade);
+    return;
+  }
   const isBuyer = activeTrade.ceremony?.roleIndex === ROLE_INDEX.BUYER;
   if (isBuyer) {
     const gate = evaluateHoldAndDisputeGate(activeTrade, Math.floor(Date.now() / 1000));
