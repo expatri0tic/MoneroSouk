@@ -986,6 +986,14 @@ test("15: curated mainnet pools are disjoint, community-only, and USDT rails are
   assert.ok(!usdtRails.some((r) => r.id === "USDT_TON"));
 });
 
+function appBlock(start, end) {
+  const app = fs.readFileSync(path.join(ROOT, "client/app.js"), "utf8");
+  const i = app.indexOf(start);
+  const j = app.indexOf(end, i);
+  assert.ok(i >= 0 && j > i);
+  return app.slice(i, j);
+}
+
 function jsonResponse(obj) {
   return { ok: true, status: 200, json: async () => obj };
 }
@@ -6398,6 +6406,7 @@ test("Offer editor restores hours and timezone without leaking the previous sche
   const fields = {};
   const $ = id => fields[id] ??= { classList: { toggle(key, on) { this[key] = on; } } };
   $("mk-currency").options = [{ value: "EUR" }];
+  $("mk-lifespan").options = offerLifespanOptions();
   $("chk-hours-always").checked = true;
   $("mk-hours-range").defaultValue = "09:00 - 21:00";
   $("mk-timezone").defaultValue = "UTC";
@@ -6427,6 +6436,97 @@ test("Offer editor restores hours and timezone without leaking the previous sche
   assert.deepEqual(saved(), ["22:00 - 06:00", "UTC"]);
   edit();
   assert.deepEqual(saved(), ["Always available", "UTC"]);
+});
+
+function offerLifespanOptions() {
+  const select = fs.readFileSync(path.join(ROOT, "client/index.html"), "utf8").split('id="mk-lifespan">')[1].split("</select>")[0];
+  return [...select.matchAll(/<option value="(\d+)"(.*?)>/g)].map(m => ({ value: m[1], defaultSelected: m[2].includes("selected") }));
+}
+
+test("Offer lifespan survives editing and publishing, then resets for a new offer", async () => {
+  const { runInNewContext } = await import("node:vm");
+  const fields = {};
+  const noop = () => {};
+  const $ = id => fields[id] ??= { value: "", options: [], classList: { toggle: noop }, onchange: noop };
+  $("mk-currency").options = [{ value: "EUR" }];
+  const options = offerLifespanOptions();
+  const field = Object.assign($("mk-lifespan"), { options, value: "604800" });
+  let list = [], batch;
+  const open = runInNewContext(appBlock("function startCreateOfferWizard(", "function syncMakeCurrencyRails(") +
+    appBlock('$("btn-publish").onclick =', "// MY OFFERS & MY TRADES VIEWS") + "\nstartCreateOfferWizard", {
+    $, settledTradesCount: 0, firstTradeSettledAt: null, rankForTrader: () => ({ maxXmr: 1 }),
+    syncMakeCurrencyRails: noop, syncNominalFromPct: noop, updateMakeFiatItalics: noop, showMakeStep: noop, showView: noop,
+    loadSavedWallets: () => [], publishInFlight: false, versionGateHalted: false, nostrIdentityPubHex: "demo",
+    spotRateFor: () => 250, currencyMetaFor: () => ({ decimals: 2 }), selectedMakeRails: () => ["Wise"],
+    BLOCKED_DONATION_ADDRESS: "", ceremonySigner: async () => ({ valid: true }),
+    makerDeskMod: await import("../client/lib/maker_desk.mjs"), PINNED_ARBITER: { pubHex: "11".repeat(32) },
+    loadMyPostedOffers: () => list, saveMyPostedOffers: v => { list = v; }, publishNostrTemplates: async v => { batch = v; },
+    syncBackgroundWatcher: noop, renderMyOffersList: noop, refreshGlobalOrderBook: noop
+  });
+  assert.equal(options.length, 5);
+  for (const { value } of options) {
+    open({ id: "offer", side: "MAKER_SELLS_XMR", currency: "EUR", rails: ["Wise"], walletAddress: MAINNET_RECIPIENT,
+      depositBps: 1500, minXmr: 0.02, maxXmr: 0.08, offerLifespanSec: Number(value) });
+    await $("btn-publish").onclick();
+    assert.ok(!$("out-offer-status").textContent, $("out-offer-status").textContent);
+    assert.deepEqual([field.value, JSON.parse(batch[0].content).offerLifespanSec, list[0].offerLifespanSec],
+      [value, Number(value), Number(value)]);
+  }
+  open();
+  assert.equal(field.value, "604800");
+});
+
+async function paymentPicker() {
+  const { runInNewContext } = await import("node:vm");
+  const fields = {};
+  const $ = id => fields[id] ??= { value: "", classList: { add() {}, remove() {} } };
+  $("pm-currency").value = "EUR";
+  const box = $("pm-multi-cur-box"), inputs = new Map();
+  Object.assign(box, {
+    dataset: {}, appendChild(label) { inputs.set(label.input.value, label.input); },
+    querySelectorAll: () => [...inputs.values()].filter(input => input.checked)
+  });
+  Object.defineProperty(box, "textContent", { set() { inputs.clear(); } });
+  const picker = runInNewContext(
+    appBlock("function currenciesForMultiFamily", "function normBucketDetailsKey") +
+    appBlock("function syncPmMultiCurrencyUI", "function syncPmNamedFields") +
+    'function selected(rawRail) { const cur = $("pm-currency").value; ' +
+    appBlock('const fam = rawRail === "OTHER"', "const list = loadPaymentBuckets();") +
+    'return selectedCurs; } ({ selected, show: syncPmMultiCurrencyUI })', {
+      ...await import("../client/lib/receipt.mjs"), $, bdiNode: text => text,
+      catalog: JSON.parse(fs.readFileSync(path.join(ROOT, "client/data/rails.json"))),
+      document: { createElement: () => ({ append(input) { this.input = input; } }) }
+    });
+  return { inputs, show: picker.show, saved: name => [...picker.selected(name)] };
+}
+
+test("Payment service changes clear extra currencies but redraws retain them", async () => {
+  const { inputs, show, saved } = await paymentPicker();
+  show("Wise");
+  inputs.get("USD").checked = true;
+  show("Wise");
+  assert.deepEqual(saved("Wise"), ["EUR", "USD"]);
+  show("Revolut");
+  assert.deepEqual(saved("Revolut"), ["EUR"]);
+  inputs.get("USD").checked = true;
+  show("Wise");
+  assert.deepEqual(saved("Wise"), ["EUR"]);
+});
+
+test("Primary currency stays checked while optional currencies can be edited", async () => {
+  for (const name of ["Wise", "Revolut"]) {
+    const { inputs, show, saved } = await paymentPicker();
+    show(name);
+    const primary = inputs.get("EUR");
+    if (!primary.disabled) primary.checked = false;
+    assert.equal(primary.checked, saved(name).includes("EUR"), name);
+    assert.ok(primary.disabled);
+    assert.ok(!inputs.get("USD").disabled);
+    inputs.get("USD").checked = true;
+    assert.deepEqual(saved(name), ["EUR", "USD"]);
+    inputs.get("USD").checked = false;
+    assert.deepEqual(saved(name), ["EUR"]);
+  }
 });
 
 test("Review drafts and pending submissions stay with their completed trade", async () => {

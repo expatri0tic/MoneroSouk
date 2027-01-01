@@ -2011,6 +2011,11 @@ function startCreateOfferWizard(existing = null) {
     $("mk-custom-details").value = existing.customDetails || "";
   }
 
+  const lifespan = $("mk-lifespan");
+  const options = [...lifespan.options];
+  const saved = options.find((option) => option.value === String(existing?.offerLifespanSec));
+  lifespan.value = (saved || options.find((option) => option.defaultSelected))?.value || "604800";
+
   const hours = existing?.operatingHours;
   const always = !hours || hours === "Always available";
   $("chk-hours-always").checked = always;
@@ -3951,7 +3956,10 @@ function syncPmMultiCurrencyUI(railVal) {
   }
   const activeCur = $("pm-currency")?.value || "EUR";
   const supported = currenciesForMultiFamily(fam);
-  const prevChecked = new Set([...(box.querySelectorAll?.("input[type=checkbox]:checked") || [])].map((i) => i.value));
+  const prevChecked = new Set(box.dataset.family === fam
+    ? [...(box.querySelectorAll?.("input[type=checkbox]:checked") || [])].map((i) => i.value)
+    : []);
+  box.dataset.family = fam;
   box.textContent = "";
   for (const code of supported) {
     const lbl = document.createElement("label");
@@ -3960,6 +3968,7 @@ function syncPmMultiCurrencyUI(railVal) {
     chk.type = "checkbox";
     chk.value = code;
     chk.checked = code === activeCur || prevChecked.has(code);
+    chk.disabled = code === activeCur;
     lbl.append(chk, bdiNode(code));
     box.appendChild(lbl);
   }
