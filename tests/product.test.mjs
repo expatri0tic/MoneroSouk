@@ -9824,3 +9824,212 @@ test("86: Arbiter desk persists dispute and refund tickets encrypted to self and
   assert.ok(deskJs.indexOf("ruling published, waiting for the requester to tap") < deskJs.indexOf("res = await trade.ceremony.runEscrowTxCeremony({", deskJs.indexOf("async function resolveTicket")), "the desk says it is waiting before entering the ceremony");
   delete globalThis.indexedDB;
 });
+
+test("87: Standing liveness matrix: every trade state declares an exit per party (protocol exits are executed at the clocks that open and close them, UI exits are verified against the handler source), every state literal in client/ is classified, and the cells that are a freeze by design carry a reason", async () => {
+  const proto = await import("../client/lib/protocol.mjs");
+  const read = (rel) => fs.readFileSync(path.join(ROOT, rel), "utf8");
+  const clientSources = ["client/app.js", ...fs.readdirSync(path.join(ROOT, "client/lib")).filter((f) => f.endsWith(".mjs")).map((f) => `client/lib/${f}`)]
+    .map((rel) => [rel, read(rel)]);
+  const src = (rel) => clientSources.find(([r]) => r === rel)[1];
+
+  // Reference clock and rails. SEPA is a reversible rail (5 d arrival window, 4 d clawback hold,
+  // name match required); CASH_IN_PERSON is a direct anonymous rail (90 min arrival, no hold).
+  const T0 = 1_700_000_000;
+  const ARR = proto.STANDARD_BANK_ARRIVAL_SEC;
+  const HOLD = proto.REVERSIBLE_CLAWBACK_HOLD_SEC;
+  const RAIL = "SEPA", INSTANT = "CASH_IN_PERSON";
+  assert.ok(ARR > 0 && HOLD > 0);
+  assert.equal(proto.getRailTimingPolicy(INSTANT).clawbackHoldSec, 0);
+
+  // Every funded record is built by the real transitions. Only the two states with no protocol
+  // transition (DISPUTED, assigned directly by app.js; the legacy EXPIRED_UNPAID_CANCELABLE) and
+  // the request states are shaped by hand, and each says so where it is built.
+  const locked = (rail = RAIL, roleIndex = 1) => { const r = { tradeId: "TRD-LM", state: "AWAITING_ONCHAIN_DEPOSIT", ceremony: { roleIndex }, rail }; proto.activateTwoStagePaymentWindow(r, T0, rail); return r; };
+  const sent = (r, at = T0 + 60) => { proto.markPaymentSentAndLockCancel(r, at, null, 1); return r; };
+  const rcvd = (r, at = T0 + 120, opts = { nameMatchConfirmed: true }) => { proto.markFiatReceivedStartHold(r, at, 2, opts); return r; };
+  const flag = (r, at = T0 + 60) => { proto.flagPrePaymentNameMismatch(r, at, 1); return r; };
+  const resolve = (r, decision, at = T0 + 120) => { proto.resolvePrePaymentNameMismatch(r, at, decision); return r; };
+  const expired = (r) => { proto.cancelExpiredUnpaidTrade(r, T0 + ARR + 1); return r; };
+  const request = (state) => ({ tradeId: "TRD-LM", state, createdAtUnix: T0, requestExpiresAtUnix: T0 + 3600, awaitingMakerAccept: true, ceremony: { roleIndex: 1, state: "PROPOSAL_RECEIVED", depositReady: false } });
+  const LEG = { txid: "ab".repeat(32), amountAtomic: 100n, inputsHex: "00", confirmations: 10 };
+
+  const STATES = {
+    // Request states live on one side each: OFFER_ACCEPTED and DECLINED_BY_MAKER on the taker's
+    // record, AWAITING_MAKER_DECISION on the maker's incoming request.
+    OFFER_ACCEPTED: { parties: ["taker"], build: () => request("OFFER_ACCEPTED"), ref: T0 + 60 },
+    AWAITING_MAKER_DECISION: { parties: ["maker"], build: () => request("AWAITING_MAKER_DECISION"), ref: T0 + 60 },
+    DECLINED_BY_MAKER: { parties: ["taker"], build: () => ({ ...request("DECLINED_BY_MAKER"), awaitingMakerAccept: false }), ref: T0 + 60 },
+    AWAITING_ONCHAIN_DEPOSIT: { parties: ["buyer", "seller"], build: () => ({ tradeId: "TRD-LM", state: "AWAITING_ONCHAIN_DEPOSIT", ceremony: { roleIndex: 1, depositReady: true, depositAddress: "9x" }, rail: RAIL, escrowSummary: { sellerFundingAtomic: 100n, buyerFundingAtomic: 100n } }), ref: T0 + 60 },
+    DEPOSIT_LOCKED_10_CONFS: { parties: ["buyer", "seller"], build: () => locked(), ref: T0 + 60 },
+    PRE_PAYMENT_NAME_MISMATCH: { parties: ["buyer", "seller"], build: () => flag(locked()), ref: T0 + 120 },
+    FIAT_MARKED_SENT: { parties: ["buyer", "seller"], build: () => sent(locked()), ref: T0 + 120 },
+    FIAT_RECEIVED_HOLD_ACTIVE: { parties: ["buyer", "seller"], build: () => rcvd(sent(locked())), ref: T0 + 121, holdEnd: T0 + 120 + HOLD },
+    FIAT_RECEIVED_READY_TO_RELEASE: { parties: ["buyer", "seller"], build: () => rcvd(sent(locked(INSTANT)), T0 + 120, { nameMatchConfirmed: false }), ref: T0 + 121 },
+    DISPUTED: { parties: ["buyer", "seller"], build: () => ({ ...sent(locked()), state: "DISPUTED", disputed: true, feeRouting: "ARBITER", arbiterRuling: null }), ref: T0 + 120 },
+    EXPIRED_UNPAID_CANCELABLE: { parties: ["buyer", "seller"], build: () => ({ ...locked(), state: "EXPIRED_UNPAID_CANCELABLE" }), ref: T0 + ARR + 1 },
+    EXPIRED_REFUND_UNLOCKED: { parties: ["buyer", "seller"], build: () => expired(locked()), ref: T0 + ARR + 1 },
+    MUTUAL_REFUND_READY: { parties: ["buyer", "seller"], build: () => resolve(flag(locked()), "RETURN_DEPOSIT"), ref: T0 + 120 },
+    SELLER_DEPOSIT_CLAIM_READY: { parties: ["buyer", "seller"], build: () => resolve(flag(locked()), "CLAIM_DEPOSIT"), ref: T0 + 120 },
+    RELEASED_2_OF_3: { terminal: true },
+    REFUNDED_0_FEE: { terminal: true }
+  };
+
+  // Exits. A protocol exit runs the real exported function and must refuse at every clock in
+  // `refuses` and succeed at every clock in `allows`. A UI exit is an app.js or desk handler whose
+  // source must contain the evidence string (the handler is the exit; the protocol layer has none).
+  const P = (role, name, run, gate = null) => ({ kind: "protocol", role, name, run, gate });
+  const U = (role, name, file, evidence) => ({ kind: "ui", role, name, file, evidence });
+  const EXITS = {
+    OFFER_ACCEPTED: [
+      U("taker", "cancel the trade request", "client/app.js", '$("btn-cancel-match").onclick'),
+      U("taker", "the request expires on its own clock", "client/app.js", "requestExpiresAtUnix"),
+      U("taker", "a decline from the maker arrives as a state change", "client/app.js", 'rec.state = "DECLINED_BY_MAKER"')
+    ],
+    AWAITING_MAKER_DECISION: [
+      U("maker", "accept", "client/app.js", '.state = "AWAITING_ONCHAIN_DEPOSIT"'),
+      U("maker", "decline (notifies the taker, then deletes the maker's record)", "client/app.js", '$("btn-decline-trade").onclick'),
+      U("maker", "the request expires on its own clock", "client/app.js", "requestExpiresAtUnix")
+    ],
+    DECLINED_BY_MAKER: [U("taker", "close the declined request", "client/app.js", '$("btn-cancel-match").onclick')],
+    AWAITING_ONCHAIN_DEPOSIT: [
+      U("either", "cancel before anything is locked (the confirm names the sent-funds risk)", "client/app.js", "Only confirm if you have NOT sent any Monero"),
+      P("seller", "record the seller's deposit leg alone", (r) => proto.recordSellerDepositLeg(r, LEG, T0 + 30).depositTxid === LEG.txid),
+      P("either", "activate the payment window once both legs are seen (10 confs)", (r) => proto.activateTwoStagePaymentWindow(r, T0 + 60, RAIL).state === "DEPOSIT_LOCKED_10_CONFS")
+    ],
+    DEPOSIT_LOCKED_10_CONFS: [
+      P("buyer", "mark fiat sent inside the payment window", (r, now) => proto.markPaymentSentAndLockCancel(r, now, null, 1).state === "FIAT_MARKED_SENT", { allows: [T0 + 60], refuses: [T0 + ARR + 1] }),
+      P("buyer", "flag a name mismatch before paying", (r, now) => proto.flagPrePaymentNameMismatch(r, now, 1).state === "PRE_PAYMENT_NAME_MISMATCH"),
+      P("seller", "flag a name mismatch", (r, now) => proto.flagPrePaymentNameMismatch(r, now, 2).state === "PRE_PAYMENT_NAME_MISMATCH"),
+      P("seller", "confirm funds received and start the hold", (r, now) => proto.markFiatReceivedStartHold(r, now, 2, { nameMatchConfirmed: true }).state === "FIAT_RECEIVED_HOLD_ACTIVE", { allows: [T0 + 120], refuses: [T0 + ARR + 1] }),
+      P("seller", "confirm funds received after the arrival window only with a verified peer receipt", (r, now) => proto.markFiatReceivedStartHold(r, now, 2, { nameMatchConfirmed: true, verifiedPeerReceipt: true }).state === "FIAT_RECEIVED_HOLD_ACTIVE", { allows: [T0 + ARR + 1] }),
+      P("seller", "expire the unpaid trade after the arrival window", (r, now) => proto.cancelExpiredUnpaidTrade(r, now).state === "EXPIRED_REFUND_UNLOCKED", { allows: [T0 + ARR + 1], refuses: [T0 + 60] })
+    ],
+    PRE_PAYMENT_NAME_MISMATCH: [
+      P("seller", "resolve: return the deposit", (r, now) => proto.resolvePrePaymentNameMismatch(r, now, "RETURN_DEPOSIT").state === "MUTUAL_REFUND_READY"),
+      P("seller", "resolve: claim the deposit", (r, now) => proto.resolvePrePaymentNameMismatch(r, now, "CLAIM_DEPOSIT").state === "SELLER_DEPOSIT_CLAIM_READY"),
+      P("buyer", "ask the arbiter once the arrival window has passed without a seller decision", (r, now) => proto.canOpenRefundDispute(r, now) === true, { allows: [T0 + ARR + 1], refuses: [T0 + 60] }),
+      P("arbiter", "return-deposits ruling on the buyer's refund request", (r, now) => proto.applyReturnDepositsRuling(r, { planKind: "RETURN_DEPOSITS" }, now).state === "MUTUAL_REFUND_READY")
+    ],
+    FIAT_MARKED_SENT: [
+      P("seller", "confirm funds received and start the hold", (r, now) => proto.markFiatReceivedStartHold(r, now, 2, { nameMatchConfirmed: true }).state === "FIAT_RECEIVED_HOLD_ACTIVE", { allows: [T0 + 120], refuses: [T0 + ARR + 1] }),
+      P("seller", "confirm funds received after the arrival window only with a verified peer receipt", (r, now) => proto.markFiatReceivedStartHold(r, now, 2, { nameMatchConfirmed: true, verifiedPeerReceipt: true }).state === "FIAT_RECEIVED_HOLD_ACTIVE", { allows: [T0 + ARR + 1] }),
+      P("buyer", "open a dispute once the seller is silent past the arrival window", (r, now) => proto.evaluateHoldAndDisputeGate(r, now).buyerCanOpenNonReleaseDispute === true, { allows: [T0 + ARR + 1], refuses: [T0 + 120] }),
+      U("seller", "open a dispute at any time while fiat is marked sent", "client/app.js", 'isSeller ? (rec.state === "FIAT_MARKED_SENT" || gate.fundsReceived)')
+    ],
+    FIAT_RECEIVED_HOLD_ACTIVE: [
+      P("seller", "release from escrow (the hold is a warning, not a lock)", (r, now) => proto.evaluateHoldAndDisputeGate(r, now).sellerCanRelease === true),
+      U("seller", "release button", "client/app.js", '$("btn-release").onclick'),
+      P("buyer", "open a dispute once the hold has elapsed", (r, now) => proto.evaluateHoldAndDisputeGate(r, now).buyerCanOpenNonReleaseDispute === true, { allows: [T0 + 120 + HOLD + 1], refuses: [T0 + 120 + HOLD - 1] })
+    ],
+    FIAT_RECEIVED_READY_TO_RELEASE: [
+      P("seller", "release from escrow", (r, now) => proto.evaluateHoldAndDisputeGate(r, now).sellerCanRelease === true),
+      U("seller", "release button", "client/app.js", '$("btn-release").onclick'),
+      P("buyer", "open a dispute (no hold on this rail)", (r, now) => proto.evaluateHoldAndDisputeGate(r, now).buyerCanOpenNonReleaseDispute === true)
+    ],
+    DISPUTED: [
+      U("arbiter", "rule on the ticket from the desk", "client/lib/arbiter_desk.mjs", "async function resolveTicket"),
+      U("arbiter", "ruling kinds include the no-fault return of deposits", "client/lib/arbiter_desk.mjs", "export const RULING_PLAN_KINDS"),
+      U("either", "resend the request while no ruling has arrived", "client/app.js", "const canResend = Boolean(rec.disputed) && !rec.arbiterRuling"),
+      U("either", "apply the ruling (release or refund)", "client/app.js", "const hasWinningRuling = Boolean(")
+    ],
+    EXPIRED_UNPAID_CANCELABLE: [
+      U("either", "cancel and return the deposit", "client/app.js", '|| rec.state === "EXPIRED_UNPAID_CANCELABLE"'),
+      U("either", "cancel and return button", "client/app.js", '$("btn-cancel-refund").onclick')
+    ],
+    EXPIRED_REFUND_UNLOCKED: [
+      P("either", "ask the arbiter for the refund (no window to wait for)", (r, now) => proto.canOpenRefundDispute(r, now) === true),
+      P("arbiter", "return-deposits ruling on the refund request", (r, now) => proto.applyReturnDepositsRuling(r, { planKind: "RETURN_DEPOSITS" }, now).refundRulingAtUnix === now),
+      U("either", "send the refund request", "client/app.js", 'requestKind: "REFUND"'),
+      U("either", "cancel and return button", "client/app.js", '$("btn-cancel-refund").onclick')
+    ],
+    MUTUAL_REFUND_READY: [
+      P("either", "ask again if the refund stalls", (r, now) => proto.canOpenRefundDispute(r, now) === true),
+      P("arbiter", "return-deposits ruling is idempotent here", (r, now) => proto.applyReturnDepositsRuling(r, { planKind: "RETURN_DEPOSITS" }, now).refundRulingAtUnix === now),
+      U("either", "run the 2-of-3 refund", "client/app.js", '|| rec.state === "MUTUAL_REFUND_READY"')
+    ],
+    SELLER_DEPOSIT_CLAIM_READY: [U("seller", "claim the deposit", "client/app.js", '$("btn-claim-dep").onclick')]
+  };
+
+  // Cells where a party has no exit and that is the design, each with the reason. A protocol exit
+  // appearing for one of these cells is a change of design: the entry must go with it.
+  const FREEZE_BY_DESIGN = [
+    { state: "SELLER_DEPOSIT_CLAIM_READY", party: "buyer", reason: "CLAIM_DEPOSIT is the name-mismatch penalty: the buyer's deposit goes to the seller. The buyer's recourse was the refund request before the seller decided." }
+  ];
+  // Freezes caused by an absent party rather than by a state. Documented, not testable here.
+  const ABSENCE_FREEZES = [
+    { state: "DISPUTED", absent: "arbiter", reason: "2-of-3 with one arbiter: a ruling that never comes is a hard freeze for both parties. No timeout and no second arbiter by design." }
+  ];
+
+  const CEREMONY_STATES = new Set(["PROPOSAL_RECEIVED", "DKG_R1", "DKG_R2", "DKG_FINALIZED", "TX_PREPROCESS", "TX_SHARE", "TX_COMPLETE", "ESCROW_PREPROCESS", "ESCROW_SHARE", "ESCROW_COMPLETE", "TX_SIGNED"]);
+  const TRADE_STATES = Object.keys(STATES);
+
+  // 1) Every state literal in client/ is classified, so a new state cannot ship undeclared.
+  const known = new Set([...TRADE_STATES, ...CEREMONY_STATES]);
+  const unknown = [];
+  for (const [rel, source] of clientSources) {
+    for (const m of source.matchAll(/(?:\.state = |state === |state !== |state: )"([A-Z][A-Z_0-9]+)"/g)) {
+      if (!known.has(m[1])) unknown.push(`${m[1]} in ${rel}`);
+    }
+  }
+  assert.deepEqual(unknown, [], "state literal not in the liveness matrix: classify it, declare its exits per party, or add a freeze-by-design reason");
+
+  // 2) Every trade state is declared with exits or marked terminal.
+  for (const s of TRADE_STATES) {
+    assert.ok(STATES[s].terminal || (Array.isArray(EXITS[s]) && EXITS[s].length > 0), `${s}: declare exits or mark terminal`);
+    assert.ok(STATES[s].terminal || STATES[s].parties, `${s}: declare the parties`);
+  }
+
+  // 3) Every party has an exit in every non-terminal state, unless the cell is a freeze by design.
+  for (const [s, def] of Object.entries(STATES)) {
+    if (def.terminal) continue;
+    for (const party of def.parties) {
+      const exits = (EXITS[s] || []).filter((e) => e.role === party || e.role === "either");
+      const byDesign = FREEZE_BY_DESIGN.find((f) => f.state === s && f.party === party);
+      assert.ok(exits.length > 0 || byDesign, `${s}: ${party} has no exit and no freeze-by-design reason`);
+      assert.ok(!(exits.length > 0 && byDesign), `${s}: ${party} has an exit now, remove the freeze-by-design entry`);
+    }
+  }
+  for (const f of FREEZE_BY_DESIGN) {
+    assert.ok(f.reason && f.reason.length > 20, `${f.state}/${f.party}: the reason must say why`);
+    assert.ok(STATES[f.state] && !STATES[f.state].terminal, `${f.state}: unknown state in FREEZE_BY_DESIGN`);
+  }
+  for (const f of ABSENCE_FREEZES) assert.ok(STATES[f.state] && f.reason.length > 20, "absence freeze must name a real state and a reason");
+
+  // 4) Protocol exits execute at the clocks that open and close them (a refusal is a throw or a
+  //    false gate); UI exits exist in the source.
+  const attempt = (s, exit, now) => {
+    const rec = STATES[s].build();
+    try { return { ok: true, value: exit.run(rec, now) }; } catch (err) { return { ok: false, error: err }; }
+  };
+  let executed = 0, verified = 0;
+  for (const [s, exits] of Object.entries(EXITS)) {
+    for (const e of exits) {
+      const label = `${s} / ${e.role} / ${e.name}`;
+      if (e.kind === "ui") {
+        assert.ok(src(e.file).includes(e.evidence), `${label}: handler source not found (${e.file}: ${e.evidence})`);
+        verified++;
+        continue;
+      }
+      const clocks = e.gate ? e.gate.allows : [STATES[s].ref];
+      for (const now of clocks) {
+        const r = attempt(s, e, now);
+        assert.ok(r.ok, `${label}: threw at ${now}: ${r.error && r.error.message}`);
+        assert.ok(r.value, `${label}: returned nothing at ${now}`);
+        executed++;
+      }
+      for (const now of (e.gate ? e.gate.refuses || [] : [])) {
+        const r = attempt(s, e, now);
+        assert.ok(!r.ok || !r.value, `${label}: must refuse at ${now} (threw: ${r.ok ? "no" : String(r.error && r.error.message)})`);
+        executed++;
+      }
+    }
+  }
+
+  // 5) The builder for every funded state really produces that state (the matrix is not testing
+  //    a record that silently sits somewhere else).
+  for (const s of TRADE_STATES) {
+    if (STATES[s].terminal) continue;
+    assert.equal(STATES[s].build().state, s, `${s}: builder lands elsewhere`);
+  }
+  assert.ok(executed >= 30 && verified >= 15, `matrix too thin: executed ${executed}, verified ${verified}`);
+});
